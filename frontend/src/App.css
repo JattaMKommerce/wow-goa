@@ -114,6 +114,45 @@
   color: var(--white);
 }
 
+/* Laptop widths (1200–1599px, incl. 1366px screens and 125%/150% Windows scaling):
+   tighten the full menu so every item, including Sign In, fits without being cut off. */
+@media (min-width: 1200px) and (max-width: 1599.98px) {
+  .premium-navbar .container-fluid {
+    padding-left: 20px !important;
+    padding-right: 20px !important;
+  }
+  .premium-navbar .navbar-brand {
+    font-size: 18px;
+    margin-right: 8px;
+  }
+  .premium-navbar .navbar-nav {
+    gap: 0 !important;
+  }
+  .premium-navbar .nav-link {
+    font-size: 13px;
+    padding: 6px 8px !important;
+  }
+  .btn-enquire-nav,
+  .btn-premium-nav {
+    font-size: 12.5px;
+    padding: 6px 13px;
+  }
+}
+
+/* Below 1200px the menu collapses behind the ☰ button; give the opened menu a solid
+   background so links stay readable over the hero photo. */
+@media (max-width: 1199.98px) {
+  .premium-navbar .navbar-collapse.show,
+  .premium-navbar .navbar-collapse.collapsing {
+    background: rgba(6, 11, 23, 0.97);
+    border-radius: 12px;
+    padding: 8px 12px 12px;
+    margin-top: 8px;
+    max-height: calc(100vh - 80px);
+    overflow-y: auto;
+  }
+}
+
 /* Hero Section */
 .hero-section {
   position: relative;

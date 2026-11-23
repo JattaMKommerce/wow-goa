@@ -29,7 +29,7 @@ export default function Navbar({ activeTab, setActiveTab, currentUser, triggerOp
     (activeTab === 'portal' && (!currentUser || currentUser.role === 'driver'));
 
   return (
-    <nav className={`navbar navbar-expand-lg navbar-dark premium-navbar ${isOverHero ? "over-hero" : ""} ${isScrolled ? "scrolled" : ""}`}>
+    <nav className={`navbar navbar-expand-xl navbar-dark premium-navbar ${isOverHero ? "over-hero" : ""} ${isScrolled ? "scrolled" : ""}`}>
       <div className="container-fluid px-xl-5 px-lg-4 px-3" style={{ maxWidth: '1440px' }}>
         <a className="navbar-brand d-flex align-items-center" href="/" onClick={(e) => { e.preventDefault(); setActiveTab('selfdrive'); }}>
           <div className="me-2 text-warning d-flex align-items-center">
