@@ -607,10 +607,10 @@ export default function CabAuthScreen({ onAuthSuccess, onSkip, isNativeApp = fal
 
       if (isSuccess) {
         const userObj = {
-          id: returnedCust?.id || (authMethod === 'email' ? `email_${Date.now()}` : `rider_${cleanPhone || 'jenny'}`),
-          name: fullName.trim() || returnedCust?.name || (authMethod === 'email' ? cleanEmail.split('@')[0] : 'Jenny'),
-          phone: cleanPhone ? `+91 ${cleanPhone.slice(-10)}` : (returnedCust?.phone || '+91 9876543210'),
-          email: cleanEmail || returnedCust?.email || 'jenny@example.com',
+          id: returnedCust?.id || (authMethod === 'email' ? `email_${Date.now()}` : `rider_${cleanPhone || Date.now()}`),
+          name: fullName.trim() || returnedCust?.name || 'Traveler',
+          phone: cleanPhone ? `+91 ${cleanPhone.slice(-10)}` : (returnedCust?.phone || ''),
+          email: cleanEmail || returnedCust?.email || '',
           authMethod: authMethod === 'email' ? 'gmail_otp' : 'phone_otp',
           role: 'customer',
           verifiedAt: new Date().toISOString()

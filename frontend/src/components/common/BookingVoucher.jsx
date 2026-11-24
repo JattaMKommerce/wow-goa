@@ -1136,7 +1136,7 @@ export default function BookingVoucher({
             Helpline: <strong>+91 98765 43210</strong> (24/7 Operations Desk)
           </span>
           <span>
-            Email: <strong>support@wowgoa.com</strong> • Web: <strong>www.wowgoa.com</strong>
+            Email: <strong>support@wowgoa.in</strong> • Web: <strong>www.wowgoa.in</strong>
           </span>
         </div>
         <div style={{ fontSize: '8.5px', color: '#94a3b8' }}>

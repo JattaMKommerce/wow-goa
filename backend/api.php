@@ -3765,6 +3765,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 'rates' => $data['rates'] ?? []
             ]);
             exit;
+        } elseif ($resource === 'test_hotel_api') {
+            // READ-ONLY connector to an external DEMO hotel API (sample data, testing only).
+            //   ?resource=test_hotel_api&mode=search&city=Goa&checkin=YYYY-MM-DD&checkout=YYYY-MM-DD&rooms=1
+            //   ?resource=test_hotel_api&mode=info&id=2
+            require_once __DIR__ . '/TestHotelApiService.php';
+            $thMode = $_GET['mode'] ?? 'search';
+            if ($thMode === 'info') {
+                $thRes = TestHotelApiService::info((int)($_GET['id'] ?? 0));
+            } elseif ($thMode === 'search') {
+                $thRes = TestHotelApiService::search(
+                    (string)($_GET['city'] ?? ''),
+                    (string)($_GET['checkin'] ?? ''),
+                    (string)($_GET['checkout'] ?? ''),
+                    (int)($_GET['rooms'] ?? 1)
+                );
+            } else {
+                $thRes = ['success' => false, 'error' => 'mode must be search or info', 'http_code' => 400];
+            }
+            if (empty($thRes['success'])) http_response_code((int)($thRes['http_code'] ?? 500));
+            unset($thRes['http_code']);
+            echo json_encode($thRes);
+            exit;
         } elseif ($resource === 'countries') {
             require_once __DIR__ . '/country_currency.php';
             $countries = CountryCurrencyRegistry::getAllCountries();
@@ -5333,8 +5355,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 "logo_url" => "/images/wowgoa_logo.png",
                 "address" => "Suite 401, Coastal Horizon Tower, Panjim, Goa - 403001, India",
                 "phone" => "+91 98765 43210",
-                "email" => "support@wowgoa.com",
-                "website" => "www.wowgoa.com",
+                "email" => "support@wowgoa.in",
+                "website" => "www.wowgoa.in",
                 "gst_number" => "30AABCT1234F1Z5"
             ];
 
@@ -7100,6 +7122,37 @@ HTML;
                 echo json_encode(['success' => false, 'error' => 'Please enter your email address to receive your verification code.']);
                 exit();
             }
+        } elseif ($action === 'update_customer_profile_name') {
+            // Customer-only. WHO is updated comes from the signed OTP-login token (its email), never from the request.
+            $cpToken = '';
+            $cpAuth = $_SERVER['HTTP_AUTHORIZATION'] ?? ($_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
+            if (preg_match('/Bearer\s+(.*)$/i', $cpAuth, $cpM)) $cpToken = trim($cpM[1]);
+            if (!$cpToken) $cpToken = trim($_SERVER['HTTP_X_AUTH_TOKEN'] ?? '');
+            $cpPayload = $cpToken ? verifyAuthToken($cpToken) : null;
+            $cpEmail = strtolower(trim((string)($cpPayload['username'] ?? '')));
+            if (!$cpPayload || ($cpPayload['role'] ?? '') !== 'customer' || !filter_var($cpEmail, FILTER_VALIDATE_EMAIL)) {
+                http_response_code(401);
+                echo json_encode(['success' => false, 'error' => 'Please log in to your customer portal again.']);
+                exit();
+            }
+            $cpName = trim(preg_replace('/\s+/', ' ', strip_tags((string)($payload['name'] ?? ''))));
+            if ($cpName === '' || mb_strlen($cpName) > 100) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'error' => 'Please enter your name (up to 100 characters).']);
+                exit();
+            }
+            $pdo->exec("CREATE TABLE IF NOT EXISTS customer_profiles (
+                email VARCHAR(190) PRIMARY KEY,
+                name VARCHAR(150) NOT NULL,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )");
+            $cpUpd = $pdo->prepare("UPDATE customer_profiles SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE email = ?");
+            $cpUpd->execute([$cpName, $cpEmail]);
+            if ($cpUpd->rowCount() === 0) {
+                $pdo->prepare("INSERT INTO customer_profiles (email, name) VALUES (?, ?)")->execute([$cpEmail, $cpName]);
+            }
+            echo json_encode(['success' => true, 'name' => $cpName]);
+            exit();
         } elseif ($action === 'verify_customer_otp') {
             $rawPhone = trim($payload['phone'] ?? '');
             $phone = preg_replace('/\D/', '', $rawPhone);
@@ -7200,9 +7253,28 @@ HTML;
 
             $matched = !empty($custBookings) ? $custBookings[0] : null;
 
+            // Display name = the name typed on the customer's most recent booking that has a real name
+            // (skips blank names and system placeholders so one empty booking can't hide the real name).
+            $wgPlaceholderNames = ['customer', 'valued customer', 'valued guest', 'guest', 'traveler', 'traveller', 'goa explorer'];
+            $wgDisplayName = '';
+            // A name the customer saved on their Profile tab takes priority over booking names.
+            try {
+                $cpStmt = $pdo->prepare("SELECT name FROM customer_profiles WHERE email = ? LIMIT 1");
+                $cpStmt->execute([$email]);
+                $wgDisplayName = trim((string)($cpStmt->fetchColumn() ?: ''));
+            } catch (Throwable $cpe) { $wgDisplayName = ''; } // table not created yet = no saved profile names
+            if ($wgDisplayName === '') foreach ($custBookings as $cb) {
+                $cand = trim((string)($cb['name'] ?? ''));
+                if ($cand === '') $cand = trim((string)($cb['customer_name'] ?? ''));
+                if ($cand !== '' && !in_array(strtolower($cand), $wgPlaceholderNames, true)) {
+                    $wgDisplayName = $cand;
+                    break;
+                }
+            }
+
             $wgCustomer = [
                 'id' => $matched['customer_id'] ?? ($matched['id'] ?? ($phone ? 'c_' . $phone : 'ce_' . substr(sha1($email), 0, 12))),
-                'name' => $matched['name'] ?? ($matched['customer_name'] ?? 'Traveler'),
+                'name' => $wgDisplayName !== '' ? $wgDisplayName : 'Traveler',
                 'phone' => $rawPhone ?: ($matched['phone'] ?? $phone),
                 'email' => $email ?: ($matched['email'] ?? ''),
                 'role' => 'customer'
