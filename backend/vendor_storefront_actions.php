@@ -997,6 +997,52 @@ GUIDELINES;
     $reqScheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
     $portalUrl = htmlspecialchars($reqScheme . '://' . $reqHost . '/customer');
 
+    // Printable A4 voucher PDF, attached to the email. If it can't be built the email still goes out.
+    $pdfBytes = '';
+    $pdfError = '';
+    try {
+        require_once __DIR__ . '/VoucherPdf.php';
+        $plain = function ($v) { return html_entity_decode((string)$v, ENT_QUOTES | ENT_HTML5, 'UTF-8'); };
+        $niceDate = function ($v) use ($plain) {
+            $v = $plain($v);
+            $dt = DateTime::createFromFormat('!Y-m-d', $v);
+            return ($dt && $dt->format('Y-m-d') === $v) ? $dt->format('d M Y') : $v;
+        };
+        preg_match_all('#<li>(.*?)</li>#s', $guidelinesHtml, $liMatches);
+        $pdfBytes = VoucherPdf::buildBookingVoucher([
+            'booking_id' => $plain($bId),
+            'customer_name' => $plain($custName),
+            'email' => $recipient,
+            'phone' => (string)($booking['phone'] ?? ''),
+            'item_name' => $plain($itemName),
+            'section_header' => $sectionHeader,
+            'primary_label' => $primaryRowLabel,
+            'primary_value' => $plain($primaryRowVal),
+            'pickup_label' => $pickupLabel,
+            'pickup_value' => $niceDate($pickupDate) . ' at ' . $plain($pickupTime),
+            'loc_label' => $locLabel,
+            'pickup_loc' => $plain($pickupLoc),
+            'drop_label' => $dropLabel,
+            'drop_value' => $niceDate($dropDate) . ' at ' . $plain($dropTime),
+            'drop_loc' => $plain($dropLoc),
+            'total' => $totalAmt,
+            'pay_mode' => $plain($payMode),
+            'pay_status' => $plain($payStatus),
+            'guidelines' => array_map(function ($li) use ($plain) { return $plain(strip_tags($li)); }, $liMatches[1] ?? []),
+            'helpline' => $vendorPhone,
+            'support_email' => 'support@wowgoa.in',
+            'portal_url' => $plain($portalUrl),
+            'issued_at' => $nowFmt . ' (UTC)',
+        ]);
+    } catch (Throwable $pe) {
+        $pdfBytes = '';
+        $pdfError = $pe->getMessage();
+        error_log('[Voucher PDF] Booking ' . $cleanBookingId . ': ' . $pdfError);
+    }
+    $pdfNoteHtml = $pdfBytes !== ''
+        ? '<p style="font-size: 13px; color: #0D1B2E; background: #FFF7ED; border: 1px solid #FED7AA; border-radius: 8px; padding: 10px 12px;">📎 <strong>Your printable voucher (PDF) is attached to this email.</strong> Download it or show it on your phone at handover / check-in.</p>'
+        : '';
+
     $html = <<<HTML
 <!DOCTYPE html>
 <html>
@@ -1027,7 +1073,8 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helve
   <div class="content">
     <p style="font-size: 14px; margin-top: 0;">Dear <strong>{$custName}</strong>,</p>
     <p style="font-size: 13px; color: #475569; line-height: 1.5;">Thank you for booking with WOW GOA! Your reservation is confirmed. Please keep this voucher handy during service coordination.</p>
-    
+    {$pdfNoteHtml}
+
     <div class="highlight-box">
       <div class="section-title">{$sectionHeader}</div>
       <div style="font-size: 16px; font-weight: 700; color: #0D1B2E; margin-bottom: 8px;">{$itemName}</div>
@@ -1071,7 +1118,10 @@ HTML;
     require_once __DIR__ . '/MailerService.php';
     $mailResult = ['success' => false, 'error' => 'Mailer not run'];
     try {
-        $mailResult = sendSmtpEmail($recipient, $subject, $html);
+        $attachments = $pdfBytes !== ''
+            ? [['filename' => 'WOWGOA_Voucher_' . preg_replace('/[^A-Za-z0-9-]/', '', $cleanBookingId) . '.pdf', 'content' => $pdfBytes, 'mime' => 'application/pdf']]
+            : [];
+        $mailResult = sendSmtpEmail($recipient, $subject, $html, '', $attachments);
     } catch (Throwable $me) {
         $mailResult = ['success' => false, 'error' => $me->getMessage()];
     }
@@ -1082,7 +1132,8 @@ HTML;
         @mkdir($logDir, 0777, true);
     }
     $mailStatus = $mailResult['success'] ? 'SENT' : ('FAILED: ' . ($mailResult['error'] ?? 'unknown'));
-    $logEntry = "[" . date('Y-m-d H:i:s') . "] TO: $recipient | BOOKING: $cleanBookingId | ITEM: $itemName | $mailStatus\n";
+    $pdfStatus = $pdfBytes !== '' ? 'PDF attached' : ('PDF failed: ' . ($pdfError ?: 'unknown'));
+    $logEntry = "[" . date('Y-m-d H:i:s') . "] TO: $recipient | BOOKING: $cleanBookingId | ITEM: $itemName | $pdfStatus | $mailStatus\n";
     @file_put_contents($logDir . '/voucher_emails.log', $logEntry, FILE_APPEND);
     @file_put_contents($logDir . '/last_voucher_email.html', $html);
     @file_put_contents($logDir . '/voucher_' . $cleanBookingId . '.html', $html);
