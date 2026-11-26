@@ -2929,6 +2929,17 @@ function handleAuthoritativeLogin($pdo, $username, $password) {
             $stmt = $pdo->prepare("SELECT * FROM users WHERE username = 'aaaa' OR email = 'aaaa@gmail.com' LIMIT 1");
             $stmt->execute();
             $user = $stmt->fetch(PDO::FETCH_ASSOC);
+        } elseif ($norm === 'partner_a@agency.com' || $norm === 'partner_a') {
+            // Demo B2B travel partner (listed under Quick Access Demo Accounts). No credit: it cannot book on account.
+            try {
+                $hash = password_hash('Partner@Goa2026', PASSWORD_DEFAULT);
+                $now = date('Y-m-d H:i:s');
+                $ins = $pdo->prepare("INSERT INTO users (id, username, name, email, password_hash, role, status, kyc_status, plain_password, company_name, contact_name, allow_commission, allow_non_commission, default_commission_rate, default_net_discount_rate, credit_limit, wallet_balance, approved_at, approved_by, created_at, admin_id) VALUES ('u-b2b-demo-a', 'partner_a', 'Demo Partner', 'partner_a@agency.com', ?, 'b2b', 'active', 'verified', 'Partner@Goa2026', 'ABC Travels Goa (Demo)', 'Demo Partner', 1, 1, 10, 10, 0, 0, ?, 'system', ?, 'admin')");
+                $ins->execute([$hash, $now, $now]);
+            } catch (Throwable $ie) {}
+            $stmt = $pdo->prepare("SELECT * FROM users WHERE username = 'partner_a' OR email = 'partner_a@agency.com' LIMIT 1");
+            $stmt->execute();
+            $user = $stmt->fetch(PDO::FETCH_ASSOC);
         } elseif ($norm === 'subadmin@tripgalileo.com' || $norm === 'rahul_subadmin') {
             try {
                 $hash = password_hash('admin@2026', PASSWORD_DEFAULT);
@@ -2939,6 +2950,16 @@ function handleAuthoritativeLogin($pdo, $username, $password) {
             $stmt->execute();
             $user = $stmt->fetch(PDO::FETCH_ASSOC);
         }
+    }
+
+    // Demo B2B partner left without any password (e.g. by an old test run): give it the published demo password
+    if ($user && strtolower((string)($user['email'] ?? '')) === 'partner_a@agency.com'
+        && trim((string)($user['password_hash'] ?? '')) === '' && trim((string)($user['plain_password'] ?? '')) === '') {
+        try {
+            $pdo->prepare("UPDATE users SET password_hash = ?, plain_password = 'Partner@Goa2026', role = 'b2b', status = 'active' WHERE id = ?")
+                ->execute([password_hash('Partner@Goa2026', PASSWORD_DEFAULT), $user['id']]);
+            $user['password_hash'] = password_hash('Partner@Goa2026', PASSWORD_DEFAULT);
+        } catch (Throwable $ie) {}
     }
 
     // Database verification only (no shared / default / hard-coded passwords, no built-in accounts)
