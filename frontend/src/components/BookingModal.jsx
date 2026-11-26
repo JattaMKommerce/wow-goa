@@ -119,6 +119,7 @@ export default function BookingModal({
   }, [selectedBookingItem]);
 
   const modalBodyRef = useRef(null);
+  const autoFilledRef = useRef({ name: '', email: '', dob: '' }); // what the phone lookup last auto-filled
 
   // Authoritative Modal Teardown & Reset: clears confirmation state and restores default country/currency
   const handleModalClose = () => {
@@ -190,22 +191,32 @@ export default function BookingModal({
   // Repeat customer lookup for Date of Birth & Wallet Balance & Loyalty Tier
   useEffect(() => {
     const clean = String(userPhone || '').replace(/\D/g, '');
+    let cancelled = false;
     if (clean.length >= 10) {
       setDobChecking(true);
       checkCustomerDob(clean).then(res => {
-        if (res && res.exists && res.date_of_birth) {
-          setUserDob(res.date_of_birth);
+        if (cancelled) return;
+        // Repeat customer: pre-fill name / email / DOB from their last booking. Only fills a field that is
+        // empty or still holds what we auto-filled for a previous number — never overwrites what they typed.
+        const prev = autoFilledRef.current;
+        const pick = (cur, prevAuto, next) => (!String(cur || '').trim() || cur === prevAuto) ? next : cur;
+        const nextName = (res && res.name) || '';
+        const nextEmail = (res && res.email) || '';
+        if (setUserName) setUserName(cur => pick(cur, prev.name, nextName));
+        if (setEmailVal) setEmailVal(cur => pick(cur, prev.email, nextEmail));
+        const nextDob = (res && res.exists && res.date_of_birth) || '';
+        autoFilledRef.current = { name: nextName, email: nextEmail, dob: nextDob };
+        if (nextDob) {
+          setUserDob(nextDob);
           setIsDobSaved(true);
-          if (!userName && res.name && setUserName) {
-            setUserName(res.name);
-          }
         } else {
+          setUserDob(cur => (cur && cur === prev.dob ? '' : cur)); // DOB belonged to the previous number
           setIsDobSaved(false);
         }
       }).catch(() => {
-        setIsDobSaved(false);
+        if (!cancelled) setIsDobSaved(false);
       }).finally(() => {
-        setDobChecking(false);
+        if (!cancelled) setDobChecking(false);
       });
 
       // Fetch customer wallet & loyalty tier
@@ -227,10 +238,12 @@ export default function BookingModal({
       });
     } else {
       setIsDobSaved(false);
+      setDobChecking(false);
       setWalletBalance(0);
       setUseWalletCashback(false);
       setLoyaltyInfo(null);
     }
+    return () => { cancelled = true; };
   }, [userPhone]);
 
   const allItemImages = useMemo(() => {

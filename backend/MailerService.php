@@ -46,7 +46,7 @@ function loadEnvSmtpConfig() {
  * Send an email via SMTP.
  * Returns ['success' => true] or ['success' => false, 'error' => '...']
  */
-function sendSmtpEmail($toEmail, $subject, $htmlContent, $textFallback = '') {
+function sendSmtpEmail($toEmail, $subject, $htmlContent, $textFallback = '', $attachments = []) {
     $cfg = loadEnvSmtpConfig();
     $host = $cfg['host'];
     $port = (int)$cfg['port'];
@@ -76,7 +76,8 @@ function sendSmtpEmail($toEmail, $subject, $htmlContent, $textFallback = '') {
             $toEmail,
             $subject,
             $htmlContent,
-            $textFallback
+            $textFallback,
+            $attachments
         );
 
         if ($result['success']) {
@@ -89,7 +90,10 @@ function sendSmtpEmail($toEmail, $subject, $htmlContent, $textFallback = '') {
     return ['success' => false, 'error' => $lastError];
 }
 
-function smtpSendInternal($host, $port, $isTls, $isSsl, $user, $pass, $from, $fromName, $to, $subject, $html, $textFallback) {
+/**
+ * $attachments: optional list of ['filename' => 'x.pdf', 'content' => <raw bytes>, 'mime' => 'application/pdf'].
+ */
+function smtpSendInternal($host, $port, $isTls, $isSsl, $user, $pass, $from, $fromName, $to, $subject, $html, $textFallback, $attachments = []) {
     $timeout = 4;
     $errno = 0;
     $errstr = '';
@@ -220,7 +224,20 @@ function smtpSendInternal($host, $port, $isTls, $isSsl, $user, $pass, $from, $fr
         "X-Mailer: WOW GOA Mailer/2026"
     ];
 
+    $attachments = array_values(array_filter((array)$attachments, function ($a) {
+        return is_array($a) && isset($a['content']) && $a['content'] !== '';
+    }));
+    $mixedBoundary = "mix_" . md5(uniqid('m', true));
+    if ($attachments) {
+        // multipart/mixed { multipart/alternative { text, html }, attachment... }
+        $headers[5] = "Content-Type: multipart/mixed; boundary=\"$mixedBoundary\"";
+    }
+
     $body = implode("\r\n", $headers) . "\r\n\r\n";
+    if ($attachments) {
+        $body .= "--$mixedBoundary\r\n";
+        $body .= "Content-Type: multipart/alternative; boundary=\"$boundary\"\r\n\r\n";
+    }
 
     // Text part
     $plain = $textFallback ?: strip_tags($html);
@@ -236,6 +253,19 @@ function smtpSendInternal($host, $port, $isTls, $isSsl, $user, $pass, $from, $fr
     $body .= chunk_split(base64_encode($html)) . "\r\n";
 
     $body .= "--$boundary--\r\n";
+
+    foreach ($attachments as $att) {
+        $fname = preg_replace('/[^A-Za-z0-9._-]/', '_', (string)($att['filename'] ?? 'attachment.bin'));
+        $mime = preg_match('#^[a-z]+/[a-z0-9.+-]+$#i', (string)($att['mime'] ?? '')) ? $att['mime'] : 'application/octet-stream';
+        $body .= "\r\n--$mixedBoundary\r\n";
+        $body .= "Content-Type: $mime; name=\"$fname\"\r\n";
+        $body .= "Content-Transfer-Encoding: base64\r\n";
+        $body .= "Content-Disposition: attachment; filename=\"$fname\"\r\n\r\n";
+        $body .= chunk_split(base64_encode($att['content']));
+    }
+    if ($attachments) {
+        $body .= "\r\n--$mixedBoundary--\r\n";
+    }
     $body .= ".";
 
     fputs($socket, $body . "\r\n");

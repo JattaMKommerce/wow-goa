@@ -86,14 +86,25 @@ export default function CustomerPortalPage({
   const [selectedBookingDetails, setSelectedBookingDetails] = useState(null);
 
   // Customer session state (loaded from auth or local session)
-  const [customerUser, setCustomerUser] = useState(() => {
-    if (currentUser && currentUser.role === 'customer') return currentUser;
+  // The portal's own OTP login ('customerUser', name taken from the customer's bookings) always wins.
+  // 'currentUser' (cab app / main-site login) is only a fallback: it can carry a different name
+  // (e.g. the cab app falls back to the email prefix), which used to override the booking name.
+  const readPortalSession = () => {
     try {
       const saved = localStorage.getItem('customerUser');
       if (saved) {
         const parsedSaved = JSON.parse(saved);
         if (parsedSaved && (parsedSaved.role === 'customer' || !parsedSaved.role)) return parsedSaved;
       }
+    } catch (e) {}
+    return null;
+  };
+
+  const [customerUser, setCustomerUser] = useState(() => {
+    const portalSession = readPortalSession();
+    if (portalSession) return portalSession;
+    if (currentUser && currentUser.role === 'customer') return currentUser;
+    try {
       const curr = localStorage.getItem('currentUser');
       if (curr) {
         const parsed = JSON.parse(curr);
@@ -103,9 +114,9 @@ export default function CustomerPortalPage({
     return null;
   });
 
-  // Keep customer session synced strictly for customer roles
+  // Adopt an app-level customer login only when the portal has no session of its own
   useEffect(() => {
-    if (currentUser && currentUser.role === 'customer') {
+    if (currentUser && currentUser.role === 'customer' && !readPortalSession()) {
       setCustomerUser(currentUser);
       try {
         localStorage.setItem('customerUser', JSON.stringify(currentUser));
@@ -1878,7 +1889,11 @@ export default function CustomerPortalPage({
                   <CustomerProfileTab 
                     currentUser={customerUser}
                     bookings={customerBookings}
-                    onUpdateProfile={(updated) => setCustomerUser({ ...customerUser, ...updated })}
+                    onUpdateProfile={(updated) => {
+                      const merged = { ...customerUser, ...updated };
+                      setCustomerUser(merged);
+                      try { localStorage.setItem('customerUser', JSON.stringify(merged)); } catch (e) {}
+                    }}
                   />
                 )}
 

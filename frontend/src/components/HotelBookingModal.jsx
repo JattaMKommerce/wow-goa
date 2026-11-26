@@ -35,6 +35,7 @@ export default function HotelBookingModal({
   const openedWithPreselectedRef = React.useRef(Boolean(selectedBookingItem?.preselected_room));
   const prevBookingItemIdRef = React.useRef(selectedBookingItem?.id);
   const prevRoomIdRef = React.useRef(selectedBookingItem?.preselected_room?.id);
+  const autoFilledRef = React.useRef({ name: '', email: '', dob: '' }); // what the phone lookup last auto-filled
 
   const [roomTypes, setRoomTypes] = useState([]);
   const [loadingRooms, setLoadingRooms] = useState(true);
@@ -310,25 +311,32 @@ export default function HotelBookingModal({
   // Repeat customer lookup for Date of Birth & Wallet Balance & Loyalty Tier
   useEffect(() => {
     const clean = String(guestPhone || '').replace(/\D/g, '');
+    let cancelled = false;
     if (clean.length >= 10) {
       setDobChecking(true);
       api.checkCustomerDob(clean).then(res => {
-        if (res && res.exists && res.date_of_birth) {
-          setGuestDob(res.date_of_birth);
+        if (cancelled) return;
+        // Repeat guest: pre-fill name / email / DOB from their last booking. Only fills a field that is
+        // empty or still holds what we auto-filled for a previous number — never overwrites what they typed.
+        const prev = autoFilledRef.current;
+        const pick = (cur, prevAuto, next) => (!String(cur || '').trim() || cur === prevAuto) ? next : cur;
+        const nextName = (res && res.name) || '';
+        const nextEmail = (res && res.email) || '';
+        const nextDob = (res && res.exists && res.date_of_birth) || '';
+        setGuestName(cur => pick(cur, prev.name, nextName));
+        setGuestEmail(cur => pick(cur, prev.email, nextEmail));
+        autoFilledRef.current = { name: nextName, email: nextEmail, dob: nextDob };
+        if (nextDob) {
+          setGuestDob(nextDob);
           setIsDobSaved(true);
-          if (!guestName && res.name) {
-            setGuestName(res.name);
-          }
-          if (!guestEmail && res.email) {
-            setGuestEmail(res.email);
-          }
         } else {
+          setGuestDob(cur => (cur && cur === prev.dob ? '' : cur)); // DOB belonged to the previous number
           setIsDobSaved(false);
         }
       }).catch(() => {
-        setIsDobSaved(false);
+        if (!cancelled) setIsDobSaved(false);
       }).finally(() => {
-        setDobChecking(false);
+        if (!cancelled) setDobChecking(false);
       });
 
       // Fetch customer wallet balance & loyalty tier
@@ -350,10 +358,12 @@ export default function HotelBookingModal({
       });
     } else {
       setIsDobSaved(false);
+      setDobChecking(false);
       setWalletBalance(0);
       setUseWalletCashback(false);
       setLoyaltyInfo(null);
     }
+    return () => { cancelled = true; };
   }, [guestPhone]);
 
   // Driver / Chauffeur Service States

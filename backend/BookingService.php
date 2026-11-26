@@ -1060,7 +1060,7 @@ class BookingService {
 
             // 16. Automated Voucher Email Dispatch to Customer (Outside transaction boundary)
             try {
-                if (!empty($custEmail) && stripos($custEmail, '@guest.wowgoa.com') === false && filter_var($custEmail, FILTER_VALIDATE_EMAIL)) {
+                if (!empty($custEmail) && !preg_match('/@(guest|customer|hotel)\.wowgoa\.com$/i', $custEmail) && filter_var($custEmail, FILTER_VALIDATE_EMAIL)) {
                     if (function_exists('dispatchBookingVoucherEmail')) {
                         dispatchBookingVoucherEmail($pdo, $bookingId, $custEmail);
                     } else if (file_exists(__DIR__ . '/vendor_storefront_actions.php')) {

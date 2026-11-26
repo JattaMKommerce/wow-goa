@@ -109,9 +109,9 @@ export default function CustomerSupportTab({
               <Mail size={26} />
             </div>
             <h6 className="fw-bold text-dark mb-1 font-heading">Email Support</h6>
-            <p className="text-muted text-xxs mb-3">support@wowgoa.com</p>
+            <p className="text-muted text-xxs mb-3">support@wowgoa.in</p>
             <a 
-              href="mailto:support@wowgoa.com"
+              href="mailto:support@wowgoa.in"
               className="btn btn-sm btn-light border text-dark fw-bold rounded-pill px-3 py-2 text-xs d-flex align-items-center justify-content-center gap-1.5 mt-auto"
             >
               <Mail size={14} />

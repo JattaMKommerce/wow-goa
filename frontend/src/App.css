@@ -139,6 +139,41 @@
   }
 }
 
+/* Large desktop monitors (1600px+, e.g. 1920px / 2560px screens): widen the navbar and the
+   page sections so content uses the screen instead of sitting in a narrow middle strip.
+   Matches .hero-inner-container in Hero.jsx. (!important beats the navbar's inline maxWidth.) */
+@media (min-width: 1600px) {
+  .premium-navbar .container-fluid {
+    max-width: 1520px !important;
+    padding-left: 48px !important;
+    padding-right: 48px !important;
+  }
+  .container, .container-lg, .container-xl, .container-xxl {
+    max-width: 1480px;
+  }
+}
+@media (min-width: 1920px) {
+  .premium-navbar .container-fluid {
+    max-width: 1760px !important;
+    padding-left: 56px !important;
+    padding-right: 56px !important;
+  }
+  .premium-navbar .nav-link {
+    font-size: 15px;
+  }
+  .container, .container-lg, .container-xl, .container-xxl {
+    max-width: 1680px;
+  }
+}
+@media (min-width: 2400px) {
+  .premium-navbar .container-fluid {
+    max-width: 2000px !important;
+  }
+  .container, .container-lg, .container-xl, .container-xxl {
+    max-width: 1900px;
+  }
+}
+
 /* Below 1200px the menu collapses behind the ☰ button; give the opened menu a solid
    background so links stay readable over the hero photo. */
 @media (max-width: 1199.98px) {

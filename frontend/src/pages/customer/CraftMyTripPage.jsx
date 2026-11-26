@@ -1446,15 +1446,24 @@ function Step5ReviewPay({ selectedVehicle, selectedHotel, selectedActivities = [
     }
   }, [currentUser]);
 
-  // Auto-fetch DOB & Wallet & Loyalty for repeat customer by phone
+  // Auto-fetch name / email / DOB & Wallet & Loyalty for repeat customer by phone
+  const autoFilledRef = React.useRef({ name: '', email: '', dob: '' }); // what the phone lookup last auto-filled
   useEffect(() => {
     const clean = String(phone || '').replace(/\D/g, '');
+    let cancelled = false;
     if (clean.length >= 10) {
       api.checkCustomerDob(clean).then(res => {
-        if (res && res.exists && res.date_of_birth) {
-          setDob(prev => prev || res.date_of_birth);
-          setName(prev => prev || res.name || '');
-        }
+        if (cancelled) return;
+        // Only fills a field that is empty or still holds what we auto-filled for a previous number.
+        const prev = autoFilledRef.current;
+        const pick = (cur, prevAuto, next) => (!String(cur || '').trim() || cur === prevAuto) ? next : cur;
+        const nextName = (res && res.name) || '';
+        const nextEmail = (res && res.email) || '';
+        const nextDob = (res && res.exists && res.date_of_birth) || '';
+        setName(cur => pick(cur, prev.name, nextName));
+        setEmail(cur => pick(cur, prev.email, nextEmail));
+        setDob(cur => pick(cur, prev.dob, nextDob));
+        autoFilledRef.current = { name: nextName, email: nextEmail, dob: nextDob };
       }).catch(() => {});
 
       api.fetchCustomerWallet(clean).then(w => {
@@ -1478,6 +1487,7 @@ function Step5ReviewPay({ selectedVehicle, selectedHotel, selectedActivities = [
       setUseWalletCashback(false);
       setLoyaltyInfo(null);
     }
+    return () => { cancelled = true; };
   }, [phone]);
 
   const validPickup = pickupDate || getTodayDateStr();

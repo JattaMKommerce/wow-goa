@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Compass, MapPin, Clock, Users, Calendar, CheckCircle2,
@@ -105,24 +105,35 @@ export default function CustomerActivitiesTab({
   }, [bookingModalItem, selectedVoucherBooking]);
 
   // Repeat customer lookup for Date of Birth & Wallet Balance & Loyalty Tier
+  const autoFilledRef = useRef({ name: '', email: '', dob: '' }); // what the phone lookup last auto-filled
   useEffect(() => {
     const clean = String(contactPhone || '').replace(/\D/g, '');
+    let cancelled = false;
     if (clean.length >= 10) {
       setDobChecking(true);
       api.checkCustomerDob(clean).then(res => {
-        if (res && res.exists && res.date_of_birth) {
-          setContactDob(res.date_of_birth);
+        if (cancelled) return;
+        // Pre-fill name / email / DOB from their last booking. Only fills a field that is empty or still
+        // holds what we auto-filled for a previous number — never overwrites what they typed.
+        const prev = autoFilledRef.current;
+        const pick = (cur, prevAuto, next) => (!String(cur || '').trim() || cur === prevAuto) ? next : cur;
+        const nextName = (res && res.name) || '';
+        const nextEmail = (res && res.email) || '';
+        const nextDob = (res && res.exists && res.date_of_birth) || '';
+        setContactName(cur => pick(cur, prev.name, nextName));
+        setContactEmail(cur => pick(cur, prev.email, nextEmail));
+        autoFilledRef.current = { name: nextName, email: nextEmail, dob: nextDob };
+        if (nextDob) {
+          setContactDob(nextDob);
           setIsDobSaved(true);
-          if (!contactName && res.name) {
-            setContactName(res.name);
-          }
         } else {
+          setContactDob(cur => (cur && cur === prev.dob ? '' : cur));
           setIsDobSaved(false);
         }
       }).catch(() => {
-        setIsDobSaved(false);
+        if (!cancelled) setIsDobSaved(false);
       }).finally(() => {
-        setDobChecking(false);
+        if (!cancelled) setDobChecking(false);
       });
 
       // Fetch customer wallet balance & loyalty tier
@@ -144,10 +155,12 @@ export default function CustomerActivitiesTab({
       });
     } else {
       setIsDobSaved(false);
+      setDobChecking(false);
       setWalletBalance(0);
       setUseWalletCashback(false);
       setLoyaltyInfo(null);
     }
+    return () => { cancelled = true; };
   }, [contactPhone]);
 
   // Load fresh activities if empty

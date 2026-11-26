@@ -1508,6 +1508,19 @@ export async function verifyCustomerOtp(phone, email = '', otp) {
   return data;
 }
 
+// Save the logged-in customer's display name on the server (used at every future portal login).
+export async function updateCustomerProfileName(name) {
+  const token = getCustomerToken();
+  if (!token) return { success: false, error: 'Please log in to your customer portal again.' };
+  const res = await apiFetch(`${API_BASE}?action=update_customer_profile_name`, {
+    method: 'POST',
+    token,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name })
+  });
+  return res.json().catch(() => ({ success: false, error: 'Network error saving your name.' }));
+}
+
 
 // Random temporary password for accounts created without one (replaces the old public default).
 export function generateTempPassword() {

@@ -8,6 +8,7 @@ import InternationalPhoneInput from '../common/InternationalPhoneInput';
 import { useCustomerCurrency } from '../../context/CustomerCurrencyContext';
 
 import { getCustomerCategory } from '../../utils/countryCurrencyData';
+import { updateCustomerProfileName } from '../../services/api';
 
 export default function CustomerProfileTab({
   currentUser,
@@ -37,6 +38,8 @@ export default function CustomerProfileTab({
   const customerCategory = getCustomerCategory(formData.countryCode || formData.country);
 
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   // Profile booking stats
   const totalBookings = bookings.length;
@@ -47,8 +50,30 @@ export default function CustomerProfileTab({
   const completedBookings = bookings.filter(b => (b.status || '').toLowerCase() === 'completed').length;
   const cancelledBookings = bookings.filter(b => (b.status || '').toLowerCase() === 'cancelled').length;
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    setSaveError('');
+    const cleanName = String(formData.name || '').trim();
+    if (!cleanName) {
+      setSaveError('Please enter your name.');
+      return;
+    }
+    // Save the name on the server so every device and every future login shows it.
+    if (cleanName !== String(currentUser?.name || '').trim()) {
+      setSaving(true);
+      try {
+        const res = await updateCustomerProfileName(cleanName);
+        if (!res || !res.success) {
+          setSaveError(res?.error || 'Could not save your name. Please try again.');
+          return;
+        }
+      } catch (err) {
+        setSaveError('Could not save your name. Please check your connection and try again.');
+        return;
+      } finally {
+        setSaving(false);
+      }
+    }
     if (formData.countryCode) {
       setCountry(formData.countryCode);
     }
@@ -57,17 +82,19 @@ export default function CustomerProfileTab({
     }
     const profilePayload = {
       ...formData,
+      name: cleanName,
       customer_category: customerCategory,
       customerCategory
     };
     if (onUpdateProfile) {
       onUpdateProfile(profilePayload);
     }
-    // Update local storage session
+    // Keep an app-level customer login in sync. Never touch a staff/admin session or create one.
     try {
-      const existing = JSON.parse(localStorage.getItem('currentUser') || '{}');
-      const updated = { ...existing, ...profilePayload };
-      localStorage.setItem('currentUser', JSON.stringify(updated));
+      const existing = JSON.parse(localStorage.getItem('currentUser') || 'null');
+      if (existing && existing.role === 'customer') {
+        localStorage.setItem('currentUser', JSON.stringify({ ...existing, ...profilePayload }));
+      }
     } catch (err) {}
 
     setSavedSuccess(true);
@@ -88,6 +115,13 @@ export default function CustomerProfileTab({
           </p>
         </div>
       </div>
+
+      {saveError && (
+        <div className="alert alert-danger border-0 shadow-sm rounded-3 py-2.5 px-4 d-flex align-items-center gap-2 mb-4 text-xs">
+          <AlertCircle size={16} />
+          <span>{saveError}</span>
+        </div>
+      )}
 
       {savedSuccess && (
         <div className="alert alert-success border-0 shadow-sm rounded-3 py-2.5 px-4 d-flex align-items-center gap-2 mb-4 text-xs">
@@ -307,7 +341,7 @@ export default function CustomerProfileTab({
               </div>
 
               <div className="d-flex justify-content-end mt-4">
-                <button type="submit" className="btn btn-warning text-dark fw-bold rounded-pill px-4 py-2 text-xs d-flex align-items-center gap-2 shadow-sm">
+                <button type="submit" disabled={saving} className="btn btn-warning text-dark fw-bold rounded-pill px-4 py-2 text-xs d-flex align-items-center gap-2 shadow-sm">
                   <Save size={15} />
                   <span>Save Profile Updates</span>
                 </button>

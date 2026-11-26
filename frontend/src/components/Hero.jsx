@@ -653,6 +653,26 @@ export default function Hero({
           z-index: 12;
         }
 
+        /* Large desktop monitors: use the extra width instead of leaving big empty side bands.
+           Same breakpoints as the navbar / page containers in App.css. */
+        @media (min-width: 1600px) {
+          .hero-inner-container { max-width: 1520px; padding: 0 48px; }
+          .hero-search-wrapper { max-width: 1240px; }
+          .hero-left-column { max-width: 720px; }
+        }
+        @media (min-width: 1920px) {
+          .hero-inner-container { max-width: 1760px; padding: 0 56px; }
+          .hero-search-wrapper { max-width: 1400px; }
+          .hero-left-column { max-width: 800px; }
+          .hero-serif-discover { font-size: 78px; }
+          .hero-serif-destination { font-size: 88px; }
+          .hero-subtitle { font-size: 17px; max-width: 660px; }
+        }
+        @media (min-width: 2400px) {
+          .hero-inner-container { max-width: 2000px; }
+          .hero-search-wrapper { max-width: 1560px; }
+        }
+
         .hero-search-glass-card {
           background: rgba(9, 18, 36, 0.82);
           backdrop-filter: blur(22px);
