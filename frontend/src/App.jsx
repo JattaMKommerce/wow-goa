@@ -37,6 +37,7 @@ import { AuthProvider } from './context/TaxiAuthContext';
 const CarsPage = lazyPage(() => import('./pages/customer/CarsPage'));
 const BikesPage = lazyPage(() => import('./pages/customer/BikesPage'));
 const HotelsPage = lazyPage(() => import('./pages/customer/HotelsPage'));
+const HotelbedsTestPage = lazyPage(() => import('./pages/customer/HotelbedsTestPage'));
 const FlightsPage = lazyPage(() => import('./pages/customer/FlightsPage'));
 const CarDetailsPage = lazyPage(() => import('./pages/customer/CarDetailsPage'));
 const BikeDetailsPage = lazyPage(() => import('./pages/customer/BikeDetailsPage'));
@@ -1847,6 +1848,18 @@ export default function App() {
           )
         )}
       </>
+    );
+  }
+
+  // ─── HOTELBEDS TEST BOOKING FLOW (test environment, no real reservations) ──
+  if (path === '/hotelbeds-test') {
+    return (
+      <HotelbedsTestPage
+        onNavigateHome={() => {
+          handleTabChange('selfdrive');
+          window.history.pushState(null, '', '/');
+        }}
+      />
     );
   }
 

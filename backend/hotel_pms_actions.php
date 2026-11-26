@@ -46,6 +46,23 @@ if (!function_exists('pmsLogAction')) {
     }
 }
 
+// Hotel policies sent by the Add / Edit Hotel wizard -> JSON for hotels.policies_json (null if none sent)
+if (!function_exists('pmsPoliciesJson')) {
+    function pmsPoliciesJson(array $payload): ?string {
+        $raw = $payload['policies_json'] ?? ($payload['policies'] ?? null);
+        if ($raw === null || $raw === '') return null;
+        $data = is_array($raw) ? $raw : json_decode((string)$raw, true);
+        if (!is_array($data)) return null;
+        $keys = ['cancellation_policy', 'child_policy', 'smoking_policy', 'pet_policy', 'unmarried_couple_policy', 'property_rules'];
+        $clean = [];
+        foreach ($keys as $k) {
+            if (!isset($data[$k]) || !is_scalar($data[$k])) continue;
+            $clean[$k] = mb_substr(trim((string)$data[$k]), 0, 2000);
+        }
+        return json_encode($clean, JSON_UNESCAPED_UNICODE);
+    }
+}
+
 // 1. Hotel Management (Add, Update, Delete, Status)
 if ($action === 'add_master_hotel' || $action === 'add_hotel' || $action === 'create_hotel') {
     $id = !empty($payload['id']) ? $payload['id'] : ('hotel-' . uniqid());
@@ -113,6 +130,12 @@ if ($action === 'add_master_hotel' || $action === 'add_hotel' || $action === 'cr
         $tenant_id
     ]);
 
+    // Hotel policies from the wizard's Policies step (shown on booking vouchers)
+    $policiesJson = pmsPoliciesJson($payload);
+    if ($policiesJson !== null) {
+        $pdo->prepare("UPDATE hotels SET policies_json = ? WHERE id = ?")->execute([$policiesJson, $id]);
+    }
+
     pmsLogAction($pdo, $vendor_id, 'Created Hotel Property', 'Hotels', "Hotel '{$payload['name']}' registered.");
     
     // Send operational notification
@@ -128,6 +151,19 @@ if ($action === 'add_master_hotel' || $action === 'add_hotel' || $action === 'cr
 } elseif ($action === 'update_hotel') {
     $id = $payload['id'] ?? null;
     if (!$id) throw new Exception("Missing hotel ID.");
+
+    // Vendors may only edit their own hotels (fleet / legacy ids map to the same account)
+    if ($actor['role'] === 'hotel_vendor' || $actor['role'] === 'vendor') {
+        $ownStmt = $pdo->prepare("SELECT vendor_id FROM hotels WHERE id = ?");
+        $ownStmt->execute([$id]);
+        $owner = (string)$ownStmt->fetchColumn();
+        $aliases = ['vendor-1' => 'u-4', 'vendor-2' => 'u-4', 'vendor-3' => 'u-5', 'hotel_vendor' => 'u-5', 'vendor-4' => 'u-6'];
+        if ($owner === '' || ($aliases[$owner] ?? $owner) !== ($aliases[$vendor_id] ?? $vendor_id)) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'error' => 'You can only edit your own hotels.']);
+            exit();
+        }
+    }
 
     // Multi-image handling
     $imagesList = [];
@@ -145,13 +181,15 @@ if ($action === 'add_master_hotel' || $action === 'add_hotel' || $action === 'cr
 
     $facilities = !empty($payload['facilities']) ? (is_array($payload['facilities']) ? $payload['facilities'] : json_decode($payload['facilities'], true)) : [];
     $amenitiesStr = !empty($facilities) ? implode(', ', $facilities) : ($payload['amenities'] ?? '');
+    $policiesJson = pmsPoliciesJson($payload); // null = not sent, keep what is saved
     $docsJson = isset($payload['documents_json']) ? (is_array($payload['documents_json']) ? json_encode($payload['documents_json']) : $payload['documents_json']) : null;
 
     $stmt = $pdo->prepare("UPDATE hotels SET 
         name=?, location=?, area=?, price=?, stars=?, rating=?, badge=?, amenities=?, description=?, image=?, images_json=?,
         property_type=?, phone=?, email=?, website=?, checkin_time=?, checkout_time=?,
         address=?, city=?, state=?, pincode=?, gst_number=?, property_registration_no=?,
-        facilities_json=?, wizard_step=?, profile_completion=?, documents_json=COALESCE(?, documents_json)
+        facilities_json=?, wizard_step=?, profile_completion=?, documents_json=COALESCE(?, documents_json),
+        policies_json=COALESCE(?, policies_json)
         WHERE id=?");
     $stmt->execute([
         $payload['name'] ?? '',
@@ -181,6 +219,7 @@ if ($action === 'add_master_hotel' || $action === 'add_hotel' || $action === 'cr
         intval($payload['wizard_step'] ?? 10),
         intval($payload['profile_completion'] ?? 100),
         $docsJson,
+        $policiesJson,
         $id
     ]);
 

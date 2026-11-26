@@ -1992,9 +1992,46 @@ class BookingService {
 
             // 3. Resolve Vendor ID
             $vendorId = trim($booking['vendor_id'] ?? '');
+            $isSupplierBooking = stripos((string)($booking['booking_channel'] ?? ''), 'hotelbeds') === 0 || $vendorId === 'hotelbeds';
+            $isPlatformActor = in_array(strtolower(trim((string)$actorId)), ['', 'admin', 'superadmin', 'super_admin'], true);
+
+            // 3a. No vendor to charge: external supplier bookings (Hotelbeds) and WOW GOA's own
+            // vendor-less bookings confirmed by an admin. Confirm without touching any wallet
+            // (previously this auto-created and debited a wallet named "admin").
+            if ($isSupplierBooking || ($vendorId === '' && $isPlatformActor)) {
+                $pdo->prepare("UPDATE bookings SET status = 'Confirmed', wallet_deduction_status = 'Not Applicable',
+                        payment_verification_status = 'Verified', wow_goa_platform_fee = 0,
+                        payment_verified_at = CURRENT_TIMESTAMP, payment_verified_by = ? WHERE id = ?")
+                    ->execute([$actorId ?: 'admin', $bookingId]);
+                if ($startedTransaction && $pdo->inTransaction()) {
+                    $pdo->commit();
+                }
+                return [
+                    'success' => true,
+                    'message' => "Booking #{$bookingId} confirmed. No vendor platform fee applies.",
+                    'booking_id' => $bookingId,
+                    'platform_fee' => 0,
+                    'wallet_deduction_status' => 'Not Applicable',
+                    'vendor_id' => $vendorId,
+                ];
+            }
+
             if (empty($vendorId)) {
                 // If vendor_id is not stored directly on booking, attempt fallback from item_id / item_name
                 $vendorId = $actorId ? trim($actorId) : 'vendor-unknown';
+            }
+
+            // 3b. Fleet/property aliases belong to one vendor account. Charge the account's own wallet
+            // (the one shown on its Wallet page and credited by recharges), not a separate alias wallet.
+            $walletAliases = [
+                'vendor-1' => 'u-4', 'vendor-2' => 'u-4',          // primary vehicle vendor (cars, bikes)
+                'vendor-3' => 'u-5', 'hotel_vendor' => 'u-5',      // primary hotel vendor
+                'vendor-4' => 'u-6',
+            ];
+            $aliasId = null;
+            if (isset($walletAliases[$vendorId])) {
+                $aliasId = $vendorId;
+                $vendorId = $walletAliases[$vendorId];
             }
 
             // 4. Fetch or Auto-Initialize Vendor Wallet
@@ -2002,13 +2039,10 @@ class BookingService {
             $stmtW->execute([$vendorId]);
             $wallet = $stmtW->fetch(PDO::FETCH_ASSOC);
 
-            if (!$wallet) {
-                // Also check alias (e.g. u-6 vs vendor-4)
-                $altId = ($vendorId === 'u-6') ? 'vendor-4' : (($vendorId === 'vendor-4') ? 'u-6' : null);
-                if ($altId) {
-                    $stmtW->execute([$altId]);
-                    $wallet = $stmtW->fetch(PDO::FETCH_ASSOC);
-                }
+            if (!$wallet && $aliasId) {
+                // Account wallet not created yet: fall back to the alias wallet
+                $stmtW->execute([$aliasId]);
+                $wallet = $stmtW->fetch(PDO::FETCH_ASSOC);
             }
 
             if (!$wallet) {

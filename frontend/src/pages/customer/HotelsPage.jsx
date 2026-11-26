@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import ImageCarousel from '../../components/common/ImageCarousel';
 import UnifiedGalleryViewer from '../../components/UnifiedGalleryViewer';
+import HotelbedsHotelsSection from '../../components/hotelbeds/HotelbedsHotelsSection';
 
 // "Beaches" -> "Beach", "Restaurants" -> "Restaurant" (for the "Nearest ..." label)
 const singularCategory = (c = '') => {
@@ -709,6 +710,9 @@ export default function HotelsPage({
           })}
         </div>
       )}
+
+      {/* ─── 2b. LIVE HOTELBEDS RATES (only when backend/.env has Hotelbeds keys) ─── */}
+      <HotelbedsHotelsSection checkin={pickupDate} checkout={dropDate} adults={hotelAdults} />
 
       {/* ─── 3. INTERACTIVE IMAGE GALLERY VIEWER MODAL ─── */}
       {galleryHotel && (

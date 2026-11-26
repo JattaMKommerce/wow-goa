@@ -228,6 +228,21 @@ export default function PMSAddHotelWizard({ currentUser, onAddHotel, onUpdateHot
           })(),
           checkin_time: existing.checkin_time || '14:00',
           checkout_time: existing.checkout_time || '12:00',
+          // Policies step (printed on booking vouchers)
+          ...(() => {
+            try {
+              const p = existing.policies_json ? JSON.parse(existing.policies_json) : {};
+              const pick = (k, def) => (p && typeof p[k] === 'string' && p[k] !== '' ? p[k] : def);
+              return {
+                cancellation_policy: pick('cancellation_policy', ''),
+                child_policy: pick('child_policy', ''),
+                smoking_policy: pick('smoking_policy', 'Non-Smoking Property'),
+                pet_policy: pick('pet_policy', 'No Pets Allowed'),
+                unmarried_couple_policy: pick('unmarried_couple_policy', 'Allowed'),
+                property_rules: pick('property_rules', ''),
+              };
+            } catch { return {}; }
+          })(),
           base_price: existing.price || '',
           documents: (() => { try { return existing.documents_json ? JSON.parse(existing.documents_json) : {}; } catch { return {}; } })()
         });
@@ -250,6 +265,16 @@ export default function PMSAddHotelWizard({ currentUser, onAddHotel, onUpdateHot
       )}
     </div>
   );
+
+  // Policies step -> saved on the hotel and printed on this hotel's booking vouchers
+  const policiesJson = () => JSON.stringify({
+    cancellation_policy: form.cancellation_policy || '',
+    child_policy: form.child_policy || '',
+    smoking_policy: form.smoking_policy || '',
+    pet_policy: form.pet_policy || '',
+    unmarried_couple_policy: form.unmarried_couple_policy || '',
+    property_rules: form.property_rules || '',
+  });
 
   const handleSaveDraft = async () => {
     setSaving(true);
@@ -281,7 +306,8 @@ export default function PMSAddHotelWizard({ currentUser, onAddHotel, onUpdateHot
         pincode: form.pincode,
         wizard_step: step,
         profile_completion: Math.round((step / 10) * 100),
-        documents_json: JSON.stringify(form.documents || {})
+        documents_json: JSON.stringify(form.documents || {}),
+        policies_json: policiesJson()
       };
       if (effectiveId) {
         if (onUpdateHotel) await onUpdateHotel({ ...payload, id: effectiveId });
@@ -337,7 +363,8 @@ export default function PMSAddHotelWizard({ currentUser, onAddHotel, onUpdateHot
         facilities_json: JSON.stringify(form.facilities),
         wizard_step: 10,
         profile_completion: 100,
-        documents_json: JSON.stringify(form.documents || {})
+        documents_json: JSON.stringify(form.documents || {}),
+        policies_json: policiesJson()
       };
       if (effectiveId) {
         if (onUpdateHotel) await onUpdateHotel({ ...payload, id: effectiveId });
@@ -577,6 +604,12 @@ export default function PMSAddHotelWizard({ currentUser, onAddHotel, onUpdateHot
               <select className="form-select form-select-sm" value={form.pet_policy} onChange={e => set('pet_policy', e.target.value)}>
                 {['No Pets Allowed', 'Pets Welcome', 'Small Pets Only'].map(o => <option key={o}>{o}</option>)}
               </select>
+            </div>
+          </div>
+          <div className="col-12">
+            <div className="alert alert-info py-2 px-3 mb-0" style={{ fontSize: '0.78rem' }}>
+              These policies are printed on your guests' booking vouchers (PDF and email). Write one rule per line.
+              Refund percentages come from <strong>Cancellation Policy</strong> in the menu; the note below is shown with them.
             </div>
           </div>
           <div className="col-12">{fld('Cancellation Policy', 'cancellation_policy', 'textarea', 'Free cancellation up to 24 hours before check-in. After that, first night charge applies...')}</div>

@@ -19,6 +19,7 @@ class VoucherPdf {
     private $wReg;
     private $wBold;
     private $title = 'Document';
+    private $images = []; // name => [w, h, colorspace, decode, bytes]
 
     public function __construct(string $title = 'Document') {
         $this->wReg = array_map('intval', explode(',', self::W_REG));
@@ -30,6 +31,68 @@ class VoucherPdf {
     public function addPage(): void {
         $this->pages[] = '';
         $this->cur = count($this->pages) - 1;
+    }
+
+    public function pageCount(): int {
+        return count($this->pages);
+    }
+
+    public function setPage(int $i): void {
+        if (isset($this->pages[$i])) $this->cur = $i;
+    }
+
+    // ── images (JPEG only: embedded as-is with DCTDecode, no GD needed) ─────────
+
+    /** Registers JPEG bytes; returns the image name to draw, or null if the bytes aren't a usable JPEG. */
+    public function addJpeg(string $bytes): ?string {
+        $info = @getimagesizefromstring($bytes);
+        if (!$info || ($info[2] ?? 0) !== IMAGETYPE_JPEG || $info[0] < 1 || $info[1] < 1) return null;
+        $ch = (int)($info['channels'] ?? 3);
+        $cs = $ch === 1 ? 'DeviceGray' : ($ch === 4 ? 'DeviceCMYK' : 'DeviceRGB');
+        $name = 'Im' . (count($this->images) + 1);
+        // Adobe CMYK JPEGs are stored inverted
+        $this->images[$name] = [$info[0], $info[1], $cs, $ch === 4 ? ' /Decode [1 0 1 0 1 0 1 0]' : '', $bytes];
+        return $name;
+    }
+
+    /** Draws an image filling the box (cropped, centred, like CSS object-fit: cover), with optional rounded corners. */
+    public function image(string $name, float $x, float $y, float $w, float $h, float $r = 0): void {
+        if (!isset($this->images[$name])) return;
+        [$iw, $ih] = $this->images[$name];
+        $scale = max($w / $iw, $h / $ih);
+        $dw = $iw * $scale; $dh = $ih * $scale;
+        $dx = $x - ($dw - $w) / 2; $dy = $y - ($dh - $h) / 2;
+        $this->out('q ' . $this->pathRect($x, $y, $w, $h, $r) . ' W n');
+        $this->out(sprintf('q %.2F 0 0 %.2F %.2F %.2F cm /%s Do Q', $dw, $dh, $dx, self::PAGE_H - $dy - $dh, $name));
+        $this->out('Q');
+    }
+
+    /** Filled five-point star centred at ($cx, $cy). */
+    public function star(float $cx, float $cy, float $r, string $color): void {
+        $pts = [];
+        for ($i = 0; $i < 10; $i++) {
+            $rad = ($i % 2 === 0) ? $r : $r * 0.45;
+            $a = -M_PI / 2 + $i * M_PI / 5;
+            $pts[] = sprintf('%.2F %.2F', $cx + $rad * cos($a), self::PAGE_H - ($cy + $rad * sin($a)));
+        }
+        $this->out(self::rgb($color) . ' rg ' . $pts[0] . ' m ' . implode(' l ', array_slice($pts, 1)) . ' l h f');
+    }
+
+    /** Several styled runs on one line: [[text, bold, color], ...]. $align L or R (x = right edge). */
+    public function runs(float $x, float $y, array $runs, float $size, string $align = 'L'): float {
+        $enc = []; $total = 0;
+        foreach ($runs as $run) {
+            $e = self::enc((string)$run[0]);
+            $w = $this->widthEnc($e, $size, !empty($run[1]));
+            $enc[] = [$e, !empty($run[1]), $run[2] ?? '#000000', $w];
+            $total += $w;
+        }
+        if ($align === 'R') $x -= $total;
+        foreach ($enc as [$e, $b, $c, $w]) {
+            $this->textEnc($x, $y, $e, $size, $b, $c);
+            $x += $w;
+        }
+        return $total;
     }
 
     // ── text helpers ──────────────────────────────────────────────────────────
@@ -141,6 +204,14 @@ class VoucherPdf {
         $ops = [];
         if ($fill) $ops[] = self::rgb($fill) . ' rg';
         if ($stroke) $ops[] = self::rgb($stroke) . ' RG ' . sprintf('%.2F w', $lw);
+        $ops[] = $this->pathRect($x, $y, $w, $h, $r);
+        $ops[] = $fill && $stroke ? 'B' : ($fill ? 'f' : 'S');
+        $this->out(implode(' ', $ops));
+    }
+
+    /** Path operators for a (rounded) rectangle; the caller adds fill / stroke / clip. */
+    private function pathRect(float $x, float $y, float $w, float $h, float $r = 0): string {
+        $ops = [];
         $X = $x; $Y = self::PAGE_H - $y - $h;
         if ($r <= 0) {
             $ops[] = sprintf('%.2F %.2F %.2F %.2F re', $X, $Y, $w, $h);
@@ -158,8 +229,7 @@ class VoucherPdf {
             $ops[] = sprintf('%.2F %.2F %.2F %.2F %.2F %.2F c', $X, $Y + $r - $k, $X + $r - $k, $Y, $X + $r, $Y);
             $ops[] = 'h';
         }
-        $ops[] = $fill && $stroke ? 'B' : ($fill ? 'f' : 'S');
-        $this->out(implode(' ', $ops));
+        return implode(' ', $ops);
     }
 
     public function line(float $x1, float $y1, float $x2, float $y2, string $color, float $lw = 0.6): void {
@@ -178,12 +248,20 @@ class VoucherPdf {
             self::esc(self::enc($this->title)), gmdate('YmdHis') . 'Z');
         $kids = [];
         $n = 6;
+        $xobj = '';
+        foreach ($this->images as $name => [$iw, $ih, $cs, $decode, $bytes]) {
+            $id = $n++;
+            $objs[$id] = sprintf("<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /%s /BitsPerComponent 8%s /Filter /DCTDecode /Length %d >>\nstream\n",
+                $iw, $ih, $cs, $decode, strlen($bytes)) . $bytes . "\nendstream";
+            $xobj .= "/$name $id 0 R ";
+        }
+        $res = '/Font << /F1 3 0 R /F2 4 0 R >>' . ($xobj !== '' ? ' /XObject << ' . $xobj . '>>' : '');
         foreach ($this->pages as $content) {
             $pageId = $n++;
             $contId = $n++;
             $kids[] = "$pageId 0 R";
-            $objs[$pageId] = sprintf('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.2F %.2F] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents %d 0 R >>',
-                self::PAGE_W, self::PAGE_H, $contId);
+            $objs[$pageId] = sprintf('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.2F %.2F] /Resources << %s >> /Contents %d 0 R >>',
+                self::PAGE_W, self::PAGE_H, $res, $contId);
             if (function_exists('gzcompress')) {
                 $data = gzcompress($content);
                 $objs[$contId] = '<< /Length ' . strlen($data) . " /Filter /FlateDecode >>\nstream\n" . $data . "\nendstream";
@@ -210,143 +288,348 @@ class VoucherPdf {
         return $pdf;
     }
 
+
     // ── booking voucher layout ────────────────────────────────────────────────
 
+    /** Amount with Indian digit grouping (12,34,567), no currency. Decimals only when there are paise. */
+    public static function num($v): string {
+        $v = round((float)$v, 2);
+        $neg = $v < 0; $v = abs($v);
+        $int = (string)(int)floor($v);
+        $dec = round($v - floor($v), 2);
+        $last3 = substr($int, -3);
+        $rest = substr($int, 0, -3);
+        $out = $rest !== '' ? preg_replace('/\B(?=(\d{2})+(?!\d))/', ',', $rest) . ',' . $last3 : $last3;
+        if ($dec > 0.004) $out .= substr(number_format($dec, 2, '.', ''), 1);
+        return ($neg ? '-' : '') . $out;
+    }
+
+    public static function inr($v): string {
+        return 'INR ' . self::num($v);
+    }
+
+    private function logo(float $x, float $y, float $size, string $align = 'L'): void {
+        $this->runs($x, $y, [['wow', true, '#F26B21'], ['goa', true, '#1E3A8A']], $size, $align);
+    }
+
+    private function poly(array $pts, string $color): void {
+        $p = [];
+        foreach ($pts as [$px, $py]) $p[] = sprintf('%.2F %.2F', $px, self::PAGE_H - $py);
+        $this->out(self::rgb($color) . ' rg ' . $p[0] . ' m ' . implode(' l ', array_slice($p, 1)) . ' l h f');
+    }
+
+    private function icon(string $kind, float $x, float $y, string $c): void {
+        if ($kind === 'pin') {
+            $this->rect($x - 3.6, $y - 6, 7.2, 7.2, $c, null, 0, 3.6);
+            $this->poly([[$x - 3.1, $y - 1.4], [$x + 3.1, $y - 1.4], [$x, $y + 3.6]], $c);
+            $this->rect($x - 1.3, $y - 3.7, 2.6, 2.6, '#FFFFFF', null, 0, 1.3);
+        } elseif ($kind === 'phone') {
+            $this->rect($x - 2.8, $y - 5, 5.6, 9, null, $c, 1.1, 1.4);
+            $this->line($x - 1, $y + 2.4, $x + 1, $y + 2.4, $c, 0.9);
+        } elseif ($kind === 'mail') {
+            $this->rect($x - 4, $y - 3.4, 8, 6, null, $c, 1, 0.8);
+            $this->line($x - 4, $y - 3.4, $x, $y, $c, 0.9);
+            $this->line($x + 4, $y - 3.4, $x, $y, $c, 0.9);
+        }
+    }
+
     /**
-     * $d keys (plain UTF-8 text, NOT html-escaped):
-     *   booking_id, customer_name, email, phone, item_name, section_header,
-     *   primary_label, primary_value, pickup_label, pickup_value, loc_label, pickup_loc,
-     *   drop_label, drop_value, drop_loc, total, pay_mode, pay_status,
-     *   guidelines (string[]), helpline, support_email, portal_url, issued_at
+     * A4 booking voucher (page 1: what you booked; page 2: payment, cancellation and policies).
+     * All text is plain UTF-8 (NOT html-escaped). Every key is optional.
+     *
+     *   booking_id, ref_label, ref_value, booked_on
+     *   status            'confirmed' | 'pending' | 'cancelled'   (page-2 banner), status_note
+     *   info_title, info_lines[]                                 (boxed notice under the header)
+     *   title, stars (0-5), subtitle, address, contact_phone, contact_email, image_jpeg (raw JPEG bytes)
+     *   rows[]            ['label' => .., 'cols' => [[small label, value, note], ..]]  or
+     *                     ['label' => .., 'title' => .., 'lines' => [..], 'bullets' => [..]]
+     *   paid              ['label' => 'Paid Amount', 'text' => 'INR 8,116 Paid', 'pill' => 'Paid', 'tone' => green|amber|red]
+     *   notes[]           ("Please note" bullets)
+     *   price_rows[]      [label, amount, 'normal'|'discount'], total, paid_rows[] [label, amount], due [label, amount]
+     *   cancellation[]    policies_title, policies[] [heading, bullets[]]
+     *   helpline, portal_url, issued_at
      */
     public static function buildBookingVoucher(array $d): string {
-        $g = function ($k, $def = '') use ($d) {
-            $v = isset($d[$k]) ? trim((string)$d[$k]) : '';
+        $s = function ($k, $def = '') use ($d) {
+            $v = $d[$k] ?? '';
+            $v = is_scalar($v) ? trim((string)$v) : '';
             return $v === '' ? $def : $v;
         };
-        $navy = '#0D1B2E'; $orange = '#FF6333'; $slate = '#64748B'; $ink = '#0F172A';
-        $line = '#E2E8F0'; $soft = '#F8FAFC'; $green = '#16A34A'; $body = '#475569';
-
-        $pdf = new self('Booking Voucher #' . $g('booking_id'));
-        $L = 40; $R = self::PAGE_W - 40; $W = $R - $L;
-
-        // Header band
-        $pdf->rect(0, 0, self::PAGE_W, 112, $navy);
-        $pdf->rect(0, 112, self::PAGE_W, 4, $orange);
-        $pdf->text($L, 50, 'WOW GOA', 28, true, '#FFFFFF');
-        $pdf->text($L, 68, 'RENTALS & EXPERIENCES', 9, true, '#CBD5E1');
-        $pdf->text($L, 86, 'Official Travel Reservation Voucher', 10, false, '#94A3B8');
-        $pdf->text($R, 40, 'BOOKING ID', 8, true, '#94A3B8', 'R');
-        $pdf->text($R, 62, '#' . $g('booking_id'), 17, true, '#FFFFFF', 'R');
-        $badge = 'CONFIRMED';
-        $bw = $pdf->width($badge, 9, true) + 22;
-        $pdf->rect($R - $bw, 72, $bw, 18, $orange, null, 0, 9);
-        $pdf->text($R - $bw / 2, 84.5, $badge, 9, true, '#FFFFFF', 'C');
-
-        // Greeting
-        $y = 148;
-        $y += $pdf->textBlock($L, $y, 'Dear ' . $g('customer_name', 'Valued Customer') . ',', 12, true, $ink, $W, 16) - 16;
-        $y += 18;
-        $y += $pdf->textBlock($L, $y, 'Thank you for booking with WOW GOA! Your reservation is confirmed. Please keep this voucher handy (printed or on your phone) and show it at handover / check-in.', 10, false, $body, $W, 14);
-        $y += 10;
-
-        // Main service box: label on the left, value on the right
-        $rows = [
-            [$g('primary_label'), $g('primary_value', '-'), '#EA580C'],
-            [$g('pickup_label'), $g('pickup_value', '-'), $ink],
-            [$g('loc_label'), $g('pickup_loc', '-'), $ink],
-            [$g('drop_label'), $g('drop_value', '-'), $ink],
-            ['Return / Drop Location', $g('drop_loc', '-'), $ink],
-        ];
-        $pad = 14; $valW = $W * 0.58;
-        $itemLines = $pdf->wrap($g('item_name', 'Booking'), 15, true, $W - 2 * $pad);
-        $rowH = [];
-        foreach ($rows as $i => $r) $rowH[$i] = max(1, count($pdf->wrap($r[1], 10, true, $valW))) * 13 + 11;
-        $boxH = $pad + 14 + count($itemLines) * 19 + 10 + array_sum($rowH) + $pad - 6;
-        $pdf->rect($L, $y, $W, $boxH, $soft, $line, 0.8, 8);
-        $cy = $y + $pad + 7;
-        $pdf->text($L + $pad, $cy, strtoupper($g('section_header')), 8.5, true, $slate);
-        $cy += 8;
-        foreach ($itemLines as $ln) { $cy += 19; $pdf->textEnc($L + $pad, $cy, $ln, 15, true, $navy); }
-        $cy += 10;
-        foreach ($rows as $i => $r) {
-            $pdf->line($L + $pad, $cy, $R - $pad, $cy, $line);
-            $pdf->text($L + $pad, $cy + 16, $r[0], 10, false, $slate);
-            $pdf->textBlock($R - $pad, $cy + 16, $r[1], 10, true, $r[2], $valW, 13, 'R');
-            $cy += $rowH[$i];
-        }
-        $y += $boxH + 14;
-
-        // Two half boxes: guest details | payment summary (label above value)
-        $half = ($W - 14) / 2;
-        $left = [
-            ['Guest Name', $g('customer_name', '-'), $ink],
-            ['Email', $g('email', '-'), $ink],
-            ['Phone', $g('phone', '-'), $ink],
-        ];
-        $right = [
-            ['Total Amount', 'Rs. ' . $g('total', '0.00'), $green],
-            ['Payment Mode', $g('pay_mode', '-'), $ink],
-            ['Payment Status', $g('pay_status', '-'), $green],
-        ];
-        $measure = function (array $items) use ($pdf, $half, $pad) {
-            $h = $pad + 18;
-            foreach ($items as $it) $h += 12 + count($pdf->wrap($it[1], 10.5, true, $half - 2 * $pad)) * 13 + 7;
-            return $h + $pad - 7;
+        $list = function ($k) use ($d) {
+            return (isset($d[$k]) && is_array($d[$k])) ? array_values($d[$k]) : [];
         };
-        $hh = max($measure($left), $measure($right));
-        foreach ([[$L, 'Guest Details', $left], [$L + $half + 14, 'Payment & Billing Summary', $right]] as [$bx, $btitle, $items]) {
-            $pdf->rect($bx, $y, $half, $hh, $soft, $line, 0.8, 8);
-            $cy = $y + $pad + 7;
-            $pdf->text($bx + $pad, $cy, strtoupper($btitle), 8.5, true, $slate);
-            $cy += 11;
+        $C = [
+            'ink' => '#111827', 'body' => '#4B5563', 'muted' => '#6B7280', 'faint' => '#9CA3AF',
+            'line' => '#E5E7EB', 'soft' => '#EEF2FF', 'blue' => '#1D4ED8', 'star' => '#F5B301',
+            'green' => '#15803D', 'greenBg' => '#DCFCE7', 'amber' => '#B45309', 'amberBg' => '#FEF3C7',
+            'red' => '#B91C1C', 'redBg' => '#FEE2E2',
+        ];
+
+        $pdf = new self('Booking Voucher ' . $s('booking_id'));
+        $L = 48; $R = self::PAGE_W - 48; $W = $R - $L; $pad = 18;
+        $colX = $L + 178; $colW = $R - $pad - $colX;   // right-hand column of the detail rows
+        $limit = self::PAGE_H - 84;                    // keep clear of the footer strip
+        $st = ['y' => 0, 'card' => null];
+
+        // Wrapped text as draw ops; $y is the TOP of the first line. Returns the y below the last line.
+        $para = function (array &$ops, float $x, float $y, string $txt, float $size, bool $bold, string $color, float $maxW, float $lead) use ($pdf) {
+            if (trim($txt) === '') return $y;
+            foreach ($pdf->wrap($txt, $size, $bold, $maxW) as $ln) {
+                $ops[] = ['textEnc', $x, $y + $size * 0.8, $ln, $size, $bold, $color];
+                $y += $lead;
+            }
+            return $y;
+        };
+        $bullets = function (array &$ops, float $x, float $y, array $items, float $size, string $color, float $maxW, float $lead, string $dot) use ($para) {
             foreach ($items as $it) {
-                $cy += 12;
-                $pdf->text($bx + $pad, $cy, $it[0], 8.5, false, $slate);
-                $cy += 13;
-                $used = $pdf->textBlock($bx + $pad, $cy, $it[1], 10.5, true, $it[2], $half - 2 * $pad, 13);
-                $cy += $used - 13 + 7;
+                $it = trim((string)$it);
+                if ($it === '') continue;
+                $ops[] = ['rect', $x, $y + $size * 0.36, 3.2, 3.2, $dot, null, 0, 1.6];
+                $y = $para($ops, $x + 10, $y, $it, $size, false, $color, $maxW - 10, $lead) + 3;
             }
-        }
-        $y += $hh + 14;
-
-        // Guidelines box with an orange accent bar
-        $bullets = array_values(array_filter(array_map('trim', (array)($d['guidelines'] ?? []))));
-        $bLines = [];
-        foreach ($bullets as $b) $bLines[] = $pdf->wrap($b, 9.5, false, $W - 2 * $pad - 14);
-        $gh = $pad + 18;
-        foreach ($bLines as $bl) $gh += count($bl) * 13 + 4;
-        $gh += $pad - 4;
-        if ($y + $gh > self::PAGE_H - 90) { $pdf->addPage(); $y = 50; }
-        $pdf->rect($L, $y, $W, $gh, '#FFF7ED', '#FED7AA', 0.8, 8);
-        $pdf->rect($L, $y, 4, $gh, $orange);
-        $cy = $y + $pad + 7;
-        $pdf->text($L + $pad, $cy, 'IMPORTANT GUIDELINES', 8.5, true, '#EA580C');
-        $cy += 6;
-        foreach ($bLines as $bl) {
-            $cy += 13;
-            $pdf->text($L + $pad, $cy, "\u{2022}", 9.5, true, $orange);
-            foreach ($bl as $k => $ln) {
-                if ($k > 0) $cy += 13;
-                $pdf->textEnc($L + $pad + 12, $cy, $ln, 9.5, false, $body);
+            return $y;
+        };
+        // Draw ops with every y offset by $top.
+        $exec = function (array $ops, float $top) use ($pdf) {
+            foreach ($ops as $op) {
+                $m = array_shift($op);
+                if ($m === 'textEnc') $pdf->textEnc($op[0], $op[1] + $top, $op[2], $op[3], $op[4], $op[5], $op[6] ?? 'L');
+                elseif ($m === 'text') $pdf->text($op[0], $op[1] + $top, $op[2], $op[3], $op[4], $op[5], $op[6] ?? 'L');
+                elseif ($m === 'rect') $pdf->rect($op[0], $op[1] + $top, $op[2], $op[3], $op[4], $op[5] ?? null, $op[6] ?? 0.8, $op[7] ?? 0);
+                elseif ($m === 'line') $pdf->line($op[0], $op[1] + $top, $op[2], $op[3] + $top, $op[4], $op[5] ?? 0.6);
+                elseif ($m === 'star') $pdf->star($op[0], $op[1] + $top, $op[2], $op[3]);
+                elseif ($m === 'image') $pdf->image($op[0], $op[1], $op[2] + $top, $op[3], $op[4], $op[5] ?? 0);
+                elseif ($m === 'icon') $pdf->icon($op[0], $op[1], $op[2] + $top, $op[3]);
             }
-            $cy += 4;
-        }
-        $y += $gh + 18;
+        };
 
-        // Contact strip
-        if ($y > self::PAGE_H - 80) { $pdf->addPage(); $y = 50; }
-        $pdf->text($L, $y, 'Need help? Helpline: ' . $g('helpline', '-') . '   |   Email: ' . $g('support_email', 'support@wowgoa.in'), 9.5, true, $ink);
-        $y += 14;
-        if ($g('portal_url') !== '') {
-            $pdf->text($L, $y, 'Track your booking anytime: ' . $g('portal_url'), 9.5, false, $body);
+        $header = function () use ($pdf, $s, $L, $R, $C, &$st) {
+            $pdf->logo($L, 64, 27);
+            $pdf->text($L + 1, 79, "Rentals  \u{00B7}  Stays  \u{00B7}  Experiences", 7.5, false, $C['faint']);
+            $y = 50;
+            $pdf->runs($R, $y, [['Booking ID ', false, $C['muted']], [$s('booking_id', '-'), true, $C['ink']]], 9.5, 'R');
+            if ($s('ref_value') !== '') {
+                $y += 15;
+                $pdf->runs($R, $y, [[$s('ref_label', 'Reference') . ' : ', false, $C['muted']], [$s('ref_value'), true, $C['ink']]], 9.5, 'R');
+            }
+            if ($s('booked_on') !== '') {
+                $y += 15;
+                $pdf->text($R, $y, 'Booked on ' . $s('booked_on'), 8.5, false, $C['faint'], 'R');
+            }
+            $st['y'] = max(100, $y + 20);
+        };
+        $cardOpen = function () use (&$st) { $st['card'] = $st['y']; };
+        $cardClose = function () use ($pdf, $L, $W, $C, &$st) {
+            if ($st['card'] === null) return;
+            $pdf->rect($L, $st['card'], $W, $st['y'] - $st['card'], null, $C['line'], 0.9, 10);
+            $st['card'] = null;
+        };
+        // Place a block of $h points at the cursor, moving to a new page first if it doesn't fit.
+        $place = function (array $ops, float $h) use ($pdf, $exec, $header, $cardOpen, $cardClose, $limit, &$st) {
+            if ($st['y'] + $h > $limit && $st['y'] > 140) {
+                $inCard = $st['card'] !== null;
+                if ($inCard) $cardClose();
+                $pdf->addPage();
+                $header();
+                if ($inCard) { $cardOpen(); $st['y'] += 14; }
+            }
+            $exec($ops, $st['y']);
+            $st['y'] += $h;
+        };
+        $tones = [
+            'green' => [$C['greenBg'], $C['green']],
+            'amber' => [$C['amberBg'], $C['amber']],
+            'red' => [$C['redBg'], $C['red']],
+        ];
+
+        // ═════ Page 1: the booking ═════
+        $header();
+
+        $info = $list('info_lines');
+        if ($info) {
+            $ops = [];
+            $y = $para($ops, $L + 14, 13, $s('info_title', 'BOOKING INFORMATION'), 10.5, true, $C['ink'], $W - 28, 14) + 5;
+            foreach ($info as $i => $ln) $y = $para($ops, $L + 14, $y, ($i + 1) . ') ' . $ln, 8.8, false, $C['body'], $W - 28, 12.5) + 3;
+            $y += 9;
+            array_unshift($ops, ['rect', $L, 0, $W, $y, null, $C['line'], 0.9, 10]);
+            $place($ops, $y);
+            $st['y'] += 12;
         }
 
-        // Footer (bottom of the last page)
-        $fy = self::PAGE_H - 46;
-        $pdf->line($L, $fy, $R, $fy, $line, 0.8);
-        $pdf->text(self::PAGE_W / 2, $fy + 16, 'Issued on ' . $g('issued_at') . '  |  This is a computer-generated voucher and does not need a signature.', 8, false, '#94A3B8', 'C');
-        $pdf->text(self::PAGE_W / 2, $fy + 28, "\u{00A9} " . date('Y') . ' WOW GOA  ' . "\u{2022}" . '  Goa Airport (Dabolim & Mopa)  ' . "\u{2022}" . '  Panaji  ' . "\u{2022}" . '  Calangute', 8, false, '#94A3B8', 'C');
+        $cardOpen();
+        // Hero: name, stars, address / contact, photo on the right
+        $img = (!empty($d['image_jpeg']) && is_string($d['image_jpeg'])) ? $pdf->addJpeg($d['image_jpeg']) : null;
+        $imgW = 140; $imgH = 102;
+        $tw = $W - 2 * $pad - ($img ? $imgW + 18 : 0);
+        $ops = [];
+        $y = $para($ops, $L + $pad, $pad, $s('title', 'Your booking'), 16.5, true, $C['blue'], $tw, 21);
+        $stars = max(0, min(5, (int)($d['stars'] ?? 0)));
+        if ($stars > 0) {
+            for ($i = 0; $i < $stars; $i++) $ops[] = ['star', $L + $pad + 6 + $i * 14, $y + 8, 6.2, $C['star']];
+            $y += 18;
+        }
+        if ($s('subtitle') !== '') $y = $para($ops, $L + $pad, $y + 2, $s('subtitle'), 9.5, true, $C['muted'], $tw, 13) + 2;
+        $y += 6;
+        foreach ([['pin', $s('address')], ['phone', $s('contact_phone')], ['mail', $s('contact_email')]] as [$ic, $val]) {
+            if ($val === '') continue;
+            $ops[] = ['icon', $ic, $L + $pad + 4, $y + 6, $C['faint']];
+            $y = $para($ops, $L + $pad + 17, $y, $val, 9.5, false, $ic === 'mail' ? $C['blue'] : $C['body'], $tw - 17, 13) + 6;
+        }
+        if ($img) $ops[] = ['image', $img, $R - $pad - $imgW, $pad, $imgW, $imgH, 6];
+        $place($ops, max($y + 6, $img ? $pad + $imgH + $pad : 0));
+
+        // Detail rows: label on the left, content on the right
+        foreach ($list('rows') as $row) {
+            if (!is_array($row)) continue;
+            $ops = [['line', $L, 0, $R, 0, $C['line'], 0.8]];
+            $top = 17;
+            $ly = $para($ops, $L + $pad, $top, (string)($row['label'] ?? ''), 10.5, true, $C['ink'], $colX - $L - $pad - 14, 14);
+            $y = $top;
+            $cols = (isset($row['cols']) && is_array($row['cols'])) ? array_values($row['cols']) : [];
+            if ($cols) {
+                $cw = $colW / count($cols);
+                $maxY = $y;
+                foreach ($cols as $i => $c) {
+                    $c = array_values((array)$c) + ['', '', ''];
+                    $cx = $colX + $i * $cw;
+                    $cy = $para($ops, $cx, $y, (string)$c[0], 8.5, false, $C['muted'], $cw - 12, 12);
+                    if ((string)$c[0] !== '') $cy += 3;
+                    $cy = $para($ops, $cx, $cy, (string)$c[1], 12.5, false, $C['ink'], $cw - 12, 16);
+                    $cy = $para($ops, $cx, $cy + 1, (string)$c[2], 9, false, $C['body'], $cw - 12, 12);
+                    $maxY = max($maxY, $cy);
+                }
+                $y = $maxY;
+            }
+            $y = $para($ops, $colX, $y, (string)($row['title'] ?? ''), 11.5, false, $C['ink'], $colW, 15);
+            foreach ((array)($row['lines'] ?? []) as $ln) $y = $para($ops, $colX, $y + 1, (string)$ln, 9.5, false, $C['body'], $colW, 13);
+            if (!empty($row['bullets'])) $y = $bullets($ops, $colX, $y + 3, (array)$row['bullets'], 9.5, $C['body'], $colW, 13, $C['muted']);
+            $place($ops, max($y, $ly) + 17);
+        }
+
+        // Paid amount + status pill
+        $paid = (isset($d['paid']) && is_array($d['paid'])) ? $d['paid'] : [];
+        if ($paid) {
+            $ops = [['line', $L, 0, $R, 0, $C['line'], 0.8]];
+            $ly = $para($ops, $L + $pad, 18, (string)($paid['label'] ?? 'Paid Amount'), 10.5, true, $C['ink'], $colX - $L - $pad - 14, 14);
+            $amt = (string)($paid['text'] ?? '');
+            $aw = $pdf->width($amt, 13.5, true);
+            $ops[] = ['text', $colX, 30, $amt, 13.5, true, $C['ink']];
+            $h = 36;
+            $pill = trim((string)($paid['pill'] ?? ''));
+            if ($pill !== '') {
+                [$bg, $fg] = $tones[$paid['tone'] ?? 'green'] ?? $tones['green'];
+                $pw = $pdf->width($pill, 9, false) + 18;
+                $px = $colX + $aw + 12; $py = 16;
+                if ($px + $pw > $R - $pad) { $px = $colX; $py = 40; }
+                $ops[] = ['rect', $px, $py, $pw, 19, $bg, null, 0, 4];
+                $ops[] = ['text', $px + 9, $py + 12.8, $pill, 9, false, $fg];
+                $h = max($h, $py + 19);
+            }
+            $place($ops, max($h, $ly) + 17);
+        }
+        $cardClose();
+
+        $notes = $list('notes');
+        if ($notes) {
+            $st['y'] += 18;
+            $ops = [['text', $L + 2, 10, 'Please note', 10.5, true, $C['ink']]];
+            $y = $bullets($ops, $L + 4, 20, $notes, 9, $C['muted'], $W - 8, 12.5, $C['faint']);
+            $place($ops, $y);
+        }
+
+        // ═════ Page 2: payment, cancellation, policies ═════
+        $pdf->addPage();
+        $header();
+        $status = $s('status', 'confirmed');
+        // Light tint + coloured edge: big dark fills show tile seams in some PDF viewers (Microsoft Edge)
+        [$bg, $edge, $fg, $l1, $l2] = $status === 'cancelled'
+            ? ['#FEF2F2', '#DC2626', '#991B1B', 'Booking update', 'This booking has been cancelled']
+            : ($status === 'pending'
+                ? ['#FFFBEB', '#D97706', '#92400E', 'Thank you for booking with us!', 'Your booking request is received']
+                : ['#ECFDF3', '#16A34A', '#166534', 'Thank you for booking with us!', 'Your booking is confirmed']);
+        $ops = [];
+        $ops[] = ['text', $L + 26, 28, $l1, 10, false, $C['body']];
+        $ops[] = ['text', $L + 26, 52, $l2, 19, true, $fg];
+        $bh = 72;
+        if ($s('status_note') !== '') $bh = $para($ops, $L + 26, 62, $s('status_note'), 9, false, $C['body'], $W - 52, 12) + 12;
+        array_unshift($ops, ['rect', $L + 10, 14, 4, $bh - 28, $edge, null, 0, 2]);
+        array_unshift($ops, ['rect', $L, 0, $W, $bh, $bg, $edge, 0.8, 10]);
+        $place($ops, $bh);
+        $st['y'] += 14;
+
+        $cardOpen();
+        $place([['text', $L + $pad, $pad + 11, 'Payment and Cancellation', 13.5, true, $C['ink']]], $pad + 26);
+        $px = $L + 178; $pr = $R - $pad;
+        $ops = [];
+        $ly = $para($ops, $L + $pad, 2, 'Price Breakup', 10.5, true, $C['ink'], 150, 14);
+        $ly = $para($ops, $L + $pad, $ly, '(in INR)', 9, false, $C['muted'], 150, 12);
+        $y = 2;
+        foreach ($list('price_rows') as $prow) {
+            $prow = array_values((array)$prow) + ['', 0, 'normal'];
+            $disc = $prow[2] === 'discount';
+            $col = $disc ? $C['green'] : $C['body'];
+            $y2 = $para($ops, $px, $y, (string)$prow[0], 9.5, false, $col, $pr - $px - 90, 13);
+            $ops[] = ['text', $pr, $y + 7.6, ($disc ? '- ' : '') . self::num($prow[1]), 9.5, false, $col, 'R'];
+            $y = $y2 + 8;
+        }
+        $ops[] = ['line', $px, $y, $pr, $y, '#CBD5E1', 0.8];
+        $y += 12;
+        $ops[] = ['text', $px, $y + 10, 'Total Price (in INR)', 11.5, true, $C['ink']];
+        $ops[] = ['text', $pr, $y + 10, self::num($d['total'] ?? 0), 11.5, true, $C['ink'], 'R'];
+        $y += 22;
+        foreach ($list('paid_rows') as $r) {
+            $r = array_values((array)$r) + ['', 0];
+            $y2 = $para($ops, $px, $y, (string)$r[0], 8.5, true, $C['muted'], $pr - $px - 90, 12);
+            $ops[] = ['text', $pr, $y + 6.8, self::num($r[1]), 8.5, true, $C['muted'], 'R'];
+            $y = $y2 + 4;
+        }
+        $due = $list('due');
+        if ($due) {
+            $y2 = $para($ops, $px, $y + 2, (string)$due[0], 9.5, true, $C['red'], $pr - $px - 90, 13);
+            $ops[] = ['text', $pr, $y + 2 + 7.6, self::num($due[1] ?? 0), 9.5, true, $C['red'], 'R'];
+            $y = $y2 + 4;
+        }
+        $place($ops, max($y, $ly) + 16);
+
+        $canc = $list('cancellation');
+        if ($canc) {
+            $ops = [['line', $L, 0, $R, 0, $C['line'], 0.8]];
+            $ly = $para($ops, $L + $pad, 17, 'Cancellation', 10.5, true, $C['ink'], 150, 14);
+            $ly = $para($ops, $L + $pad, $ly, 'Policy', 10.5, true, $C['ink'], 150, 14);
+            $y = $bullets($ops, $px, 17, $canc, 9.5, $C['body'], $pr - $px, 13, $C['muted']);
+            $place($ops, max($y, $ly) + 14);
+        }
+        $cardClose();
+
+        $pol = $list('policies');
+        if ($pol) {
+            $st['y'] += 16;
+            $cardOpen();
+            $place([['text', $L + $pad, $pad + 11, $s('policies_title', 'Policies'), 13.5, true, $C['ink']]], $pad + 24);
+            foreach ($pol as $i => $p) {
+                $p = array_values((array)$p) + ['', []];
+                $ops = [];
+                $y = $para($ops, $L + $pad, 2, ($i + 1) . ') ' . $p[0], 9.5, true, $C['ink'], $W - 2 * $pad, 13);
+                $y = $bullets($ops, $L + $pad + 10, $y + 2, (array)$p[1], 9, $C['muted'], $W - 2 * $pad - 10, 12, $C['faint']);
+                $place($ops, $y + 5);
+            }
+            $st['y'] += 8;
+            $cardClose();
+        }
+
+        // Footer strip + fine print on every page
+        $n = $pdf->pageCount();
+        for ($i = 0; $i < $n; $i++) {
+            $pdf->setPage($i);
+            $fy = self::PAGE_H - 72;
+            $pdf->rect($L, $fy, $W, 36, $C['soft'], null, 0, 8);
+            if ($s('portal_url') !== '') $pdf->text($L + 14, $fy + 22, 'Manage your booking: ' . $s('portal_url'), 8.5, false, $C['blue']);
+            if ($s('helpline') !== '') $pdf->text($R - 86, $fy + 22, 'Helpline ' . $s('helpline'), 8.5, false, $C['body'], 'R');
+            $pdf->logo($R - 14, $fy + 23.5, 15, 'R');
+            $fine = ($s('issued_at') !== '' ? 'Issued on ' . $s('issued_at') . "  \u{00B7}  " : '')
+                . "Computer-generated voucher, no signature required  \u{00B7}  Page " . ($i + 1) . ' of ' . $n;
+            $pdf->text(self::PAGE_W / 2, self::PAGE_H - 22, $fine, 7.5, false, $C['faint'], 'C');
+        }
 
         return $pdf->output();
     }

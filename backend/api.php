@@ -6841,6 +6841,55 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             include_once __DIR__ . '/hotel_pms_actions.php';
         }
 
+        // Hotelbeds (HBX Group) test booking flow: search -> checkrate -> book -> cancel
+        if (strpos($action, 'hotelbeds_') === 0) {
+            require_once __DIR__ . '/hotelbeds_actions.php';
+            hotelbedsHandleAction($pdo, (string)$action, is_array($payload) ? $payload : []);
+        }
+
+        // Public hotel details (address, stars, photo, policies) for the on-screen booking voucher.
+        // Hotel info only, no booking or customer data.
+        if ($action === 'voucher_property_info') {
+            require_once __DIR__ . '/VoucherData.php';
+            $vp = is_array($payload) ? $payload : [];
+            $info = voucherHotelInfo($pdo, substr(trim((string)($vp['hotel_id'] ?? '')), 0, 120), (int)($vp['hb_code'] ?? 0), false);
+            echo json_encode($info ? ['success' => true, 'hotel' => $info] : ['success' => false, 'error' => 'Hotel not found']);
+            exit;
+        }
+
+        // Download the booking voucher PDF (same file as the confirmation email). Signed-in users only,
+        // and only for bookings they are allowed to see.
+        if ($action === 'download_booking_voucher') {
+            require_once __DIR__ . '/VoucherData.php';
+            $vUser = authenticateRequest($pdo, true);
+            $vId = trim(ltrim((string)($payload['booking_id'] ?? ''), '#'));
+            $vBk = false;
+            if ($vId !== '' && strlen($vId) <= 80) {
+                $vSt = $pdo->prepare('SELECT * FROM bookings WHERE id = ? LIMIT 1');
+                $vSt->execute([$vId]);
+                $vBk = $vSt->fetch(PDO::FETCH_ASSOC);
+            }
+            if (!$vBk || !$vUser || !voucherUserCanSeeBooking($vUser, $vBk)) {
+                http_response_code(404);
+                echo json_encode(['success' => false, 'error' => 'Booking not found.']);
+                exit;
+            }
+            try {
+                $vPdf = VoucherPdf::buildBookingVoucher(voucherBuildPdfData($pdo, $vBk, voucherContext($pdo, $vBk)));
+            } catch (Throwable $e) {
+                error_log('[Voucher download] ' . $vId . ': ' . $e->getMessage());
+                http_response_code(500);
+                echo json_encode(['success' => false, 'error' => 'Could not create the voucher PDF.']);
+                exit;
+            }
+            header('Content-Type: application/pdf');
+            header('Content-Disposition: attachment; filename="WOWGOA_Voucher_' . preg_replace('/[^A-Za-z0-9-]/', '', $vId) . '.pdf"');
+            header('Content-Length: ' . strlen($vPdf));
+            header('Cache-Control: private, no-store');
+            echo $vPdf;
+            exit;
+        }
+
         // Hotel Nearby Destinations & Distance Highlight Actions
         $destActions = [
             'add_hotel_destination',

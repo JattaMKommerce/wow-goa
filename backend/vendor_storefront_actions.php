@@ -965,7 +965,8 @@ function dispatchBookingVoucherEmail($pdo, $bookingId, $recipientOverride = null
     $nowFmt = date('d M Y, h:i A');
     $bType = strtolower($booking['type'] ?? ($booking['service_type'] ?? ''));
     $isHotelBooking = ($bType === 'hotel' || stripos($bType, 'hotel') !== false || !empty($booking['hotel_name']) || stripos($itemName, 'hotel') !== false || stripos($itemName, 'resort') !== false);
-    $hotelRoom = htmlspecialchars($booking['room_type'] ?? 'Standard Resort Room');
+    $bCustom = json_decode((string)($booking['customizations'] ?? ''), true);
+    $hotelRoom = htmlspecialchars($booking['room_type'] ?? ((is_array($bCustom) && !empty($bCustom['room_name'])) ? (string)$bCustom['room_name'] : 'Standard Resort Room'));
 
     $sectionHeader = $isHotelBooking ? 'Reserved Stay & Room Details' : 'Reserved Vehicle / Service Details';
     $primaryRowLabel = $isHotelBooking ? 'Room Category' : 'Commercial Plate';
@@ -1001,39 +1002,12 @@ GUIDELINES;
     $pdfBytes = '';
     $pdfError = '';
     try {
-        require_once __DIR__ . '/VoucherPdf.php';
-        $plain = function ($v) { return html_entity_decode((string)$v, ENT_QUOTES | ENT_HTML5, 'UTF-8'); };
-        $niceDate = function ($v) use ($plain) {
-            $v = $plain($v);
-            $dt = DateTime::createFromFormat('!Y-m-d', $v);
-            return ($dt && $dt->format('Y-m-d') === $v) ? $dt->format('d M Y') : $v;
-        };
-        preg_match_all('#<li>(.*?)</li>#s', $guidelinesHtml, $liMatches);
-        $pdfBytes = VoucherPdf::buildBookingVoucher([
-            'booking_id' => $plain($bId),
-            'customer_name' => $plain($custName),
-            'email' => $recipient,
-            'phone' => (string)($booking['phone'] ?? ''),
-            'item_name' => $plain($itemName),
-            'section_header' => $sectionHeader,
-            'primary_label' => $primaryRowLabel,
-            'primary_value' => $plain($primaryRowVal),
-            'pickup_label' => $pickupLabel,
-            'pickup_value' => $niceDate($pickupDate) . ' at ' . $plain($pickupTime),
-            'loc_label' => $locLabel,
-            'pickup_loc' => $plain($pickupLoc),
-            'drop_label' => $dropLabel,
-            'drop_value' => $niceDate($dropDate) . ' at ' . $plain($dropTime),
-            'drop_loc' => $plain($dropLoc),
-            'total' => $totalAmt,
-            'pay_mode' => $plain($payMode),
-            'pay_status' => $plain($payStatus),
-            'guidelines' => array_map(function ($li) use ($plain) { return $plain(strip_tags($li)); }, $liMatches[1] ?? []),
+        require_once __DIR__ . '/VoucherData.php';
+        $pdfBytes = VoucherPdf::buildBookingVoucher(voucherBuildPdfData($pdo, array_merge($booking, ['email' => $recipient]), [
             'helpline' => $vendorPhone,
-            'support_email' => 'support@wowgoa.in',
-            'portal_url' => $plain($portalUrl),
+            'portal_url' => html_entity_decode($portalUrl, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
             'issued_at' => $nowFmt . ' (UTC)',
-        ]);
+        ]));
     } catch (Throwable $pe) {
         $pdfBytes = '';
         $pdfError = $pe->getMessage();

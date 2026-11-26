@@ -4480,5 +4480,54 @@ export async function rejectHotelDestination(id, reason) {
   return data;
 }
 
+// ==========================================
+// Hotelbeds (HBX Group) test booking flow
+// search -> checkrate -> book -> cancel. Each call returns { success, error?, ... }.
+// ==========================================
+async function hotelbedsCall(action, params = {}) {
+  try {
+    const res = await apiFetch(API_BASE, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, ...params }),
+    });
+    const data = await res.json().catch(() => null);
+    if (data && typeof data === 'object') return data;
+    return { success: false, error: `Server error (HTTP ${res.status}).` };
+  } catch (err) {
+    return { success: false, error: 'Cannot reach the server. Is the backend running?' };
+  }
+}
+
+export const hotelbedsStatus = () => hotelbedsCall('hotelbeds_status');
+export const hotelbedsSearch = (params) => hotelbedsCall('hotelbeds_search', params);
+export const hotelbedsPaymentInfo = () => hotelbedsCall('hotelbeds_payment_info');
+export const hotelbedsCheckRate = (rateKey) => hotelbedsCall('hotelbeds_checkrate', { rate_key: rateKey });
+export const hotelbedsBook = (params) => hotelbedsCall('hotelbeds_book', params);
+export const hotelbedsCancel = (bookingId, reference) => hotelbedsCall('hotelbeds_cancel', { booking_id: bookingId, reference });
+
+// Booking voucher PDF (same file as the confirmation email). Returns { success, blob } or { success: false, error }.
+export async function downloadBookingVoucherPdf(bookingId) {
+  try {
+    const res = await apiFetch(API_BASE, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'download_booking_voucher', booking_id: bookingId }),
+    });
+    const type = res.headers.get('Content-Type') || '';
+    if (!res.ok || !type.includes('application/pdf')) {
+      const data = await res.json().catch(() => null);
+      return { success: false, error: (data && data.error) || `Server error (HTTP ${res.status}).` };
+    }
+    return { success: true, blob: await res.blob() };
+  } catch (err) {
+    return { success: false, error: 'Cannot reach the server. Please try again.' };
+  }
+}
+
+// Public hotel details (address, stars, photo, policies) for the on-screen booking voucher.
+export const voucherPropertyInfo = ({ hotelId = '', hbCode = 0 } = {}) =>
+  hotelbedsCall('voucher_property_info', { hotel_id: hotelId, hb_code: hbCode });
+
 // Re-export unified Taxi B2B operations client as default export
 export { default } from './taxiApiClient';

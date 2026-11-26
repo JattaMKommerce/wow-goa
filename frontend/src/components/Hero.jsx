@@ -116,10 +116,8 @@ export default function Hero({
   const [localCheckIn, setLocalCheckIn] = useState(() => pickupDate || getTodayDateStr());
   const [localCheckOut, setLocalCheckOut] = useState(() => dropDate || getNextDayDateStr(3));
   const [localGuests, setLocalGuests] = useState(hotelAdults || 2);
-  const [localVehicleType, setLocalVehicleType] = useState('All Self Drive (Cars & Thar)');
   const [transferPickup, setTransferPickup] = useState(pickupLoc || 'Manohar Intl Airport, Mopa (GOX)');
   const [transferDropoff, setTransferDropoff] = useState(dropLoc || 'Candolim & Calangute Beach');
-  const [packageStyle, setPackageStyle] = useState('Beach & Nightlife');
   const [activityType, setActivityType] = useState('Scuba Diving & Grand Island Cruise');
 
   // Synchronize internal search tab with activeTab prop if provided
@@ -267,12 +265,8 @@ export default function Hero({
     if (setDropLoc) setDropLoc('');
     if (setSearchTriggered) setSearchTriggered(true);
 
-    if (localVehicleType && localVehicleType.includes('Bikes')) {
-      if (onNavigateTab) onNavigateTab('bikes');
-    } else {
-      if (onNavigateTab) onNavigateTab('selfdrive');
-      if (handleSearchSubmit) handleSearchSubmit('selfdrive');
-    }
+    if (onNavigateTab) onNavigateTab('selfdrive');
+    if (handleSearchSubmit) handleSearchSubmit('selfdrive');
     scrollToResultsSection();
   };
 
@@ -735,6 +729,13 @@ export default function Hero({
           gap: 10px;
         }
 
+        /* Self Drive & Trip Packages tabs have 3 fields + button */
+        @media (min-width: 992px) {
+          .hero-search-fields-grid.three-fields {
+            grid-template-columns: 2fr 1.3fr 1.3fr auto;
+          }
+        }
+
         @media (max-width: 991px) {
           .hero-search-fields-grid {
             grid-template-columns: 1fr 1fr;
@@ -1085,7 +1086,7 @@ export default function Hero({
             </div>
 
             {/* Dynamic Search Fields based on Selected Tab */}
-            <form onSubmit={handleSearchClick} className="hero-search-fields-grid">
+            <form onSubmit={handleSearchClick} className={`hero-search-fields-grid${(searchTab === 'selfdrive' || searchTab === 'packages') ? ' three-fields' : ''}`}>
               
               {/* TAB 1: SELF DRIVE (CARS & BIKES) */}
               {searchTab === 'selfdrive' && (
@@ -1127,24 +1128,6 @@ export default function Hero({
                         value={localCheckOut}
                         onChange={(e) => setLocalCheckOut(e.target.value)}
                       />
-                    </div>
-                  </div>
-
-                  <div className="search-field-box">
-                    <Car size={17} className="search-field-icon" />
-                    <div className="search-field-content">
-                      <span className="search-field-label">Vehicle Type</span>
-                      <select 
-                        className="search-field-input"
-                        style={{ cursor: 'pointer', background: 'transparent', color: '#fff' }}
-                        value={localVehicleType}
-                        onChange={(e) => setLocalVehicleType(e.target.value)}
-                      >
-                        <option value="All Self Drive" style={{ background: '#091224', color: '#fff' }}>All (Cars &amp; Thar)</option>
-                        <option value="Thar & 4x4" style={{ background: '#091224', color: '#fff' }}>Open Thar &amp; 4x4 SUVs</option>
-                        <option value="Automatic Cars" style={{ background: '#091224', color: '#fff' }}>Automatic Hatch / Sedans</option>
-                        <option value="Bikes & Scooters" style={{ background: '#091224', color: '#fff' }}>Sports Motorbikes &amp; Scooters</option>
-                      </select>
                     </div>
                   </div>
 
@@ -1257,24 +1240,6 @@ export default function Hero({
                       <div className="search-field-input" style={{ paddingTop: '2px' }}>
                         {localGuests} Adults (Private Tour)
                       </div>
-                    </div>
-                  </div>
-
-                  <div className="search-field-box">
-                    <Sparkles size={17} className="search-field-icon" />
-                    <div className="search-field-content">
-                      <span className="search-field-label">Package Style</span>
-                      <select 
-                        className="search-field-input"
-                        style={{ cursor: 'pointer', background: 'transparent', color: '#fff' }}
-                        value={packageStyle}
-                        onChange={(e) => setPackageStyle(e.target.value)}
-                      >
-                        <option value="Beach & Nightlife" style={{ background: '#091224', color: '#fff' }}>Beach &amp; Nightlife Hub</option>
-                        <option value="South Goa & Sunsets" style={{ background: '#091224', color: '#fff' }}>South Goa &amp; Betalbatim Sunsets</option>
-                        <option value="Romantic Getaway" style={{ background: '#091224', color: '#fff' }}>Couples &amp; Honeymoon</option>
-                        <option value="Adventure Safari" style={{ background: '#091224', color: '#fff' }}>Dudhsagar &amp; Waterfalls</option>
-                      </select>
                     </div>
                   </div>
 

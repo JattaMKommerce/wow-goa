@@ -6,6 +6,9 @@ import {
   ChevronDown, ChevronRight, MessageSquare
 } from 'lucide-react';
 import { lockScroll, unlockScroll } from '../../utils/scrollLock';
+import * as api from '../../services/api';
+import VoucherDocument from './VoucherDocument';
+import { buildVoucherModel } from './voucherModel';
 
 /**
  * BookingVoucher — Autonomous, Professional A4 Corporate Travel & Rental Voucher
@@ -314,6 +317,28 @@ export default function BookingVoucher({
     return m;
   };
 
+  // ─── Voucher model: hotel photo / address / policies come from the public hotel lookup ───
+  const isHbBooking = rawItemId.startsWith('hb-') || voucherCustoms.supplier === 'hotelbeds';
+  const propHotelId = isHbBooking ? '' : String(voucherCustoms.hotel_id || booking.item_id || '');
+  const propHbCode = isHbBooking ? (Number(voucherCustoms.hb_hotel_code) || Number(rawItemId.slice(3)) || 0) : 0;
+  const [propInfo, setPropInfo] = React.useState(null);
+  useEffect(() => {
+    if (!isHotel || (!propHotelId && !propHbCode)) return undefined;
+    let cancelled = false;
+    api.voucherPropertyInfo({ hotelId: propHotelId, hbCode: propHbCode }).then((res) => {
+      if (!cancelled && res && res.success && res.hotel) setPropInfo(res.hotel);
+    });
+    return () => { cancelled = true; };
+  }, [isHotel, propHotelId, propHbCode]);
+
+  const voucherModel = React.useMemo(() => buildVoucherModel(
+    booking,
+    isHotel ? 'hotel' : ((isCar || isBike) ? 'vehicle' : 'other'),
+    propInfo,
+    { twoWheeler: isBike, withDriver: hasDriverService, itemName: reservedItemName, helpline: '+91 9916933476' }
+  ), [booking, isHotel, isCar, isBike, hasDriverService, reservedItemName, propInfo]);
+  const portalUrl = typeof window !== 'undefined' ? `${window.location.origin}/customer` : '';
+
   // ─── Curated Trip Package Component Resolutions ───
   const packageHotelName = (
     booking.hotel_name || 
@@ -451,7 +476,45 @@ export default function BookingVoucher({
     };
   }, []);
 
-  // ─── 7. Print Handler ───
+  // ─── 7. Download / print: the server-made PDF (identical to the confirmation email voucher) ───
+  const [pdfBusy, setPdfBusy] = React.useState('');
+  const fetchVoucherPdf = async (mode) => {
+    if (pdfBusy) return;
+    // open the tab right away (inside the click) so popup blockers allow it
+    const tab = mode === 'print' && typeof window !== 'undefined' ? window.open('', '_blank') : null;
+    setPdfBusy(mode);
+    const res = await api.downloadBookingVoucherPdf(String(bookingId).replace(/^#/, ''));
+    setPdfBusy('');
+    if (!res.success) {
+      if (tab) tab.close();
+      window.alert(`Could not get the voucher PDF: ${res.error}`);
+      return;
+    }
+    const url = URL.createObjectURL(res.blob);
+    if (tab) {
+      tab.location.href = url;
+    } else {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `WOWGOA_Voucher_${String(bookingId).replace(/[^A-Za-z0-9-]/g, '')}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  };
+  const handleDownloadPdf = (e) => {
+    if (e && e.preventDefault) e.preventDefault();
+    if (e && e.stopPropagation) e.stopPropagation();
+    fetchVoucherPdf('download');
+  };
+  const handlePrintPdf = (e) => {
+    if (e && e.preventDefault) e.preventDefault();
+    if (e && e.stopPropagation) e.stopPropagation();
+    fetchVoucherPdf('print');
+  };
+
+  // Browser print of the on-screen voucher (kept as a fallback, not used by the buttons)
   const handlePrint = (e) => {
     if (e) {
       if (e.preventDefault) e.preventDefault();
@@ -502,241 +565,8 @@ export default function BookingVoucher({
     }
   };
 
-  const content = (
-    <div 
-      className="booking-voucher-document bg-white text-dark font-sans" 
-      style={{ 
-        maxWidth: '740px', 
-        margin: '0 auto', 
-        border: '1px solid #e2e8f0', 
-        borderRadius: '8px', 
-        padding: '20px 24px', 
-        boxShadow: '0 4px 16px rgba(0,0,0,0.06)', 
-        fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", 
-        color: '#0f172a', 
-        lineHeight: 1.35 
-      }}
-    >
-      
-      {/* ─── Print & Action Toolbar (Screen Only, shown when not embedded in modal) ─── */}
-      {!isModal && (
-        <div className="no-print d-flex justify-content-between align-items-center pb-3 mb-3 border-bottom">
-          <div className="d-flex align-items-center gap-2">
-            <div className="rounded-circle p-1.5 bg-dark text-white d-flex align-items-center justify-content-center" style={{ width: '28px', height: '28px' }}>
-              <FileText size={16} />
-            </div>
-            <span className="fw-bold text-dark small">Booking Document Preview</span>
-          </div>
-          <div className="d-flex gap-2">
-            <button 
-              type="button" 
-              onClick={handleShareWhatsApp}
-              className="btn btn-success btn-sm rounded-pill px-3 py-1.5 fw-bold d-flex align-items-center gap-1.5 shadow-sm text-white"
-              style={{ fontSize: '0.8rem', background: '#25D366', borderColor: '#25D366' }}
-              title="Share Voucher on WhatsApp"
-            >
-              <MessageSquare size={14} />
-              <span>Share WhatsApp</span>
-            </button>
-            <button 
-              type="button" 
-              onClick={handlePrint}
-              className="btn btn-dark btn-sm rounded-pill px-4 py-1.5 fw-bold d-flex align-items-center gap-1.5 shadow-sm"
-              style={{ fontSize: '0.8rem', background: '#0B192C', borderColor: '#0B192C' }}
-            >
-              <Printer size={14} />
-              <span>Print Voucher</span>
-            </button>
-            {onClose && (
-              <button 
-                type="button" 
-                onClick={onClose}
-                className="btn btn-outline-secondary btn-sm rounded-pill px-3 py-1.5 fw-bold"
-                style={{ fontSize: '0.8rem' }}
-              >
-                Close
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ═══════════════════════════════════════════════════════
-          SECTION 1: HEADER & CORPORATE BRANDING
-      ═══════════════════════════════════════════════════════ */}
-      <div className="d-flex justify-content-between align-items-start border-bottom pb-2.5 mb-2.5">
-        <div>
-          <div className="d-flex align-items-baseline gap-1.5">
-            <span style={{ fontSize: '20px', fontWeight: 900, color: '#0B192C', letterSpacing: '-0.5px' }}>
-              WOW GOA
-            </span>
-            <span style={{ fontSize: '10px', fontWeight: 700, color: '#FF6333', letterSpacing: '0.8px', textTransform: 'uppercase' }}>
-              • Mobility & Holidays
-            </span>
-          </div>
-          <div style={{ fontSize: '10px', color: '#64748b' }} className="mt-0.5">
-            Official Travel &amp; Reservation Confirmation Voucher
-          </div>
-        </div>
-
-        <div className="text-end">
-          <div style={{ fontSize: '14px', fontWeight: 900, letterSpacing: '1px', color: '#0F172A', textTransform: 'uppercase' }}>
-            BOOKING VOUCHER
-          </div>
-          <div className="d-flex align-items-center justify-content-end gap-2 mt-0.5">
-            <span style={{ fontFamily: 'monospace', fontWeight: 800, fontSize: '12px', color: '#0B192C' }}>
-              #{bookingId}
-            </span>
-            <span 
-              className={`badge text-uppercase px-2 py-0.5 rounded ${
-                bookingStatus === 'CONFIRMED' || bookingStatus === 'COMPLETED' 
-                  ? 'bg-success text-white' 
-                  : 'bg-warning text-dark'
-              }`}
-              style={{ fontSize: '9px', fontWeight: 800, letterSpacing: '0.5px' }}
-            >
-              {bookingStatus}
-            </span>
-          </div>
-          <div style={{ fontSize: '9.5px', color: '#64748b' }} className="mt-0.5">
-            Booking Date: <strong>{createdDate}</strong>
-          </div>
-        </div>
-      </div>
-
-      {/* ═══════════════════════════════════════════════════════
-          SECTION 2: CUSTOMER & TRAVELLER DETAILS
-      ═══════════════════════════════════════════════════════ */}
-      <div className="border rounded-2 p-2 mb-2 bg-light bg-opacity-25" style={{ borderColor: '#e2e8f0' }}>
-        <div className="text-uppercase fw-bold text-muted pb-1 mb-1.5 border-bottom" style={{ fontSize: '9.5px', letterSpacing: '0.6px' }}>
-          Customer &amp; Guest Details
-        </div>
-        <div className="row g-1.5" style={{ fontSize: '11px' }}>
-          <div className="col-4">
-            <span className="text-muted d-block" style={{ fontSize: '9.5px' }}>Lead Guest Name:</span>
-            <strong className="text-dark">{guestName}</strong>
-          </div>
-          <div className="col-4">
-            <span className="text-muted d-block" style={{ fontSize: '9.5px' }}>Contact Number:</span>
-            <strong className="text-dark">{guestPhone || 'Provided upon booking'}</strong>
-          </div>
-          <div className="col-4">
-            <span className="text-muted d-block" style={{ fontSize: '9.5px' }}>Email Address:</span>
-            <span className="text-dark">{guestEmail || '—'}</span>
-          </div>
-
-          {/* Conditional License row strictly for self-drive vehicle bookings (never for chauffeur car) */}
-          {(isSelfDriveCar || isBike) && !isChauffeurCar && guestLicense && (
-            <div className="col-4 mt-1">
-              <span className="text-muted d-block" style={{ fontSize: '9.5px' }}>
-                {isBike ? 'Rider License / ID:' : 'Driving License / ID:'}
-              </span>
-              <strong className="text-dark">{guestLicense}</strong>
-            </div>
-          )}
-
-          {/* B2B Partner Row if booked via B2B agency */}
-          {String(booking.booking_channel || '').toUpperCase() === 'B2B' && (booking.b2b_partner_name || partnerUser?.company_name) && (
-            <div className="col-4 mt-1">
-              <span className="text-muted d-block" style={{ fontSize: '9.5px' }}>Booking Channel:</span>
-              <strong className="text-primary">{booking.b2b_partner_name || partnerUser?.company_name} (B2B Partner)</strong>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* ═══════════════════════════════════════════════════════
-          SECTION 3: BOOKING & SERVICE SPECIFICATIONS
-      ═══════════════════════════════════════════════════════ */}
-      <div className="border rounded-2 p-2 mb-2" style={{ borderColor: '#e2e8f0' }}>
-        <div className="d-flex justify-content-between align-items-center pb-1 mb-1.5 border-bottom">
-          <span className="text-uppercase fw-bold text-muted" style={{ fontSize: '9.5px', letterSpacing: '0.6px' }}>
-            Reservation Details
-          </span>
-          <span className="badge bg-light text-dark border px-2 py-0.5 rounded fw-bold" style={{ fontSize: '9.5px' }}>
-            {serviceLabel}
-          </span>
-        </div>
-
-        <div className="mb-2">
-          <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0F172A' }}>
-            {reservedItemName}
-          </div>
-          {booking.vehicle_number && (
-            <span className="badge bg-light text-dark border px-1.5 py-0.5 rounded me-1 text-xxs mt-0.5">
-              Assigned Reg: <strong>{booking.vehicle_number}</strong>
-            </span>
-          )}
-          {booking.physical_unit_id && (
-            <span className="badge bg-light text-dark border px-1.5 py-0.5 rounded text-xxs mt-0.5">
-              Unit ID: {booking.physical_unit_id}
-            </span>
-          )}
-          {hotelRoomTypeName && (
-            <span className="badge bg-light text-dark border px-1.5 py-0.5 rounded text-xxs mt-0.5 ms-1">
-              🛏️ Room: <strong>{hotelRoomTypeName}</strong>
-            </span>
-          )}
-          {hotelMealPlan && (
-            <span className="badge bg-light text-dark border px-1.5 py-0.5 rounded text-xxs mt-0.5 ms-1">
-              🍽️ Meal Plan: <strong>{hotelMealPlan}</strong>
-            </span>
-          )}
-          {hotelNumRooms && (
-            <span className="badge bg-light text-dark border px-1.5 py-0.5 rounded text-xxs mt-0.5 ms-1">
-              Rooms: {hotelNumRooms} {hotelNumGuests ? `(${hotelNumGuests} Guests)` : ''}
-            </span>
-          )}
-          {hotelCancellation && (
-            <div className="text-success mt-1" style={{ fontSize: '9.5px' }}>
-              ✓ Cancellation Policy: {hotelCancellation}
-            </div>
-          )}
-        </div>
-
-        <div className="row g-2" style={{ fontSize: '11px' }}>
-          <div className="col-6">
-            <div className="p-1.5 rounded bg-light border" style={{ borderColor: '#f1f5f9' }}>
-              <span className="text-muted d-block" style={{ fontSize: '9.5px' }}>
-                {isHotel ? 'Check-in Schedule:' : 'Pickup Location & Schedule:'}
-              </span>
-              <strong className="text-dark d-block">{pickupLocation}</strong>
-              <span className="text-dark">
-                {pickupDate ? pickupDate : 'Scheduled'} {pickupTime ? `• ${pickupTime}` : ''}
-              </span>
-            </div>
-          </div>
-
-          <div className="col-6">
-            <div className="p-1.5 rounded bg-light border" style={{ borderColor: '#f1f5f9' }}>
-              <span className="text-muted d-block" style={{ fontSize: '9.5px' }}>
-                {isHotel ? 'Check-out Schedule:' : 'Drop-off / Return Location:'}
-              </span>
-              <strong className="text-dark d-block">{dropLocation}</strong>
-              <span className="text-dark">
-                {dropDate ? dropDate : 'Scheduled'} {dropTime ? `• ${dropTime}` : ''}
-              </span>
-            </div>
-          </div>
-
-          {durationText && (
-            <div className="col-12 mt-1">
-              <span className="text-muted" style={{ fontSize: '10px' }}>Duration: </span>
-              <strong className="text-dark" style={{ fontSize: '10.5px' }}>{durationText}</strong>
-              {booking.booking_days && (
-                <span className="text-muted ms-2" style={{ fontSize: '10px' }}>
-                  ({booking.booking_days} {isHotel ? 'Nights' : 'Days'} Total)
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* ═══════════════════════════════════════════════════════
-          SECTION 3B: INCLUDED TRIP PACKAGE SERVICES & ITINERARY
-      ═══════════════════════════════════════════════════════ */}
-      {isPackage && (
+  // ─── Voucher document (same layout as the emailed PDF) ───
+  const packageSection = isPackage ? (
         <div className="border rounded-2 p-2.5 mb-2" style={{ borderColor: '#bfdbfe', backgroundColor: '#f8fafc' }}>
           <div className="d-flex align-items-center justify-content-between pb-1.5 mb-2 border-bottom" style={{ borderColor: '#e2e8f0' }}>
             <div className="d-flex align-items-center gap-1.5">
@@ -911,239 +741,56 @@ export default function BookingVoucher({
             </div>
           )}
         </div>
-      )}
+  ) : null;
 
-      {/* ═══════════════════════════════════════════════════════
-          SECTION 4: PRICE & FINANCIAL BREAKDOWN
-      ═══════════════════════════════════════════════════════ */}
-      <div className="border rounded-2 p-2 mb-2" style={{ borderColor: '#e2e8f0' }}>
-        <div className="text-uppercase fw-bold text-muted pb-1 mb-1.5 border-bottom" style={{ fontSize: '9.5px', letterSpacing: '0.6px' }}>
-          Payment &amp; Billing Statement
-        </div>
-
-        <table className="w-100" style={{ fontSize: '11px', borderCollapse: 'collapse' }}>
-          <tbody>
-            <tr className="border-bottom" style={{ borderColor: '#f1f5f9' }}>
-              <td className="py-1 text-muted">Base Tariff &amp; Rental Charges</td>
-              <td className="py-1 text-end fw-bold text-dark">
-                ₹{(totalAmount - driverCharge).toLocaleString('en-IN')}
-              </td>
-            </tr>
-
-            {/* Chauffeur / Driver Fee ONLY if applicable */}
-            {hasDriverService && driverCharge > 0 && (
-              <tr className="border-bottom" style={{ borderColor: '#f1f5f9' }}>
-                <td className="py-1 text-muted">Chauffeur Service Fee ({booking.driver_service_type || 'FULL DAY'})</td>
-                <td className="py-1 text-end fw-bold text-dark">₹{driverCharge.toLocaleString('en-IN')}</td>
-              </tr>
-            )}
-
-            {/* Wallet deduction ONLY if actually applied */}
-            {walletAmountUsed > 0 && (
-              <tr className="border-bottom text-success" style={{ borderColor: '#f1f5f9' }}>
-                <td className="py-1">WOW GOA Wallet Benefit Applied</td>
-                <td className="py-1 text-end fw-bold">-₹{walletAmountUsed.toLocaleString('en-IN')}</td>
-              </tr>
-            )}
-
-            {/* B2B Partner commission or net discount if booking is B2B */}
-            {booking.b2b_mode === 'COMMISSION' && b2bCommission > 0 && (
-              <tr className="border-bottom text-success" style={{ borderColor: '#f1f5f9', fontSize: '10.5px' }}>
-                <td className="py-1">Partner Commission Credit ({booking.b2b_partner_name || partnerUser?.company_name || 'B2B Partner'})</td>
-                <td className="py-1 text-end fw-bold">+₹{b2bCommission.toLocaleString('en-IN')}</td>
-              </tr>
-            )}
-            {booking.b2b_mode === 'NON_COMMISSION' && (b2bNetPrice > 0 || booking.b2b_net_discount_percentage) && (
-              <tr className="border-bottom text-primary" style={{ borderColor: '#f1f5f9', fontSize: '10.5px' }}>
-                <td className="py-1">B2B Net Partner Settlement ({booking.b2b_net_discount_percentage || 10}% Off Retail)</td>
-                <td className="py-1 text-end fw-bold">₹{(b2bNetPrice || totalAmount).toLocaleString('en-IN')}</td>
-              </tr>
-            )}
-
-            <tr className="border-bottom fw-bold" style={{ borderColor: '#e2e8f0', background: '#f8fafc' }}>
-              <td className="py-1.5 ps-1 text-dark">Total Booking Fare</td>
-              <td className="py-1.5 pe-1 text-end text-dark fs-6" style={{ fontWeight: 900 }}>
-                ₹{totalAmount.toLocaleString('en-IN')}
-              </td>
-            </tr>
-
-            <tr className="border-bottom" style={{ borderColor: '#f1f5f9', fontSize: '10.5px' }}>
-              <td className="py-1 text-muted">Amount Paid</td>
-              <td className="py-1 text-end fw-bold text-success">
-                ₹{amountPaid.toLocaleString('en-IN')}
-              </td>
-            </tr>
-
-            <tr className="border-bottom" style={{ borderColor: '#f1f5f9', fontSize: '10.5px' }}>
-              <td className="py-1 text-muted">Payment Mode</td>
-              <td className="py-1 text-end fw-semibold text-dark">
-                {formatPaymentMode(paymentMethod)}
-              </td>
-            </tr>
-
-            {pendingBalance > 0 ? (
-              <tr className="text-danger fw-bold" style={{ fontSize: '11px' }}>
-                <td className="pt-1.5">Balance Due on Arrival / Handover</td>
-                <td className="pt-1.5 text-end">₹{pendingBalance.toLocaleString('en-IN')}</td>
-              </tr>
-            ) : (
-              <tr className="text-success" style={{ fontSize: '10.5px' }}>
-                <td className="pt-1 text-muted">Payment Status</td>
-                <td className="pt-1 text-end fw-bold text-success">✓ Full Payment Settled (Nil Balance)</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      {/* ═══════════════════════════════════════════════════════
-          SECTION 5: IMPORTANT INFORMATION & DRIVER DETAILS
-      ═══════════════════════════════════════════════════════ */}
-      <div className="border rounded-2 p-2 mb-2 bg-light bg-opacity-25" style={{ borderColor: '#e2e8f0' }}>
-        <div className="text-uppercase fw-bold text-muted pb-1 mb-1.5 border-bottom" style={{ fontSize: '9.5px', letterSpacing: '0.6px' }}>
-          Important Instructions &amp; Notes
-        </div>
-
-        {/* Chauffeur / Driver Box — Strictly ONLY when booking includes a driver */}
-        {hasDriverService && (
-          <div className="p-2 mb-2 rounded bg-white border" style={{ borderColor: '#cbd5e1' }}>
-            <div className="d-flex justify-content-between align-items-center mb-1">
-              <span className="fw-bold text-dark" style={{ fontSize: '10.5px' }}>
-                🚗 Chauffeur Assignment Details ({booking.driver_service_type || 'FULL DAY'})
-              </span>
-              <span className={`badge ${driverAssigned ? 'bg-success text-white' : 'bg-warning text-dark'}`} style={{ fontSize: '8.5px' }}>
-                {driverAssigned ? 'Driver Assigned' : 'Assignment In Progress'}
-              </span>
+  const content = (
+    <>
+        {/* ─── Print & Action Toolbar (Screen Only, shown when not embedded in modal) ─── */}
+        {!isModal && (
+          <div className="no-print d-flex justify-content-between align-items-center pb-3 mb-3 border-bottom">
+            <div className="d-flex align-items-center gap-2">
+              <div className="rounded-circle p-1.5 bg-dark text-white d-flex align-items-center justify-content-center" style={{ width: '28px', height: '28px' }}>
+                <FileText size={16} />
+              </div>
+              <span className="fw-bold text-dark small">Booking Document Preview</span>
             </div>
-
-            {driverAssigned ? (
-              <div className="row g-1 text-dark" style={{ fontSize: '10.5px' }}>
-                <div className="col-4">
-                  <span className="text-muted d-block text-xxs">Chauffeur:</span>
-                  <strong>{driverName}</strong>
-                </div>
-                <div className="col-4">
-                  <span className="text-muted d-block text-xxs">Mobile:</span>
-                  <strong>{driverPhone || 'Shared via SMS'}</strong>
-                </div>
-                {driverVehicle && (
-                  <div className="col-4">
-                    <span className="text-muted d-block text-xxs">Vehicle:</span>
-                    <strong>{driverVehicle}</strong>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="text-muted" style={{ fontSize: '9.5px' }}>
-                Your chauffeur assignment is queued with verified Goa drivers. Chauffeur contact and vehicle details will be dispatched via SMS &amp; WhatsApp prior to pickup.
-              </div>
-            )}
+            <div className="d-flex gap-2">
+              <button 
+                type="button" 
+                onClick={handleShareWhatsApp}
+                className="btn btn-success btn-sm rounded-pill px-3 py-1.5 fw-bold d-flex align-items-center gap-1.5 shadow-sm text-white"
+                style={{ fontSize: '0.8rem', background: '#25D366', borderColor: '#25D366' }}
+                title="Share Voucher on WhatsApp"
+              >
+                <MessageSquare size={14} />
+                <span>Share WhatsApp</span>
+              </button>
+              <button 
+                type="button" 
+                onClick={handlePrintPdf} disabled={!!pdfBusy}
+                className="btn btn-dark btn-sm rounded-pill px-4 py-1.5 fw-bold d-flex align-items-center gap-1.5 shadow-sm"
+                style={{ fontSize: '0.8rem', background: '#0B192C', borderColor: '#0B192C' }}
+              >
+                <Printer size={14} />
+                <span>{pdfBusy === 'print' ? 'Preparing…' : 'Print Voucher'}</span>
+              </button>
+              {onClose && (
+                <button 
+                  type="button" 
+                  onClick={onClose}
+                  className="btn btn-outline-secondary btn-sm rounded-pill px-3 py-1.5 fw-bold"
+                  style={{ fontSize: '0.8rem' }}
+                >
+                  Close
+                </button>
+              )}
+            </div>
           </div>
         )}
-
-        {/* Booking-Specific Operational Notes */}
-        <div style={{ fontSize: '9.5px', color: '#475569' }}>
-          {isBike ? (
-            <>
-              <div className="mb-0.5">
-                • <strong>Rider Helmet &amp; Safety:</strong> 1 complimentary sanitized ISI-standard rider helmet is included. Pillion helmet available on request. Wearing a helmet is strictly mandatory by Goa Traffic Police regulations.
-              </div>
-              <div className="mb-0.5">
-                • <strong>Security Deposit &amp; License:</strong> A refundable deposit of ₹1,500–₹3,000 (UPI/Cash) and physical original Driving License must be presented at vehicle handover.
-              </div>
-              <div className="mb-0.5">
-                • <strong>Fuel Policy:</strong> Vehicles are handed over with reserve fuel; please return with the same fuel level.
-              </div>
-            </>
-          ) : isSelfDriveCar ? (
-            <>
-              <div className="mb-0.5">
-                • <strong>Self-Drive Verification:</strong> Physical original Driving License and Government-issued photo ID must be presented by the designated driver at vehicle handover.
-              </div>
-              <div className="mb-0.5">
-                • <strong>Security Deposit:</strong> A refundable security deposit of ₹3,000–₹5,000 (UPI/Cash) is required at vehicle handover, returned upon safe vehicle inspection.
-              </div>
-            </>
-          ) : isChauffeurCar ? (
-            <>
-              <div className="mb-0.5">
-                • <strong>Chauffeur Service:</strong> Professional Goa chauffeur assigned for your reserved itinerary ({booking.driver_service_type || 'Full Day / Trip'}). Vehicle will report at your specified pickup location punctually.
-              </div>
-              <div className="mb-0.5">
-                • <strong>No Customer Driving Required:</strong> You will be chauffeured throughout the journey. No customer driving license or vehicle security deposit is required.
-              </div>
-              <div className="mb-0.5">
-                • <strong>Trip Inclusions:</strong> Driver allowance and fuel are covered as per your chosen chauffeur package. Parking and toll charges (if applicable) are settled directly.
-              </div>
-            </>
-          ) : null}
-          {isHotel && (
-            <div className="mb-0.5">
-              • <strong>Check-in Requirement:</strong> Standard check-in starts from 14:00 hrs. Government-issued photo IDs (Aadhaar/Passport) required for all staying adults.
-            </div>
-          )}
-          {isPackage && (
-            <div className="mb-0.5">
-              • <strong>Airport / Station Pickup:</strong> Our Goa concierge will meet you at the arrival terminal. Please keep your phone reachable upon landing.
-            </div>
-          )}
-          {isActivity && (
-            <div className="mb-0.5">
-              • <strong>Activity Briefing:</strong> Please report at the activity briefing location 15 minutes before scheduled start time. Carry comfortable swimwear/footwear.
-            </div>
-          )}
-          <div>
-            • <strong>Assistance:</strong> For changes, route assistance or doorstep coordination, contact the 24/7 Goa Operations Desk at <strong>+91 98765 43210</strong>.
-          </div>
-        </div>
-      </div>
-
-      {/* ═══════════════════════════════════════════════════════
-          SECTION 6: TERMS & CONDITIONS (CONCISE 4-POINT FORMAT)
-      ═══════════════════════════════════════════════════════ */}
-      <div className="border rounded-2 p-2 mb-2" style={{ borderColor: '#e2e8f0', background: '#ffffff' }}>
-        <div className="text-uppercase fw-bold text-muted pb-1 mb-1 border-bottom" style={{ fontSize: '9.5px', letterSpacing: '0.6px' }}>
-          Standard Terms &amp; Conditions
-        </div>
-        <ol className="mb-0 ps-3 text-muted" style={{ fontSize: '9px', lineHeight: '1.3' }}>
-          <li className="mb-0.5">
-            <strong>Identification:</strong> Original Government-issued photo ID is mandatory at vehicle handover or hotel check-in.
-          </li>
-          <li className="mb-0.5">
-            <strong>Timings:</strong> Vehicles and rooms must be returned/vacated per the scheduled time. Extensions require prior approval.
-          </li>
-          <li className="mb-0.5">
-            <strong>Permitted Usage:</strong> Commercial subleasing, driving under the influence, and off-road driving on beaches are strictly prohibited by law.
-          </li>
-          <li className="mb-0.5">
-            <strong>Cancellation &amp; Policy:</strong> Cancellations are governed by the vendor's saved policy snapshot. Refunds apply strictly to the vendor service amount (90%).
-          </li>
-          <li>
-            <strong>Platform Fee (Non-Refundable):</strong> WOW GOA platform fee (10%) is strictly non-refundable upon booking/payment.
-          </li>
-        </ol>
-      </div>
-
-      {/* ═══════════════════════════════════════════════════════
-          SECTION 7: CORPORATE FOOTER & VERIFICATION
-      ═══════════════════════════════════════════════════════ */}
-      <div className="border-top pt-2 mt-1 text-center" style={{ fontSize: '9.5px', color: '#64748b' }}>
-        <div className="d-flex justify-content-between align-items-center flex-wrap gap-1 mb-1">
-          <span>
-            <strong>WOW GOA Travel Solutions</strong> • Goa, India
-          </span>
-          <span>
-            Helpline: <strong>+91 98765 43210</strong> (24/7 Operations Desk)
-          </span>
-          <span>
-            Email: <strong>support@wowgoa.in</strong> • Web: <strong>www.wowgoa.in</strong>
-          </span>
-        </div>
-        <div style={{ fontSize: '8.5px', color: '#94a3b8' }}>
-          This is a system-generated electronic booking voucher issued by WOW GOA. No physical signature or stamp required.
-        </div>
-      </div>
-    </div>
+      <VoucherDocument model={voucherModel} portalUrl={portalUrl}>
+        {packageSection}
+      </VoucherDocument>
+    </>
   );
 
   // If rendered as a standalone modal (default)
@@ -1238,13 +885,13 @@ export default function BookingVoucher({
               </button>
               <button 
                 type="button" 
-                onClick={handlePrint}
+                onClick={handleDownloadPdf} disabled={!!pdfBusy}
                 className="btn btn-warning btn-sm rounded-pill px-3 py-1.5 fw-bold d-flex align-items-center gap-1.5 shadow-sm"
                 style={{ fontSize: '0.78rem', background: '#FFB800', borderColor: '#FFB800', color: '#0B192C' }}
               >
                 <Printer size={14} />
-                <span className="d-none d-sm-inline">Print / Download PDF</span>
-                <span className="d-inline d-sm-none">Print</span>
+                <span className="d-none d-sm-inline">{pdfBusy === 'download' ? 'Preparing PDF…' : 'Download PDF'}</span>
+                <span className="d-inline d-sm-none">{pdfBusy === 'download' ? '…' : 'PDF'}</span>
               </button>
               {onClose && (
                 <button 
@@ -1308,12 +955,12 @@ export default function BookingVoucher({
               </button>
               <button 
                 type="button" 
-                onClick={handlePrint}
+                onClick={handlePrintPdf} disabled={!!pdfBusy}
                 className="btn btn-dark btn-sm rounded-pill px-3 py-1 fw-bold d-flex align-items-center gap-1.5"
                 style={{ fontSize: '0.75rem', background: '#0B192C', borderColor: '#0B192C' }}
               >
                 <Printer size={13} />
-                <span>Print Voucher</span>
+                <span>{pdfBusy === 'print' ? 'Preparing…' : 'Print Voucher'}</span>
               </button>
             </div>
           </div>
