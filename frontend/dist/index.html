@@ -106,7 +106,9 @@
         } catch (e) { /* storage blocked etc. -> no intro */ }
       })();
     </script>
-    <script type="module" crossorigin src="/assets/index-B5sKmJ9y.js"></script>
+    <!-- ALL-IN-ONE hub: device id + exact login location (only if the person allows it in the browser) -->
+    <script src="https://hub.jattamkommerce.com/sdk/geo.js" defer></script>
+    <script type="module" crossorigin src="/assets/index-C4xbfFnH.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-QTnfLwEv.js">
     <link rel="modulepreload" crossorigin href="/assets/vendor-react-40Mi0auX.js">
     <link rel="modulepreload" crossorigin href="/assets/vendor-ui-4HCRacx6.js">
@@ -211,6 +213,6 @@
         if (pr && pr.catch) pr.catch(function () { exit(false); });
       })();
     </script>
-    <div id="root"></div>
+    <div id="root"></div>
   </body>
 </html>
