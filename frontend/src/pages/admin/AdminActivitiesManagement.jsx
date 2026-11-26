@@ -51,7 +51,7 @@ export default function AdminActivitiesManagement({ currentUser }) {
     setLoading(true);
     setError('');
     try {
-      const data = await api.getActivities();
+      const data = await api.getActivities({ all: true });
       setActivities(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error('Failed to load activities:', err);
@@ -274,6 +274,22 @@ export default function AdminActivitiesManagement({ currentUser }) {
     }
   };
 
+  // Vendor activities: approve / reject (goes live for customers only after approval)
+  const [reviewingId, setReviewingId] = useState(null);
+  const handleReview = async (item, decision) => {
+    let reason = '';
+    if (decision === 'reject') {
+      reason = window.prompt(`Why is "${item.title || item.name}" not approved? The vendor will see this.`) || '';
+      if (!reason.trim()) return;
+    }
+    setReviewingId(item.id);
+    const res = await api.activityAdminReview(item.id, decision, reason.trim());
+    setReviewingId(null);
+    if (!res.success) { alert(res.error || 'Could not save the review.'); return; }
+    await loadActivities();
+  };
+  const pendingVendorItems = activities.filter(a => a.vendor_id && String(a.approval_status || '').toLowerCase() === 'pending');
+
   // Filter items
   const filteredActivities = activities.filter(a => {
     const title = (a.title || a.name || '').toLowerCase();
@@ -371,6 +387,43 @@ export default function AdminActivitiesManagement({ currentUser }) {
           </div>
         </div>
       </div>
+
+      {/* Vendor activities waiting for approval */}
+      {pendingVendorItems.length > 0 && (
+        <div className="rounded-3 p-3 mb-4 shadow-sm border" style={{ background: '#fffbeb', borderColor: '#fde68a' }}>
+          <div className="fw-bold mb-2" style={{ color: '#92400e' }}>
+            <Clock size={15} className="me-1" /> {pendingVendorItems.length} vendor activit{pendingVendorItems.length === 1 ? 'y' : 'ies'} waiting for approval
+          </div>
+          <div className="d-flex flex-column gap-2">
+            {pendingVendorItems.map(item => (
+              <div key={item.id} className="d-flex flex-wrap align-items-center justify-content-between gap-2 bg-white rounded-3 border px-3 py-2">
+                <div className="d-flex align-items-center gap-2" style={{ minWidth: 0 }}>
+                  {item.image_url
+                    ? <img src={item.image_url} alt="" style={{ width: 44, height: 44, objectFit: 'cover', borderRadius: 8 }} />
+                    : <div className="d-flex align-items-center justify-content-center" style={{ width: 44, height: 44, borderRadius: 8, background: '#fed7aa', color: '#9a3412' }}><Compass size={18} /></div>}
+                  <div style={{ minWidth: 0 }}>
+                    <div className="fw-bold text-dark text-truncate" style={{ fontSize: '0.88rem' }}>{item.title || item.name}</div>
+                    <div className="text-muted" style={{ fontSize: '0.75rem' }}>
+                      by <strong>{item.vendor_name || item.vendor_id}</strong> · ₹{Number(item.price || 0).toLocaleString('en-IN')} / person · {item.location} · {item.duration}
+                    </div>
+                  </div>
+                </div>
+                <div className="d-flex gap-2">
+                  <button type="button" className="btn btn-sm btn-outline-secondary rounded-pill px-3" onClick={() => openEditModal(item)}>
+                    <Eye size={13} className="me-1" />View
+                  </button>
+                  <button type="button" className="btn btn-sm btn-success rounded-pill px-3 fw-semibold" disabled={reviewingId === item.id} onClick={() => handleReview(item, 'approve')}>
+                    <Check size={13} className="me-1" />Approve
+                  </button>
+                  <button type="button" className="btn btn-sm btn-outline-danger rounded-pill px-3 fw-semibold" disabled={reviewingId === item.id} onClick={() => handleReview(item, 'reject')}>
+                    <X size={13} className="me-1" />Reject
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Search & Category Pills */}
       <div className="rounded-3 p-3 mb-4 shadow-sm border" style={{ background: '#fff' }}>
@@ -470,6 +523,16 @@ export default function AdminActivitiesManagement({ currentUser }) {
                     <td className="py-2.5 px-3">
                       <div className="fw-bold text-dark mb-0.5" style={{ fontSize: '0.88rem' }}>
                         {item.title || item.name}
+                      </div>
+                      <div className="d-flex flex-wrap gap-1 mb-1">
+                        <span className="badge rounded-pill" style={{ background: item.vendor_id ? '#ffedd5' : '#e0f2fe', color: item.vendor_id ? '#9a3412' : '#075985', fontSize: '0.66rem' }}>
+                          {item.vendor_id ? `Vendor: ${item.vendor_name || item.vendor_id}` : 'WOW GOA'}
+                        </span>
+                        {item.vendor_id && String(item.approval_status || '').toLowerCase() !== 'approved' && (
+                          <span className="badge rounded-pill" style={{ background: String(item.approval_status).toLowerCase() === 'rejected' ? '#fee2e2' : '#fef3c7', color: String(item.approval_status).toLowerCase() === 'rejected' ? '#b91c1c' : '#92400e', fontSize: '0.66rem' }}>
+                            {item.approval_status}
+                          </span>
+                        )}
                       </div>
                       {item.description && (
                         <div className="text-muted text-truncate" style={{ maxWidth: '320px', fontSize: '0.75rem' }}>

@@ -280,7 +280,7 @@ export default function AIChatbot() {
         const curPath = window.location.pathname.toLowerCase();
         const isPortal = curPath.startsWith('/superadmin') || curPath.startsWith('/super-admin') ||
                          curPath.startsWith('/admin') || curPath.startsWith('/vendor') ||
-                         curPath.startsWith('/hotel-vendor') || curPath.startsWith('/flight-vendor') ||
+                         curPath.startsWith('/hotel-vendor') || curPath.startsWith('/flight-vendor') || curPath.startsWith('/activity-vendor') ||
                          curPath.startsWith('/subadmin') || curPath.startsWith('/sub-admin') ||
                          curPath.startsWith('/customer') || curPath.startsWith('/b2b') ||
                          curPath.startsWith('/driver') || curPath.startsWith('/portal');

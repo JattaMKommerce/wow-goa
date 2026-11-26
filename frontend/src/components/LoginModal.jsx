@@ -15,6 +15,7 @@ const WG_DEMO_LOGINS = [
   { label: 'Vehicle Vendor (Fleet Listings)', user: 'vendor@tripgalileo.com', pass: 'Vendor@Goa2026' },
   { label: 'Hotel Vendor (Hotel PMS)', user: 'hotel_vendor@tripgalileo.com', pass: 'Hotel@Goa2026' },
   { label: 'Flight Vendor (Flight PMS)', user: 'flight_vendor@tripgalileo.com', pass: 'Flight@Goa2026' },
+  { label: '🧭 Activities & Sightseeing Vendor', user: 'activity_vendor@tripgalileo.com', pass: 'Activity@Goa2026' },
   { label: '🛡️ Sub-Admin Portal (Account: aaaa)', user: 'aaaa', pass: 'aaaa@2004' },
   { label: '🛡️ Sub-Admin Portal (Lead Operations)', user: 'subadmin@tripgalileo.com', pass: 'admin@2026' },
   { label: '💼 B2B Portal (Travel Partner Agency)', user: 'partner_a@agency.com', pass: 'Partner@Goa2026' },

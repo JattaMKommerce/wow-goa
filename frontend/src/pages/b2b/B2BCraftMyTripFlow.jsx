@@ -397,12 +397,29 @@ export default function B2BCraftMyTripFlow({ partner, activeMode, onBookingSucce
               View in {mode === 'COMMISSION' ? 'Commission' : 'Net'} Bookings
             </button>
           )}
-          <button 
-            type="button" 
+          <button
+            type="button"
             className="btn btn-outline-secondary rounded-pill px-4 py-2 text-xs fw-semibold"
-            onClick={() => window.print()}
+            onClick={async (e) => {
+              // Same A4 PDF voucher as the confirmation email (server-made); browser print only as a fallback
+              const btn = e.currentTarget;
+              const realId = bookingSuccess.booking_id || bookingSuccess.id;
+              if (!realId) { window.print(); return; }
+              btn.disabled = true;
+              const res = await api.downloadBookingVoucherPdf(String(realId));
+              btn.disabled = false;
+              if (!res.success) { window.alert(`Could not get the voucher PDF: ${res.error}`); return; }
+              const url = URL.createObjectURL(res.blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `WOWGOA_Voucher_${String(realId).replace(/[^A-Za-z0-9-]/g, '')}.pdf`;
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+              setTimeout(() => URL.revokeObjectURL(url), 60000);
+            }}
           >
-            Print B2B Voucher
+            Download B2B Voucher (PDF)
           </button>
           <button 
             type="button" 

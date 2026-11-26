@@ -1350,8 +1350,16 @@ function VendorProfile({ currentUser }) {
                 <div className="fw-bold text-dark mt-1">{currentUser?.email || 'flight_vendor@tripgalileo.com'}</div>
               </div>
               <div className="col-12 col-sm-6">
+                <label className="text-muted fw-bold">Company Gmail</label>
+                <div className="fw-bold text-dark mt-1">{currentUser?.company_gmail || '—'}</div>
+              </div>
+              <div className="col-12 col-sm-6">
                 <label className="text-muted fw-bold">Operations Support Telephone</label>
                 <div className="fw-bold text-dark mt-1">{currentUser?.phone || '+91 96666 55555'}</div>
+              </div>
+              <div className="col-12 col-sm-6">
+                <label className="text-muted fw-bold">Alternative Mobile Number</label>
+                <div className="fw-bold text-dark mt-1">{currentUser?.contact_alt_phone || '—'}</div>
               </div>
               <div className="col-12 col-sm-6">
                 <label className="text-muted fw-bold">Operating Base</label>

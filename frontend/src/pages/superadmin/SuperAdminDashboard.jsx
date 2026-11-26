@@ -129,6 +129,8 @@ function StatusBadge({ status }) {
     vendor: { bg: '#dbeafe', color: '#2563eb' },
     hotel_vendor: { bg: '#d1fae5', color: '#059669' },
     flight_vendor: { bg: '#e0f2fe', color: '#0369a1' },
+    taxi_vendor: { bg: '#dcfce7', color: '#166534' },
+    activity_vendor: { bg: '#ffedd5', color: '#9a3412' },
     customer: { bg: '#f0f9ff', color: '#0369a1' },
     'new enquiry': { bg: '#fef9c3', color: '#ca8a04' },
     captured: { bg: '#dcfce7', color: '#16a34a' },
@@ -762,6 +764,9 @@ function VendorManagementTab({ vendors = [], cars = [], bikes = [], hotels = [],
     if (typeFilter === 'hotel') matchType = v.role === 'hotel_vendor';
     else if (typeFilter === 'flight') matchType = v.role === 'flight_vendor';
     else if (typeFilter === 'vehicle') matchType = v.role === 'vendor' || !v.role;
+    else if (typeFilter === 'taxi') matchType = v.role === 'taxi_vendor';
+    else if (typeFilter === 'activity') matchType = v.role === 'activity_vendor';
+    else if (typeFilter === 'pending') matchType = String(v.status || v.user_status || '').toLowerCase() === 'pending';
     
     const matchSearch = (v.name || v.username || '').toLowerCase().includes(search.toLowerCase()) || (v.email || '').toLowerCase().includes(search.toLowerCase());
     return matchType && matchSearch;
@@ -770,7 +775,9 @@ function VendorManagementTab({ vendors = [], cars = [], bikes = [], hotels = [],
   const getRoleLabel = (role) => {
     if (role === 'hotel_vendor') return 'HOTEL VENDOR';
     if (role === 'flight_vendor') return 'FLIGHT VENDOR';
-    return 'VEHICLE VENDOR';
+    if (role === 'taxi_vendor') return 'TAXI OPERATOR';
+    if (role === 'activity_vendor') return 'ACTIVITIES VENDOR';
+    return 'SELF DRIVE VENDOR';
   };
 
   const getVendorListingsCount = (vendorId) => {
@@ -781,15 +788,15 @@ function VendorManagementTab({ vendors = [], cars = [], bikes = [], hotels = [],
   };
 
   return (
-    <Section title="Vendor Management" subtitle="Approve, manage and monitor all hotel, flight and vehicle partner vendors">
+    <Section title="Vendor Management" subtitle="Approve, manage and monitor all hotel, self drive, taxi, flight and activities partner vendors">
       <div className="d-flex flex-wrap gap-2 mb-3">
         <div className="position-relative flex-grow-1" style={{ minWidth: '200px' }}>
           <Search size={15} className="position-absolute" style={{ top: '50%', left: '12px', transform: 'translateY(-50%)', color: '#94a3b8' }} />
           <input className="form-control" style={{ paddingLeft: '36px', borderRadius: '10px', fontSize: '0.85rem' }} placeholder="Search vendors by name, email or city..." value={search} onChange={e => setSearch(e.target.value)} />
         </div>
-        {['all', 'hotel', 'vehicle', 'flight'].map(t => (
+        {['all', 'pending', 'hotel', 'vehicle', 'taxi', 'flight', 'activity'].map(t => (
           <button key={t} onClick={() => setTypeFilter(t)} className="btn btn-sm px-3 py-1 rounded-pill fw-bold" style={{ fontSize: '0.72rem', background: typeFilter === t ? '#0D1B2E' : '#f1f5f9', color: typeFilter === t ? '#fff' : '#475569' }}>
-            {t === 'all' ? 'All Vendors' : t === 'hotel' ? 'Hotel Vendors' : t === 'flight' ? 'Flight Vendors' : 'Vehicle Vendors'}
+            {({ all: 'All Vendors', pending: `Waiting for Approval (${vendors.filter(x => String(x.status || x.user_status || '').toLowerCase() === 'pending').length})`, hotel: 'Hotel Vendors', vehicle: 'Self Drive Vendors', taxi: 'Taxi Operators', flight: 'Flight Vendors', activity: 'Activities Vendors' })[t]}
           </button>
         ))}
       </div>
@@ -801,7 +808,7 @@ function VendorManagementTab({ vendors = [], cars = [], bikes = [], hotels = [],
             <td className="px-3 py-2 fw-bold" style={{ color: '#0D1B2E' }}>{v.name || v.username}</td>
             <td className="px-3 py-2 text-muted">{v.email || '—'}</td>
             <td className="px-3 py-2">
-              <span className="badge rounded-pill" style={{ background: v.role === 'hotel_vendor' ? '#e0e7ff' : v.role === 'flight_vendor' ? '#e0f2fe' : '#fef3c7', color: v.role === 'hotel_vendor' ? '#4338ca' : v.role === 'flight_vendor' ? '#0369a1' : '#b45309', fontSize: '0.65rem' }}>
+              <span className="badge rounded-pill" style={{ background: ({ hotel_vendor: '#e0e7ff', flight_vendor: '#e0f2fe', taxi_vendor: '#dcfce7', activity_vendor: '#ffedd5' })[v.role] || '#fef3c7', color: ({ hotel_vendor: '#4338ca', flight_vendor: '#0369a1', taxi_vendor: '#166534', activity_vendor: '#9a3412' })[v.role] || '#b45309', fontSize: '0.65rem' }}>
                 {getRoleLabel(v.role)}
               </span>
             </td>
@@ -867,7 +874,9 @@ function VendorManagementTab({ vendors = [], cars = [], bikes = [], hotels = [],
                 <div className="col-6"><span className="text-muted">Vendor ID:</span> <strong>{viewVendor.id}</strong></div>
                 <div className="col-6"><span className="text-muted">Category:</span> <strong>{getRoleLabel(viewVendor.role)}</strong></div>
                 <div className="col-6"><span className="text-muted">Email:</span> <strong>{viewVendor.email || '—'}</strong></div>
+                <div className="col-6"><span className="text-muted">Company Gmail:</span> <strong>{viewVendor.company_gmail || '—'}</strong></div>
                 <div className="col-6"><span className="text-muted">Phone:</span> <strong>{viewVendor.phone || '—'}</strong></div>
+                <div className="col-6"><span className="text-muted">Alternative Mobile:</span> <strong>{viewVendor.contact_alt_phone || '—'}</strong></div>
                 <div className="col-6"><span className="text-muted">City / Area:</span> <strong>{viewVendor.city || 'Goa'}</strong></div>
                 <div className="col-6"><span className="text-muted">Joined Date:</span> <strong>{viewVendor.created_at?.slice(0, 10) || '—'}</strong></div>
               </div>
@@ -1254,7 +1263,7 @@ function KYCTab({ vendors = [], onApproveVendor }) {
             <tr key={v.id}>
               <td className="px-3 py-2 fw-bold">{v.name || v.username}</td>
               <td className="px-3 py-2 text-muted">{v.email || '—'}</td>
-              <td className="px-3 py-2"><StatusBadge status={v.role === 'hotel_vendor' ? 'hotel_vendor' : (v.role === 'flight_vendor' ? 'flight_vendor' : 'vendor')} /></td>
+              <td className="px-3 py-2"><StatusBadge status={['hotel_vendor', 'flight_vendor', 'taxi_vendor', 'activity_vendor'].includes(v.role) ? v.role : 'vendor'} /></td>
               <td className="px-3 py-2"><StatusBadge status={v.gst_number ? 'approved' : 'pending'} /></td>
               <td className="px-3 py-2"><StatusBadge status={v.pan_number ? 'approved' : 'pending'} /></td>
               <td className="px-3 py-2"><StatusBadge status={v.bank_account ? 'approved' : 'pending'} /></td>

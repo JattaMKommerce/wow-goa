@@ -128,6 +128,11 @@ class BookingService {
                 $serviceType = 'vehicle';
             }
         }
+        // Activities / sightseeing listings (add_ons ids start with act-) are always activity bookings,
+        // so a vendor's activity can never be booked under another type and skip the vendor routing.
+        if (!empty($itemId) && str_starts_with($itemId, 'act-') && $serviceType !== 'sightseeing') {
+            $serviceType = 'activity';
+        }
 
         // 3b. Authoritative Vehicle Eligibility Validation (DOB, Age, Driving License)
         $isBikeRental = ($payload['type'] ?? '') === 'bike' || ($payload['service_type'] ?? '') === 'bike' || str_starts_with($itemId, 'bike-') || str_starts_with($itemId, 'bike_') || str_starts_with($itemId, 'bike-def-');
@@ -359,7 +364,24 @@ class BookingService {
                 }
             }
 
-            if (empty($authoritativeVendorId) && !empty($payload['vendor_id'])) {
+            // Activities & sightseeing: the vendor comes from the listing (add_ons.vendor_id), never from the request.
+            // WOW GOA's own activities (no vendor) stay vendor-less: no wallet, no platform fee.
+            $activityRow = null;
+            if (($serviceType === 'activity' || $serviceType === 'sightseeing') && !empty($itemId)) {
+                $authoritativeVendorId = null;
+                try {
+                    $stA = $pdo->prepare("SELECT * FROM add_ons WHERE id = ?");
+                    $stA->execute([$itemId]);
+                    $activityRow = $stA->fetch(PDO::FETCH_ASSOC) ?: null;
+                } catch (Throwable $aEx) { $activityRow = null; }
+                if ($activityRow && trim((string)($activityRow['vendor_id'] ?? '')) !== '') {
+                    $actStatus = strtolower((string)($activityRow['approval_status'] ?? 'approved'));
+                    if ($actStatus !== 'approved' || (isset($activityRow['is_active']) && (int)$activityRow['is_active'] === 0)) {
+                        throw new BookingServiceException("This activity is not available for booking right now.", 409, true);
+                    }
+                    $authoritativeVendorId = trim((string)$activityRow['vendor_id']);
+                }
+            } elseif (empty($authoritativeVendorId) && !empty($payload['vendor_id'])) {
                 $authoritativeVendorId = $payload['vendor_id'];
             }
 
@@ -544,6 +566,21 @@ class BookingService {
                         }
                     } else {
                         $totalAmount = floatval($payload['total_amount'] ?? ($payload['total_paid'] ?? 0));
+                    }
+
+                    // Vendor activities: the total may not be lower than the listed price x guests
+                    // (taxes and fees on top are fine; discounts / wallet use are allowed for)
+                    if ($activityRow && !empty($authoritativeVendorId)) {
+                        $actGuests = max(1, min(100, intval($payload['adults'] ?? ($payload['guests'] ?? ($payload['total_members'] ?? ($payload['totalMembers'] ?? 1))))));
+                        $actFloor = floatval($activityRow['price'] ?? 0) * $actGuests
+                            - floatval($payload['tier_discount_applied'] ?? 0) - floatval($payload['wallet_amount_used'] ?? 0);
+                        if ($totalAmount < $actFloor - 10) {
+                            throw new BookingServiceException(
+                                "Price check failed: this activity costs at least ₹" . number_format($actFloor) . " for {$actGuests} guest" . ($actGuests === 1 ? '' : 's') . ", but ₹" . number_format($totalAmount) . " was sent.",
+                                400
+                            );
+                        }
+                        $itemName = trim((string)($activityRow['title'] ?? '')) ?: ($activityRow['name'] ?? $itemName);
                     }
                     $amountPaid = floatval($payload['amount_paid'] ?? ($payload['total_paid'] ?? $totalAmount));
                     $remainingAmount = max(0, $totalAmount - $amountPaid);
@@ -820,9 +857,10 @@ class BookingService {
             $vendorPayoutStatus = $payload['vendor_payout_status'] ?? 'Pending';
 
             // Vendor cancellation policy snapshot at booking time
-            $policySnapshot = self::getVendorCancellationPolicy($pdo, $authoritativeVendorId, $serviceType);
+            $policyServiceType = ($serviceType === 'sightseeing') ? 'activity' : $serviceType;
+            $policySnapshot = self::getVendorCancellationPolicy($pdo, $authoritativeVendorId, $policyServiceType);
             if (!$policySnapshot && !empty($authoritativeVendorId)) {
-                $policySnapshot = self::ensureVendorDefaultPolicy($pdo, $authoritativeVendorId, $serviceType);
+                $policySnapshot = self::ensureVendorDefaultPolicy($pdo, $authoritativeVendorId, $policyServiceType);
             }
             $cancellationPolicySnapshotJson = $policySnapshot ? json_encode($policySnapshot) : null;
 
@@ -959,6 +997,9 @@ class BookingService {
                         } elseif ($serviceType === 'flight') {
                             $vendorRole = 'flight_vendor';
                             $notifType = 'flight_booking';
+                        } elseif ($serviceType === 'activity' || $serviceType === 'sightseeing') {
+                            $vendorRole = 'activity_vendor';
+                            $notifType = 'activity_booking';
                         }
                         
                         createAuthoritativeNotification(

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  Building2, Briefcase, Hotel, Car, Plane, ArrowRight, ArrowLeft, 
+  Building2, Briefcase, Hotel, Car, CarTaxiFront, Plane, ArrowRight, ArrowLeft, 
   Compass, ShieldCheck, CheckCircle2, User, ChevronRight, Lock
 } from 'lucide-react';
 import B2BRegisterPage from '../b2b/B2BRegisterPage';
@@ -21,6 +21,8 @@ export default function RegistrationFlow({
         let vType = 'vendor';
         if (vendorParam === 'hotel' || vendorParam === 'hotel_vendor') vType = 'hotel_vendor';
         else if (vendorParam === 'flight' || vendorParam === 'flight_vendor') vType = 'flight_vendor';
+        else if (vendorParam === 'activity' || vendorParam === 'activity_vendor') vType = 'activity_vendor';
+        else if (vendorParam === 'taxi' || vendorParam === 'taxi_vendor') vType = 'taxi_vendor';
         return { step: 'vendor_form', vendorType: vType };
       }
       if (typeParam === 'b2b') {
@@ -67,7 +69,9 @@ export default function RegistrationFlow({
           const loginRoutes = {
             hotel_vendor: '/hotel/login',
             vendor: '/vehicle/login',
-            flight_vendor: '/flight/login'
+            flight_vendor: '/flight/login',
+            activity_vendor: '/activity/login',
+            taxi_vendor: '/taxi/login'
           };
           const target = loginRoutes[vendorType] || '/vehicle/login';
           if (typeof window !== 'undefined') {
@@ -312,7 +316,7 @@ export default function RegistrationFlow({
             <div className="col-12 col-xl-11">
               <div className="row g-4 justify-content-center">
                 {/* 1. HOTEL VENDOR */}
-                <div className="col-12 col-md-4">
+                <div className="col-12 col-md-6 col-xl-4">
                   <div 
                     className="card h-100 border-0 rounded-4 shadow-lg text-white p-4 d-flex flex-column justify-content-between transition-all"
                     style={{ 
@@ -373,8 +377,8 @@ export default function RegistrationFlow({
                   </div>
                 </div>
 
-                {/* 2. VEHICLE VENDOR */}
-                <div className="col-12 col-md-4">
+                {/* 2. SELF DRIVE VENDOR */}
+                <div className="col-12 col-md-6 col-xl-4">
                   <div 
                     className="card h-100 border-0 rounded-4 shadow-lg text-white p-4 d-flex flex-column justify-content-between transition-all"
                     style={{ 
@@ -402,15 +406,15 @@ export default function RegistrationFlow({
                           <Car size={28} />
                         </div>
                         <span className="badge bg-warning bg-opacity-20 text-warning border border-warning border-opacity-30 px-2.5 py-1 rounded-pill text-xxs">
-                          FLEET PORTAL
+                          SELF DRIVE PORTAL
                         </span>
                       </div>
 
                       <h4 className="fw-bold fs-5 text-white font-heading mb-2">
-                        Vehicle Vendor
+                        Self Drive Vendor
                       </h4>
                       <p className="text-white-50 text-xs mb-3">
-                        Self-Drive Cars, Rental Bikes, Scooters &amp; Commercial Transport Fleets.
+                        Self-Drive Cars, Rental Bikes &amp; Scooters for tourists to drive themselves.
                       </p>
 
                       <div className="pt-2 border-top border-white-10 text-xxs text-white-50 mb-3">
@@ -428,14 +432,75 @@ export default function RegistrationFlow({
                         setStep('vendor_form', 'vendor');
                       }}
                     >
-                      <span>Register as Vehicle Vendor</span>
+                      <span>Register as Self Drive Vendor</span>
+                      <ArrowRight size={14} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* 2b. TAXI & CAB OPERATOR */}
+                <div className="col-12 col-md-6 col-xl-4">
+                  <div 
+                    className="card h-100 border-0 rounded-4 shadow-lg text-white p-4 d-flex flex-column justify-content-between transition-all"
+                    style={{ 
+                      background: 'rgba(255, 255, 255, 0.06)', 
+                      backdropFilter: 'blur(12px)',
+                      border: '1px solid rgba(255, 255, 255, 0.15)',
+                      cursor: 'pointer',
+                      transition: 'all 0.25s ease'
+                    }}
+                    onClick={() => setStep('vendor_form', 'taxi_vendor')}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.transform = 'translateY(-6px)';
+                      e.currentTarget.style.borderColor = '#22c55e';
+                      e.currentTarget.style.boxShadow = '0 16px 32px rgba(34, 197, 94, 0.25)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.transform = 'none';
+                      e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.15)';
+                      e.currentTarget.style.boxShadow = '';
+                    }}
+                  >
+                    <div>
+                      <div className="d-flex justify-content-between align-items-start mb-3">
+                        <div className="p-3 rounded-4 text-white d-inline-flex align-items-center justify-content-center shadow" style={{ background: '#16a34a' }}>
+                          <CarTaxiFront size={28} />
+                        </div>
+                        <span className="badge bg-success bg-opacity-20 text-success border border-success border-opacity-30 px-2.5 py-1 rounded-pill text-xxs">
+                          TAXI PORTAL
+                        </span>
+                      </div>
+
+                      <h4 className="fw-bold fs-5 text-white font-heading mb-2">
+                        Taxi &amp; Cab Operator
+                      </h4>
+                      <p className="text-white-50 text-xs mb-3">
+                        Taxis, Cabs with Driver, Airport Transfers &amp; Outstation Rides.
+                      </p>
+
+                      <div className="pt-2 border-top border-white-10 text-xxs text-white-50 mb-3">
+                        Assigned Role: <code className="text-warning">taxi_vendor</code>
+                        <br />
+                        Access Route: <code className="text-info">/taxi/login</code>
+                      </div>
+                    </div>
+
+                    <button 
+                      type="button" 
+                      className="btn btn-success text-white fw-bold rounded-pill w-100 py-2 text-xs d-flex align-items-center justify-content-center gap-2 font-heading shadow-sm"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setStep('vendor_form', 'taxi_vendor');
+                      }}
+                    >
+                      <span>Register as Taxi Operator</span>
                       <ArrowRight size={14} />
                     </button>
                   </div>
                 </div>
 
                 {/* 3. FLIGHT VENDOR */}
-                <div className="col-12 col-md-4">
+                <div className="col-12 col-md-6 col-xl-4">
                   <div 
                     className="card h-100 border-0 rounded-4 shadow-lg text-white p-4 d-flex flex-column justify-content-between transition-all"
                     style={{ 
@@ -491,6 +556,68 @@ export default function RegistrationFlow({
                       }}
                     >
                       <span>Register as Flight Vendor</span>
+                      <ArrowRight size={14} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* 4. ACTIVITIES & SIGHTSEEING VENDOR */}
+                <div className="col-12 col-md-6 col-xl-4">
+                  <div 
+                    className="card h-100 border-0 rounded-4 shadow-lg text-white p-4 d-flex flex-column justify-content-between transition-all"
+                    style={{ 
+                      background: 'rgba(255, 255, 255, 0.06)', 
+                      backdropFilter: 'blur(12px)',
+                      border: '1px solid rgba(255, 255, 255, 0.15)',
+                      cursor: 'pointer',
+                      transition: 'all 0.25s ease'
+                    }}
+                    onClick={() => setStep('vendor_form', 'activity_vendor')}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.transform = 'translateY(-6px)';
+                      e.currentTarget.style.borderColor = '#EA580C';
+                      e.currentTarget.style.boxShadow = '0 16px 32px rgba(234, 88, 12, 0.25)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.transform = 'none';
+                      e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.15)';
+                      e.currentTarget.style.boxShadow = '';
+                    }}
+                  >
+                    <div>
+                      <div className="d-flex justify-content-between align-items-start mb-3">
+                        <div className="p-3 rounded-4 bg-sky-500 text-white d-inline-flex align-items-center justify-content-center shadow" style={{ background: '#EA580C' }}>
+                          <Compass size={28} />
+                        </div>
+                        <span className="badge bg-sky-500 bg-opacity-20 text-sky-300 border border-sky-500 border-opacity-30 px-2.5 py-1 rounded-pill text-xxs">
+                          EXPERIENCES PORTAL
+                        </span>
+                      </div>
+
+                      <h4 className="fw-bold fs-5 text-white font-heading mb-2">
+                        Activities &amp; Sightseeing
+                      </h4>
+                      <p className="text-white-50 text-xs mb-3">
+                        Tour Operators, Water Sports, Adventure &amp; Sightseeing Providers.
+                      </p>
+
+                      <div className="pt-2 border-top border-white-10 text-xxs text-white-50 mb-3">
+                        Assigned Role: <code className="text-warning">activity_vendor</code>
+                        <br />
+                        Access Route: <code className="text-info">/activity/login</code>
+                      </div>
+                    </div>
+
+                    <button 
+                      type="button" 
+                      className="btn btn-primary fw-bold rounded-pill w-100 py-2 text-xs d-flex align-items-center justify-content-center gap-2 font-heading shadow-sm"
+                      style={{ background: '#EA580C', borderColor: '#EA580C' }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setStep('vendor_form', 'activity_vendor');
+                      }}
+                    >
+                      <span>Register as Activities Vendor</span>
                       <ArrowRight size={14} />
                     </button>
                   </div>

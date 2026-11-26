@@ -124,6 +124,8 @@ export default function AdminCustomerManagement({ usersList = [], bookings = [],
     contact_name: '',
     contact_email: '',
     contact_phone: '',
+    contact_alt_phone: '',
+    company_gmail: '',
     address: '',
     city: '',
     state: 'Goa',
@@ -1229,9 +1231,12 @@ export default function AdminCustomerManagement({ usersList = [], bookings = [],
                       id: '',
                       username: '',
                       company_name: '',
+                      business_type: 'Travel Agency',
                       name: '',
                       phone: '',
                       email: '',
+                      contact_alt_phone: '',
+                      company_gmail: '',
                       password: '',
                       default_commission_rate: 10.0,
                       default_net_discount_rate: 10.0,
@@ -1407,6 +1412,8 @@ export default function AdminCustomerManagement({ usersList = [], bookings = [],
                                               contact_name: p.contact_name || p.name || '',
                                               contact_email: p.contact_email || p.email || '',
                                               contact_phone: p.contact_phone || p.phone || '',
+                                              contact_alt_phone: p.contact_alt_phone || '',
+                                              company_gmail: p.company_gmail || '',
                                               address: p.address || '',
                                               city: p.city || '',
                                               state: p.state || 'Goa',
@@ -1622,6 +1629,7 @@ export default function AdminCustomerManagement({ usersList = [], bookings = [],
                   </h6>
                   <div className="text-xs mb-1.5"><span className="text-muted">Type:</span> <strong>{viewingPartner.business_type || 'Travel Agency'}</strong></div>
                   <div className="text-xs mb-1.5"><span className="text-muted">Business Email:</span> <strong>{viewingPartner.email}</strong></div>
+                  <div className="text-xs mb-1.5"><span className="text-muted">Company Gmail:</span> <strong>{viewingPartner.company_gmail || '—'}</strong></div>
                   <div className="text-xs mb-1.5"><span className="text-muted">Business Phone:</span> <strong>{viewingPartner.phone}</strong></div>
                   <div className="text-xs mb-0"><span className="text-muted">Website:</span> <strong>{viewingPartner.website || '—'}</strong></div>
                 </div>
@@ -1635,7 +1643,8 @@ export default function AdminCustomerManagement({ usersList = [], bookings = [],
                   </h6>
                   <div className="text-xs mb-1.5"><span className="text-muted">Name:</span> <strong>{viewingPartner.contact_name || viewingPartner.name || '—'}</strong></div>
                   <div className="text-xs mb-1.5"><span className="text-muted">Contact Email:</span> <strong>{viewingPartner.contact_email || viewingPartner.email || '—'}</strong></div>
-                  <div className="text-xs mb-0"><span className="text-muted">Mobile:</span> <strong>{viewingPartner.contact_phone || viewingPartner.phone || '—'}</strong></div>
+                  <div className="text-xs mb-1.5"><span className="text-muted">Mobile:</span> <strong>{viewingPartner.contact_phone || viewingPartner.phone || '—'}</strong></div>
+                  <div className="text-xs mb-0"><span className="text-muted">Alternative Mobile:</span> <strong>{viewingPartner.contact_alt_phone || '—'}</strong></div>
                 </div>
               </div>
 
@@ -1813,6 +1822,28 @@ export default function AdminCustomerManagement({ usersList = [], bookings = [],
                     placeholder="Partner password"
                     value={partnerFormData.password}
                     onChange={(e) => setPartnerFormData({ ...partnerFormData, password: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="row g-2 mb-2.5">
+                <div className="col-6">
+                  <label className="form-label text-xs fw-bold text-muted mb-1">Alternative Mobile Number</label>
+                  <input
+                    type="tel"
+                    className="form-control form-control-sm"
+                    placeholder="10-digit alternative mobile"
+                    value={partnerFormData.contact_alt_phone || ''}
+                    onChange={(e) => setPartnerFormData({ ...partnerFormData, contact_alt_phone: e.target.value })}
+                  />
+                </div>
+                <div className="col-6">
+                  <label className="form-label text-xs fw-bold text-muted mb-1">Company Gmail</label>
+                  <input
+                    type="email"
+                    className="form-control form-control-sm"
+                    placeholder="companyname@gmail.com"
+                    value={partnerFormData.company_gmail || ''}
+                    onChange={(e) => setPartnerFormData({ ...partnerFormData, company_gmail: e.target.value })}
                   />
                 </div>
               </div>

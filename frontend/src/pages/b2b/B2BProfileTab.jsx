@@ -48,7 +48,9 @@ export default function B2BProfileTab({ partnerUser, onLogout, onPartnerRefresh 
     company_name: partnerUser.company_name || '',
     name: partnerUser.name || '',
     phone: partnerUser.phone || '',
+    contact_alt_phone: partnerUser.contact_alt_phone || '',
     email: partnerUser.email || '',
+    company_gmail: partnerUser.company_gmail || '',
     address: partnerUser.address || '',
     gst_number: partnerUser.gst_number || '',
     logo_url: partnerUser.logo_url || ''
@@ -121,7 +123,9 @@ export default function B2BProfileTab({ partnerUser, onLogout, onPartnerRefresh 
                   company_name: partnerUser.company_name || '',
                   name: partnerUser.name || '',
                   phone: partnerUser.phone || '',
+                  contact_alt_phone: partnerUser.contact_alt_phone || '',
                   email: partnerUser.email || '',
+                  company_gmail: partnerUser.company_gmail || '',
                   address: partnerUser.address || '',
                   gst_number: partnerUser.gst_number || '',
                   logo_url: partnerUser.logo_url || ''
@@ -155,8 +159,16 @@ export default function B2BProfileTab({ partnerUser, onLogout, onPartnerRefresh 
             <div className="fw-semibold text-dark text-sm">{partnerUser.email || '—'}</div>
           </div>
           <div className="col-md-6">
+            <label className="text-muted text-xxs fw-bold text-uppercase mb-1">Company Gmail</label>
+            <div className="fw-semibold text-dark text-sm">{partnerUser.company_gmail || '—'}</div>
+          </div>
+          <div className="col-md-6">
             <label className="text-muted text-xxs fw-bold text-uppercase mb-1">Contact Phone</label>
             <div className="fw-semibold text-dark text-sm">{partnerUser.phone || '—'}</div>
+          </div>
+          <div className="col-md-6">
+            <label className="text-muted text-xxs fw-bold text-uppercase mb-1">Alternative Mobile Number</label>
+            <div className="fw-semibold text-dark text-sm">{partnerUser.contact_alt_phone || '—'}</div>
           </div>
           <div className="col-md-6">
             <label className="text-muted text-xxs fw-bold text-uppercase mb-1">GST Registration Number</label>
@@ -243,6 +255,17 @@ export default function B2BProfileTab({ partnerUser, onLogout, onPartnerRefresh 
                 </div>
 
                 <div className="col-md-6">
+                  <label className="form-label text-xs fw-bold text-muted mb-1">Alternative Mobile Number</label>
+                  <input
+                    type="tel"
+                    placeholder="10-digit alternative mobile"
+                    className="form-control form-control-sm"
+                    value={profileForm.contact_alt_phone}
+                    onChange={e => setProfileForm({ ...profileForm, contact_alt_phone: e.target.value })}
+                  />
+                </div>
+
+                <div className="col-md-6">
                   <label className="form-label text-xs fw-bold text-muted mb-1">Email Address</label>
                   <input
                     type="email"
@@ -250,6 +273,17 @@ export default function B2BProfileTab({ partnerUser, onLogout, onPartnerRefresh 
                     className="form-control form-control-sm"
                     value={profileForm.email}
                     onChange={e => setProfileForm({ ...profileForm, email: e.target.value })}
+                  />
+                </div>
+
+                <div className="col-md-6">
+                  <label className="form-label text-xs fw-bold text-muted mb-1">Company Gmail</label>
+                  <input
+                    type="email"
+                    placeholder="companyname@gmail.com"
+                    className="form-control form-control-sm"
+                    value={profileForm.company_gmail}
+                    onChange={e => setProfileForm({ ...profileForm, company_gmail: e.target.value })}
                   />
                 </div>
 

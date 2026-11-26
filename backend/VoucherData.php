@@ -294,7 +294,7 @@ function voucherBuildPdfData(PDO $pdo, array $b, array $ctx = []): array {
             try {
                 require_once __DIR__ . '/BookingService.php';
                 if (class_exists('BookingService') && method_exists('BookingService', 'getVendorCancellationPolicy')) {
-                    $snap = BookingService::getVendorCancellationPolicy($pdo, $str($b['vendor_id']), $isHotel ? 'hotel' : ($isVehicle ? 'vehicle' : 'all'));
+                    $snap = BookingService::getVendorCancellationPolicy($pdo, $str($b['vendor_id']), $isHotel ? 'hotel' : ($isVehicle ? 'vehicle' : (in_array($type, ['activity', 'sightseeing'], true) ? 'activity' : 'all')));
                 }
             } catch (Throwable $e) { $snap = null; }
         }

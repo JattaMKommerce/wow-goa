@@ -17,6 +17,8 @@ export default function B2BRegisterPage({ onNavigateLogin, onNavigateHome, onNav
     contact_name: '',
     contact_email: '',
     contact_phone: '',
+    contact_alt_phone: '',
+    company_gmail: '',
     address: '',
     city: '',
     state: 'Goa',
@@ -65,6 +67,14 @@ export default function B2BRegisterPage({ onNavigateLogin, onNavigateHome, onNav
     }
     if (!formData.contact_phone.trim() || formData.contact_phone.replace(/[^0-9]/g, '').length < 10) {
       setError('Please enter a valid 10-digit contact mobile number.');
+      return;
+    }
+    if (!formData.contact_alt_phone.trim() || formData.contact_alt_phone.replace(/[^0-9]/g, '').length < 10) {
+      setError('Please enter a valid 10-digit alternative mobile number.');
+      return;
+    }
+    if (!formData.company_gmail.trim() || !formData.company_gmail.includes('@')) {
+      setError('Please enter a valid company Gmail / email address.');
       return;
     }
     if (!formData.address.trim() || !formData.city.trim() || !formData.state.trim() || !formData.pincode.trim()) {
@@ -424,7 +434,7 @@ export default function B2BRegisterPage({ onNavigateLogin, onNavigateHome, onNav
                 </div>
 
                 <div className="row g-3">
-                  <div className="col-12 col-md-4">
+                  <div className="col-12 col-md-6">
                     <label className="form-label text-xs fw-bold text-muted mb-1">Contact Person Name *</label>
                     <input
                       type="text"
@@ -436,7 +446,7 @@ export default function B2BRegisterPage({ onNavigateLogin, onNavigateHome, onNav
                     />
                   </div>
 
-                  <div className="col-12 col-md-4">
+                  <div className="col-12 col-md-6">
                     <label className="form-label text-xs fw-bold text-muted mb-1">Contact Person Email *</label>
                     <input
                       type="email"
@@ -448,7 +458,7 @@ export default function B2BRegisterPage({ onNavigateLogin, onNavigateHome, onNav
                     />
                   </div>
 
-                  <div className="col-12 col-md-4">
+                  <div className="col-12 col-md-6">
                     <label className="form-label text-xs fw-bold text-muted mb-1">Contact Person Mobile *</label>
                     <input
                       type="tel"
@@ -456,6 +466,18 @@ export default function B2BRegisterPage({ onNavigateLogin, onNavigateHome, onNav
                       placeholder="10-digit mobile"
                       value={formData.contact_phone}
                       onChange={(e) => handleChange('contact_phone', e.target.value)}
+                      required
+                    />
+                  </div>
+
+                  <div className="col-12 col-md-6">
+                    <label className="form-label text-xs fw-bold text-muted mb-1">Alternative Mobile Number *</label>
+                    <input
+                      type="tel"
+                      className="form-control form-control-sm"
+                      placeholder="10-digit alternative mobile"
+                      value={formData.contact_alt_phone}
+                      onChange={(e) => handleChange('contact_alt_phone', e.target.value)}
                       required
                     />
                   </div>
@@ -527,6 +549,18 @@ export default function B2BRegisterPage({ onNavigateLogin, onNavigateHome, onNav
                       className="form-control form-control-sm"
                       value={formData.country}
                       onChange={(e) => handleChange('country', e.target.value)}
+                      required
+                    />
+                  </div>
+
+                  <div className="col-12">
+                    <label className="form-label text-xs fw-bold text-muted mb-1">Company Gmail *</label>
+                    <input
+                      type="email"
+                      className="form-control form-control-sm"
+                      placeholder="e.g. companyname@gmail.com"
+                      value={formData.company_gmail}
+                      onChange={(e) => handleChange('company_gmail', e.target.value)}
                       required
                     />
                   </div>

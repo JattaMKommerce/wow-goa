@@ -6,7 +6,9 @@ export default function PMSVendorProfile({ currentUser, vendorHotels = [], mode 
   const [form, setForm] = useState({
     name: currentUser?.username || '',
     email: currentUser?.email || '',
+    company_gmail: currentUser?.company_gmail || '',
     phone: '',
+    contact_alt_phone: currentUser?.contact_alt_phone || '',
     address: '',
     city: 'Goa',
     state: 'Goa',
@@ -33,7 +35,9 @@ export default function PMSVendorProfile({ currentUser, vendorHotels = [], mode 
         ...prev,
         name: currentUser.name || currentUser.username || '',
         email: currentUser.email || '',
+        company_gmail: currentUser.company_gmail || '',
         phone: currentUser.phone || '',
+        contact_alt_phone: currentUser.contact_alt_phone || '',
         city: currentUser.city || 'Goa'
       }));
 
@@ -78,7 +82,9 @@ export default function PMSVendorProfile({ currentUser, vendorHotels = [], mode 
           username: currentUser.username,
           name: form.name,
           email: form.email,
+          company_gmail: form.company_gmail,
           phone: form.phone,
+          contact_alt_phone: form.contact_alt_phone,
           city: form.city,
           role: currentUser.role || 'hotel_vendor'
         });
@@ -170,7 +176,9 @@ export default function PMSVendorProfile({ currentUser, vendorHotels = [], mode 
             <div className="row g-3">
               <div className="col-12 col-md-6">{inp('Full Name', 'name', 'text', 'Your full name')}</div>
               <div className="col-12 col-md-6">{inp('Email Address', 'email', 'email', 'your@email.com')}</div>
+              <div className="col-12 col-md-6">{inp('Company Gmail', 'company_gmail', 'email', 'companyname@gmail.com')}</div>
               <div className="col-12 col-md-6">{inp('Phone Number', 'phone', 'tel', '+91 9876543210')}</div>
+              <div className="col-12 col-md-6">{inp('Alternative Mobile Number', 'contact_alt_phone', 'tel', '10-digit alternative mobile')}</div>
               <div className="col-12 col-md-6">{inp('Company / Business Name', 'company_name', 'text', 'Your business name')}</div>
               <div className="col-12">{inp('Address', 'address', 'text', 'Street, Area')}</div>
               <div className="col-6 col-md-4">{inp('City', 'city')}</div>

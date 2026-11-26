@@ -69,6 +69,7 @@ const VendorPortalPage = lazyPage(() => import('./pages/vendor/VendorPortalPage'
 const VendorLoginPage = lazyPage(() => import('./pages/vendor/VendorLoginPage'));
 const HotelVendorPortalPage = lazyPage(() => import('./pages/vendor/HotelVendorPortalPage'));
 const FlightVendorPortalPage = lazyPage(() => import('./pages/vendor/FlightVendorPortalPage'));
+const ActivityVendorPortalPage = lazyPage(() => import('./pages/vendor/ActivityVendorPortalPage'));
 const TaxiVendorPortalPage = lazyPage(() => import('./pages/vendor/TaxiVendorPortalPage'));
 const B2BPortalPage = lazyPage(() => import('./pages/b2b/B2BPortalPage'));
 const DriverPortalPage = lazyPage(() => import('./pages/driver/DriverPortalPage'));
@@ -132,7 +133,7 @@ export default function App() {
       if (p.startsWith('/visa')) return 'visa';
       if ((p === '/vehicle' || p === '/vehicles' || p.startsWith('/vehicle/') || p.startsWith('/vehicles/')) && p !== '/vehicle/login') return 'selfdrive';
       if (p === '/chauffeur' || p === '/chauffer' || p === '/taxi-chauffeur') return 'chauffeur';
-      if (p.startsWith('/admin') || p === '/portal' || p.startsWith('/sub-admin') || p.startsWith('/subadmin') || p.startsWith('/superadmin') || p.startsWith('/super-admin') || p === '/vendor' || p === '/hotel-vendor' || p === '/flight-vendor' || p === '/taxi-vendor' || p.startsWith('/taxi-vendor') || p === '/vehicle/login' || p === '/hotel/login' || p === '/flight/login' || p === '/taxi/login') return 'portal';
+      if (p.startsWith('/admin') || p === '/portal' || p.startsWith('/sub-admin') || p.startsWith('/subadmin') || p.startsWith('/superadmin') || p.startsWith('/super-admin') || p === '/vendor' || p === '/hotel-vendor' || p === '/flight-vendor' || p === '/activity-vendor' || p === '/taxi-vendor' || p.startsWith('/taxi-vendor') || p === '/vehicle/login' || p === '/hotel/login' || p === '/flight/login' || p === '/activity/login' || p === '/taxi/login') return 'portal';
       if (p.startsWith('/b2b') || p === '/register' || p.startsWith('/vendor/register')) return 'b2b';
       if (p.startsWith('/driver')) return 'driver';
       if (p.startsWith('/customer')) return 'customer';
@@ -807,7 +808,7 @@ export default function App() {
       else if (cleanPath === 'craft' || cleanPath === 'craftmytrip') newTab = 'craftmytrip';
       else if (cleanPath === 'custom-trip') newTab = 'custom-trip';
       else if (cleanPath === 'chauffeur' || cleanPath === 'chauffer' || cleanPath === 'taxi-chauffeur') newTab = 'chauffeur';
-      else if (cleanPath === 'admin' || cleanPath === 'portal' || cleanPath === 'superadmin' || cleanPath === 'vendor' || cleanPath === 'hotel-vendor' || cleanPath === 'hotel-pms' || cleanPath === 'flight-vendor' || cleanPath === 'sub-admin' || cleanPath === 'subadmin' || p === '/vehicle/login' || p === '/hotel/login' || p === '/flight/login' || p === '/taxi/login' || cleanPath === 'taxi-portal' || cleanPath === 'taxi-dispatch' || cleanPath === 'taxi-fleet') newTab = 'portal';
+      else if (cleanPath === 'admin' || cleanPath === 'portal' || cleanPath === 'superadmin' || cleanPath === 'vendor' || cleanPath === 'hotel-vendor' || cleanPath === 'hotel-pms' || cleanPath === 'flight-vendor' || cleanPath === 'activity-vendor' || cleanPath === 'sub-admin' || cleanPath === 'subadmin' || p === '/vehicle/login' || p === '/hotel/login' || p === '/flight/login' || p === '/activity/login' || p === '/taxi/login' || cleanPath === 'taxi-portal' || cleanPath === 'taxi-dispatch' || cleanPath === 'taxi-fleet') newTab = 'portal';
       else if (cleanPath === 'dashboard') newTab = 'dashboard';
       else if (cleanPath === 'b2b' || cleanPath.startsWith('b2b') || p === '/register' || p.startsWith('/vendor/register')) newTab = 'b2b';
       else if (cleanPath === 'driver') newTab = 'driver';
@@ -860,7 +861,7 @@ export default function App() {
       'customer': '/customer',
       'b2b': '/b2b',
       'visa': '/visa',
-      'portal': currentUser?.role === 'taxi_vendor' ? '/taxi-vendor' : (currentUser?.role === 'chauffeur' || currentUser?.role === 'chauffer' ? '/chauffeur' : (currentUser?.role === 'hotel_vendor' ? '/hotel-vendor' : (currentUser?.role === 'flight_vendor' ? '/flight-vendor' : (currentUser?.role === 'vendor' ? '/vendor' : (currentUser?.role === 'superadmin' ? '/superadmin' : '/admin'))))),
+      'portal': currentUser?.role === 'taxi_vendor' ? '/taxi-vendor' : (currentUser?.role === 'chauffeur' || currentUser?.role === 'chauffer' ? '/chauffeur' : (currentUser?.role === 'hotel_vendor' ? '/hotel-vendor' : (currentUser?.role === 'flight_vendor' ? '/flight-vendor' : currentUser?.role === 'activity_vendor' ? '/activity-vendor' : (currentUser?.role === 'vendor' ? '/vendor' : (currentUser?.role === 'superadmin' ? '/superadmin' : '/admin'))))),
       'dashboard': '/dashboard'
     };
     const targetPath = pathMap[normalizedTab] || `/${normalizedTab}`;
@@ -1128,7 +1129,7 @@ export default function App() {
       const curPath = window.location.pathname.toLowerCase();
       if (curPath.startsWith('/superadmin') || curPath.startsWith('/super-admin') ||
           curPath.startsWith('/admin') || curPath.startsWith('/vendor') ||
-          curPath.startsWith('/hotel-vendor') || curPath.startsWith('/flight-vendor') ||
+          curPath.startsWith('/hotel-vendor') || curPath.startsWith('/flight-vendor') || curPath.startsWith('/activity-vendor') ||
           curPath.startsWith('/subadmin') || curPath.startsWith('/sub-admin') ||
           curPath.startsWith('/customer') || curPath.startsWith('/b2b') ||
           curPath.startsWith('/driver') || curPath.startsWith('/portal')) {
@@ -1242,6 +1243,9 @@ export default function App() {
     } else if (user.role === 'flight_vendor') {
       targetTab = 'portal';
       targetPath = '/flight-vendor';
+    } else if (user.role === 'activity_vendor') {
+      targetTab = 'portal';
+      targetPath = '/activity-vendor';
     } else if (user.role === 'vendor') {
       targetTab = 'portal';
       targetPath = '/vendor';
@@ -1992,7 +1996,7 @@ export default function App() {
   }
 
   // ─── ADMIN / SUPERADMIN / VENDOR / SUBADMIN PORTALS ───────────────────────
-  if (activeTab === 'portal' || path.startsWith('/admin') || path === '/portal' || path.startsWith('/sub-admin') || path.startsWith('/subadmin') || path.startsWith('/superadmin') || path.startsWith('/super-admin') || path === '/vendor' || path === '/hotel-vendor' || path === '/flight-vendor' || path === '/vehicle/login' || path === '/hotel/login' || path === '/flight/login' || path === '/taxi/login' || path === '/taxi-portal' || path === '/taxi-dispatch' || path === '/taxi-chauffeur' || path === '/taxi-fleet' || ((currentUser?.role === 'subadmin' || currentUser?.role === 'sub_admin') && (path === '/portal' || activeTab === 'portal'))) {
+  if (activeTab === 'portal' || path.startsWith('/admin') || path === '/portal' || path.startsWith('/sub-admin') || path.startsWith('/subadmin') || path.startsWith('/superadmin') || path.startsWith('/super-admin') || path === '/vendor' || path === '/hotel-vendor' || path === '/flight-vendor' || path === '/activity-vendor' || path === '/vehicle/login' || path === '/hotel/login' || path === '/flight/login' || path === '/activity/login' || path === '/taxi/login' || path === '/taxi-portal' || path === '/taxi-dispatch' || path === '/taxi-chauffeur' || path === '/taxi-fleet' || ((currentUser?.role === 'subadmin' || currentUser?.role === 'sub_admin') && (path === '/portal' || activeTab === 'portal'))) {
     // ── Dedicated Vendor Login Routes ─────────────────────────────────────────
     if (path === '/vehicle/login') {
       if (currentUser && (currentUser.role === 'vendor' || currentUser.role === 'vehicle_vendor')) {
@@ -2027,6 +2031,26 @@ export default function App() {
             onNavigateRegister={() => {
               handleTabChange('b2b');
               window.history.pushState(null, '', '/b2b/register?vendor=hotel_vendor');
+              setCurrentPath('/b2b/register');
+            }}
+          />
+        );
+      }
+    }
+
+    if (path === '/activity/login') {
+      if (currentUser && currentUser.role === 'activity_vendor') {
+        window.history.replaceState(null, '', '/activity-vendor');
+        setCurrentPath('/activity-vendor');
+      } else {
+        return (
+          <VendorLoginPage
+            vendorType="activity"
+            onLoginSuccess={(u) => handleVendorLoginSuccess(u, '/activity-vendor')}
+            onNavigateHome={() => handleTabChange('selfdrive')}
+            onNavigateRegister={() => {
+              handleTabChange('b2b');
+              window.history.pushState(null, '', '/b2b/register?vendor=activity_vendor');
               setCurrentPath('/b2b/register');
             }}
           />
@@ -2238,6 +2262,40 @@ export default function App() {
         </>
       );
     }
+    // Activities & Sightseeing Vendor route guard
+    if (path === '/activity-vendor' || (currentUser?.role === 'activity_vendor' && (path === '/portal' || path === '/activity-vendor'))) {
+      if (!currentUser) {
+        return (
+          <VendorLoginPage
+            vendorType="activity"
+            onLoginSuccess={(u) => handleVendorLoginSuccess(u, '/activity-vendor')}
+            onNavigateHome={() => handleTabChange('selfdrive')}
+            onNavigateRegister={() => {
+              handleTabChange('b2b');
+              window.history.pushState(null, '', '/b2b/register?vendor=activity_vendor');
+              setCurrentPath('/b2b/register');
+            }}
+          />
+        );
+      }
+      if (currentUser.role !== 'activity_vendor') {
+        return (
+          <RoleAccessDeniedModal
+            currentUser={currentUser}
+            expectedRole="Activities & Sightseeing Vendor"
+            onLogout={handleLogout}
+            onNavigateHome={() => handleTabChange('selfdrive')}
+          />
+        );
+      }
+      return (
+        <ActivityVendorPortalPage
+          currentUser={currentUser}
+          onLogout={handleLogout}
+          onNavigateHome={() => handleTabChange('selfdrive')}
+        />
+      );
+    }
     // Flight Vendor route guard
     if (path === '/flight-vendor' || (currentUser?.role === 'flight_vendor' && (path === '/portal' || path === '/flight-vendor'))) {
       if (!currentUser) {
@@ -2349,7 +2407,7 @@ export default function App() {
     if (!['admin', 'superadmin'].includes(currentUser.role)) {
       if (currentUser.role === 'customer' || currentUser.role === 'user') {
         handleTabChange('dashboard');
-      } else if (currentUser.role === 'vendor' || currentUser.role === 'hotel_vendor' || currentUser.role === 'flight_vendor') {
+      } else if (currentUser.role === 'vendor' || currentUser.role === 'hotel_vendor' || currentUser.role === 'flight_vendor' || currentUser.role === 'activity_vendor') {
         handleTabChange('portal');
       } else if (currentUser.role === 'driver') {
         handleTabChange('driver');

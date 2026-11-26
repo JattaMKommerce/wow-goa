@@ -487,6 +487,8 @@ export default function AdminDashboard({
     const r = (v.role || '').toLowerCase();
     if (vendorTypeFilter === 'hotel') matchType = (r === 'hotel_vendor');
     else if (vendorTypeFilter === 'flight') matchType = (r === 'flight_vendor');
+    else if (vendorTypeFilter === 'activity') matchType = (r === 'activity_vendor');
+    else if (vendorTypeFilter === 'taxi') matchType = (r === 'taxi_vendor');
     else if (vendorTypeFilter === 'bike') matchType = (r === 'bike_vendor' || r === 'bike');
     else if (vendorTypeFilter === 'vehicle') matchType = (r === 'vendor' || r === 'vehicle_vendor' || (!r && !r.includes('hotel') && !r.includes('flight')));
 
@@ -504,8 +506,10 @@ export default function AdminDashboard({
     const r = (role || '').toLowerCase();
     if (r === 'hotel_vendor') return { label: 'HOTEL VENDOR', bg: '#e0e7ff', color: '#4338ca' };
     if (r === 'flight_vendor') return { label: 'FLIGHT VENDOR', bg: '#e0f2fe', color: '#0369a1' };
+    if (r === 'activity_vendor') return { label: 'ACTIVITIES VENDOR', bg: '#fff7ed', color: '#9a3412' };
+    if (r === 'taxi_vendor') return { label: 'TAXI OPERATOR', bg: '#dcfce7', color: '#166534' };
     if (r === 'bike_vendor' || r === 'bike') return { label: 'BIKE VENDOR', bg: '#fef3c7', color: '#b45309' };
-    return { label: 'VEHICLE VENDOR', bg: '#ffedd5', color: '#c2410c' };
+    return { label: 'SELF DRIVE VENDOR', bg: '#ffedd5', color: '#c2410c' };
   };
 
   const getVendorInventoryCount = (vId) => {
@@ -585,10 +589,12 @@ export default function AdminDashboard({
                 <div className="mb-4">
                   <label className="form-label small fw-bold text-secondary">Vendor Role</label>
                   <select className="form-select premium-input-field" value={vendorRole} onChange={(e) => setVendorRole(e.target.value)} required>
-                    <option value="vendor">Vehicle Vendor (Cars & Fleet)</option>
+                    <option value="vendor">Self Drive Vendor (Cars & Fleet)</option>
+                    <option value="taxi_vendor">Taxi &amp; Cab Operator</option>
                     <option value="bike_vendor">Bike Vendor (Bikes & Scooters)</option>
                     <option value="hotel_vendor">Hotel Vendor (Rooms & Stays)</option>
                     <option value="flight_vendor">Flight Vendor (Airline / Charters)</option>
+                    <option value="activity_vendor">Activities &amp; Sightseeing Vendor</option>
                   </select>
                 </div>
                 <div className="mb-4">
@@ -660,10 +666,12 @@ export default function AdminDashboard({
             <span className="small text-muted fw-semibold me-1" style={{ fontSize: '0.75rem' }}>Category:</span>
             {[
               { id: 'all', label: `All Vendors (${vendors.length})` },
-              { id: 'vehicle', label: '🚗 Vehicle Vendors' },
+              { id: 'vehicle', label: '🚗 Self Drive Vendors' },
+              { id: 'taxi', label: '🚕 Taxi Operators' },
               { id: 'bike', label: '🛵 Bike Vendors' },
               { id: 'hotel', label: '🏨 Hotel Vendors' },
               { id: 'flight', label: '✈️ Flight Vendors' },
+              { id: 'activity', label: '🧭 Activities Vendors' },
             ].map(cat => (
               <button
                 key={cat.id}
@@ -805,7 +813,9 @@ export default function AdminDashboard({
                       <div className="col-6"><span className="text-muted">Vendor ID:</span> <strong className="font-monospace">{selectedVendorDetails.id}</strong></div>
                       <div className="col-6"><span className="text-muted">Category:</span> <strong>{getVendorRoleMeta(selectedVendorDetails.role).label}</strong></div>
                       <div className="col-6"><span className="text-muted">Email:</span> <strong>{selectedVendorDetails.email || '—'}</strong></div>
+                      <div className="col-6"><span className="text-muted">Company Gmail:</span> <strong>{selectedVendorDetails.company_gmail || '—'}</strong></div>
                       <div className="col-6"><span className="text-muted">Phone:</span> <strong>{selectedVendorDetails.phone || '—'}</strong></div>
+                      <div className="col-6"><span className="text-muted">Alternative Mobile:</span> <strong>{selectedVendorDetails.contact_alt_phone || '—'}</strong></div>
                       <div className="col-6"><span className="text-muted">Location:</span> <strong>{selectedVendorDetails.city || 'Goa'}</strong></div>
                       <div className="col-6"><span className="text-muted">Monthly Plan:</span> <strong>₹{selectedVendorDetails.monthly_plan_price || 0}/mo</strong></div>
                     </div>

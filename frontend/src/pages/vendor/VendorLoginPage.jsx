@@ -9,13 +9,13 @@ import ForgotPasswordModal from '../../components/ForgotPasswordModal';
 const VENDOR_LOGIN_CONFIG = {
   vehicle: {
     role: 'vendor',
-    title: 'Vehicle Vendor Portal',
-    subtitle: 'Fleet Operators, Self-Drive Cars & Bikes Channel',
-    badge: 'VEHICLE OPERATOR LOGIN',
+    title: 'Self Drive Vendor Portal',
+    subtitle: 'Self-Drive Cars, Bikes & Scooters Rental Partners',
+    badge: 'SELF DRIVE PARTNER LOGIN',
     icon: Car,
     destination: '/vendor',
     registerType: 'vendor',
-    registerLabel: 'Register as a Vehicle Vendor'
+    registerLabel: 'Register as a Self Drive Vendor'
   },
   hotel: {
     role: 'hotel_vendor',
@@ -36,6 +36,16 @@ const VENDOR_LOGIN_CONFIG = {
     destination: '/flight-vendor',
     registerType: 'flight_vendor',
     registerLabel: 'Register as a Flight Vendor'
+  },
+  activity: {
+    role: 'activity_vendor',
+    title: 'Activities & Sightseeing Vendor Portal',
+    subtitle: 'Tours, Water Sports, Adventures & Experiences',
+    badge: 'ACTIVITY PARTNER LOGIN',
+    icon: Compass,
+    destination: '/activity-vendor',
+    registerType: 'activity_vendor',
+    registerLabel: 'Register as an Activities Vendor'
   },
   taxi: {
     role: 'taxi_vendor',

@@ -19,13 +19,13 @@ const VENDOR_CONFIG = {
   },
   vendor: {
     role: 'vendor',
-    title: 'Vehicle Fleet Operator Registration',
-    subtitle: 'Register your commercial fleet to manage and list rental cars and bikes on WOW GOA',
-    badge: 'VEHICLE VENDOR',
+    title: 'Self Drive Vendor Registration',
+    subtitle: 'Register your self-drive cars, bikes and scooters to rent them to tourists on WOW GOA',
+    badge: 'SELF DRIVE VENDOR',
     badgeClass: 'bg-amber-100 text-amber-800 border-amber-300',
     icon: Car,
     loginRoute: '/vehicle/login',
-    loginLabel: 'Go to Vehicle Vendor Login'
+    loginLabel: 'Go to Self Drive Vendor Login'
   },
   flight_vendor: {
     role: 'flight_vendor',
@@ -36,6 +36,26 @@ const VENDOR_CONFIG = {
     icon: Plane,
     loginRoute: '/flight/login',
     loginLabel: 'Go to Flight Vendor Login'
+  },
+  taxi_vendor: {
+    role: 'taxi_vendor',
+    title: 'Taxi & Cab Operator Registration',
+    subtitle: 'Register your taxis and cabs with drivers for airport transfers, local and outstation rides',
+    badge: 'TAXI OPERATOR',
+    badgeClass: 'bg-green-100 text-green-800 border-green-300',
+    icon: Car,
+    loginRoute: '/taxi/login',
+    loginLabel: 'Go to Taxi Operator Login'
+  },
+  activity_vendor: {
+    role: 'activity_vendor',
+    title: 'Activities & Sightseeing Partner Registration',
+    subtitle: 'Register your tours, water sports and experiences to sell them on WOW GOA',
+    badge: 'ACTIVITIES VENDOR',
+    badgeClass: 'bg-orange-100 text-orange-800 border-orange-300',
+    icon: Compass,
+    loginRoute: '/activity/login',
+    loginLabel: 'Go to Activities Vendor Login'
   }
 };
 
@@ -56,6 +76,8 @@ export default function VendorRegisterPage({
     contact_name: '',
     contact_email: '',
     contact_phone: '',
+    contact_alt_phone: '',
+    company_gmail: '',
     address: '',
     city: 'Goa',
     state: 'Goa',
@@ -96,6 +118,14 @@ export default function VendorRegisterPage({
     }
     if (!formData.contact_name.trim()) {
       setError('Contact person name is required.');
+      return;
+    }
+    if (!formData.contact_alt_phone.trim() || formData.contact_alt_phone.replace(/[^0-9]/g, '').length < 10) {
+      setError('Please enter a valid 10-digit alternative mobile number.');
+      return;
+    }
+    if (!formData.company_gmail.trim() || !formData.company_gmail.includes('@')) {
+      setError('Please enter a valid company Gmail / email address.');
       return;
     }
     if (!formData.city.trim() || !formData.pincode.trim()) {
@@ -310,7 +340,7 @@ export default function VendorRegisterPage({
                     <input
                       type="text"
                       className="form-control form-control-sm"
-                      placeholder={vendorType === 'hotel_vendor' ? 'e.g. Casa Baga Boutique Resort' : (vendorType === 'flight_vendor' ? 'e.g. Star Air Charters Pvt Ltd' : 'e.g. Royal Goa Self-Drive Rentals')}
+                      placeholder={vendorType === 'hotel_vendor' ? 'e.g. Casa Baga Boutique Resort' : (vendorType === 'flight_vendor' ? 'e.g. Star Air Charters Pvt Ltd' : (vendorType === 'activity_vendor' ? 'e.g. Goa Water Sports & Tours' : (vendorType === 'taxi_vendor' ? 'e.g. Goa Airport Cabs' : 'e.g. Royal Goa Self-Drive Rentals')))}
                       value={formData.company_name}
                       onChange={(e) => handleChange('company_name', e.target.value)}
                       required
@@ -364,7 +394,7 @@ export default function VendorRegisterPage({
                 </div>
 
                 <div className="row g-3">
-                  <div className="col-12 col-md-4">
+                  <div className="col-12 col-md-6">
                     <label className="form-label text-xs fw-bold text-muted mb-1">Contact Person Name *</label>
                     <input
                       type="text"
@@ -376,7 +406,7 @@ export default function VendorRegisterPage({
                     />
                   </div>
 
-                  <div className="col-12 col-md-4">
+                  <div className="col-12 col-md-6">
                     <label className="form-label text-xs fw-bold text-muted mb-1">Contact Email</label>
                     <input
                       type="email"
@@ -387,7 +417,7 @@ export default function VendorRegisterPage({
                     />
                   </div>
 
-                  <div className="col-12 col-md-4">
+                  <div className="col-12 col-md-6">
                     <label className="form-label text-xs fw-bold text-muted mb-1">Contact Mobile</label>
                     <input
                       type="tel"
@@ -395,6 +425,18 @@ export default function VendorRegisterPage({
                       placeholder="10-digit mobile"
                       value={formData.contact_phone}
                       onChange={(e) => handleChange('contact_phone', e.target.value)}
+                    />
+                  </div>
+
+                  <div className="col-12 col-md-6">
+                    <label className="form-label text-xs fw-bold text-muted mb-1">Alternative Mobile Number *</label>
+                    <input
+                      type="tel"
+                      className="form-control form-control-sm"
+                      placeholder="10-digit alternative mobile"
+                      value={formData.contact_alt_phone}
+                      onChange={(e) => handleChange('contact_alt_phone', e.target.value)}
+                      required
                     />
                   </div>
                 </div>
@@ -451,6 +493,18 @@ export default function VendorRegisterPage({
                       placeholder="403516"
                       value={formData.pincode}
                       onChange={(e) => handleChange('pincode', e.target.value)}
+                      required
+                    />
+                  </div>
+
+                  <div className="col-12">
+                    <label className="form-label text-xs fw-bold text-muted mb-1">Company Gmail *</label>
+                    <input
+                      type="email"
+                      className="form-control form-control-sm"
+                      placeholder="e.g. companyname@gmail.com"
+                      value={formData.company_gmail}
+                      onChange={(e) => handleChange('company_gmail', e.target.value)}
                       required
                     />
                   </div>

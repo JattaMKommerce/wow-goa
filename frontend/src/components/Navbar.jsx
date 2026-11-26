@@ -489,6 +489,23 @@ export default function Navbar({ activeTab, setActiveTab, currentUser, triggerOp
                       </a>
                     </li>
                   )}
+                  {currentUser.role === 'activity_vendor' && (
+                    <li>
+                      <a
+                        className="dropdown-item d-flex align-items-center gap-2 py-2 fw-bold text-dark"
+                        style={{ fontSize: '13px' }}
+                        href="/activity-vendor"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setActiveTab('portal');
+                          window.history.pushState(null, '', '/activity-vendor');
+                          window.dispatchEvent(new PopStateEvent('popstate'));
+                        }}
+                      >
+                        <span>🧭 Activities Vendor Portal</span>
+                      </a>
+                    </li>
+                  )}
                   {(currentUser.role === 'taxi_vendor' || currentUser.role === 'chauffeur' || currentUser.role === 'chauffer') && (
                     <li>
                       <a 

@@ -305,6 +305,8 @@ if (!$connected) {
             "ALTER TABLE users ADD COLUMN contact_name VARCHAR(255) DEFAULT NULL",
             "ALTER TABLE users ADD COLUMN contact_email VARCHAR(255) DEFAULT NULL",
             "ALTER TABLE users ADD COLUMN contact_phone VARCHAR(50) DEFAULT NULL",
+            "ALTER TABLE users ADD COLUMN contact_alt_phone VARCHAR(50) DEFAULT NULL",
+            "ALTER TABLE users ADD COLUMN company_gmail VARCHAR(255) DEFAULT NULL",
             "ALTER TABLE users ADD COLUMN gst_number VARCHAR(50) DEFAULT NULL",
             "ALTER TABLE users ADD COLUMN rejection_reason TEXT DEFAULT NULL",
             "ALTER TABLE users ADD COLUMN approved_at DATETIME DEFAULT NULL",
@@ -1012,6 +1014,8 @@ function seedDatabaseIfEmpty($pdo) {
         "ALTER TABLE users ADD COLUMN contact_name VARCHAR(255) DEFAULT NULL",
         "ALTER TABLE users ADD COLUMN contact_email VARCHAR(255) DEFAULT NULL",
         "ALTER TABLE users ADD COLUMN contact_phone VARCHAR(50) DEFAULT NULL",
+        "ALTER TABLE users ADD COLUMN contact_alt_phone VARCHAR(50) DEFAULT NULL",
+        "ALTER TABLE users ADD COLUMN company_gmail VARCHAR(255) DEFAULT NULL",
         "ALTER TABLE users ADD COLUMN gst_number VARCHAR(50) DEFAULT NULL",
         "ALTER TABLE users ADD COLUMN rejection_reason TEXT DEFAULT NULL",
         "ALTER TABLE users ADD COLUMN approved_at DATETIME DEFAULT NULL",
@@ -2589,7 +2593,7 @@ function getAuthenticatedB2BPartner($pdo, $required = true) {
     }
 
     try {
-        $stmt = $pdo->prepare("SELECT id, username, email, phone, name, company_name, city, address, gst_number, logo_url, role, status, allow_commission, allow_non_commission, default_commission_rate, default_net_discount_rate, credit_limit, wallet_balance, initial_mode, requested_mode, mode_request_status, mode_requested_at, mode_rejection_reason, created_at FROM users WHERE id = ? AND status = 'active' AND role IN ('b2b', 'agent', 'admin', 'superadmin')");
+        $stmt = $pdo->prepare("SELECT id, username, email, phone, name, company_name, business_type, website, contact_name, contact_email, contact_phone, contact_alt_phone, company_gmail, city, state, country, pincode, address, gst_number, logo_url, role, status, allow_commission, allow_non_commission, default_commission_rate, default_net_discount_rate, credit_limit, wallet_balance, initial_mode, requested_mode, mode_request_status, mode_requested_at, mode_rejection_reason, created_at FROM users WHERE id = ? AND status = 'active' AND role IN ('b2b', 'agent', 'admin', 'superadmin')");
         $stmt->execute([$partnerIdOrToken]);
         $partner = $stmt->fetch(PDO::FETCH_ASSOC);
     } catch (Exception $e) {
@@ -2929,6 +2933,17 @@ function handleAuthoritativeLogin($pdo, $username, $password) {
             $stmt = $pdo->prepare("SELECT * FROM users WHERE username = 'aaaa' OR email = 'aaaa@gmail.com' LIMIT 1");
             $stmt->execute();
             $user = $stmt->fetch(PDO::FETCH_ASSOC);
+        } elseif ($norm === 'activity_vendor@tripgalileo.com' || $norm === 'activity_vendor') {
+            // Demo Activities & Sightseeing vendor (Quick Access Demo Accounts). Its activities still need admin approval.
+            try {
+                $hash = password_hash('Activity@Goa2026', PASSWORD_DEFAULT);
+                $now = date('Y-m-d H:i:s');
+                $ins = $pdo->prepare("INSERT INTO users (id, username, name, email, password_hash, role, status, kyc_status, plain_password, company_name, approved_at, approved_by, created_at, admin_id) VALUES ('u-act-demo-1', 'activity_vendor', 'Demo Activities Partner', 'activity_vendor@tripgalileo.com', ?, 'activity_vendor', 'active', 'verified', 'Activity@Goa2026', 'Goa Adventures (Demo)', ?, 'system', ?, 'admin')");
+                $ins->execute([$hash, $now, $now]);
+            } catch (Throwable $ie) {}
+            $stmt = $pdo->prepare("SELECT * FROM users WHERE username = 'activity_vendor' OR email = 'activity_vendor@tripgalileo.com' LIMIT 1");
+            $stmt->execute();
+            $user = $stmt->fetch(PDO::FETCH_ASSOC);
         } elseif ($norm === 'partner_a@agency.com' || $norm === 'partner_a') {
             // Demo B2B travel partner (listed under Quick Access Demo Accounts). No credit: it cannot book on account.
             try {
@@ -3008,7 +3023,7 @@ function handleAuthoritativeLogin($pdo, $username, $password) {
 
     if ($isValid && $user) {
         $status = strtolower($user['status'] ?? 'active');
-        if ($status === 'pending' && in_array($user['role'], ['vendor', 'hotel_vendor', 'flight_vendor', 'b2b'])) {
+        if ($status === 'pending' && in_array($user['role'], ['vendor', 'hotel_vendor', 'flight_vendor', 'activity_vendor', 'taxi_vendor', 'b2b'])) {
             http_response_code(403);
             return [
                 "success" => false,
@@ -3016,7 +3031,7 @@ function handleAuthoritativeLogin($pdo, $username, $password) {
                 "error" => "Your account registration is currently pending administrator verification and approval. You will be notified once activated."
             ];
         }
-        if ($status === 'rejected' && in_array($user['role'], ['vendor', 'hotel_vendor', 'flight_vendor', 'b2b'])) {
+        if ($status === 'rejected' && in_array($user['role'], ['vendor', 'hotel_vendor', 'flight_vendor', 'activity_vendor', 'taxi_vendor', 'b2b'])) {
             http_response_code(403);
             return [
                 "success" => false,
@@ -3024,7 +3039,7 @@ function handleAuthoritativeLogin($pdo, $username, $password) {
                 "error" => "Your account registration was not approved. " . (!empty($user['rejection_reason']) ? "Reason: {$user['rejection_reason']}" : "Please contact WOW GOA support.")
             ];
         }
-        if ($status !== 'active' && !empty($user['status']) && in_array($user['role'], ['vendor', 'hotel_vendor', 'flight_vendor', 'b2b'])) {
+        if ($status !== 'active' && !empty($user['status']) && in_array($user['role'], ['vendor', 'hotel_vendor', 'flight_vendor', 'activity_vendor', 'taxi_vendor', 'b2b'])) {
             http_response_code(403);
             return [
                 "success" => false,
@@ -4424,7 +4439,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             exit;} elseif ($resource === 'admin_reviews' || $action === 'get_admin_review_stats' || $action === 'get_admin_reviews') {
             $actor = authenticateRequest($pdo, false);
             $actorRole = strtolower($actor['role'] ?? ''); // role from the authenticated account only
-            if ($actorRole === 'vendor' || $actorRole === 'hotel_vendor') {
+            if (in_array($actorRole, ['vendor', 'hotel_vendor', 'activity_vendor'], true)) {
                 http_response_code(403);
                 echo json_encode(["success" => false, "error" => "Access denied. Vendors are not permitted to access customer reviews."]);
                 exit;
@@ -4469,7 +4484,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             exit;} elseif ($resource === 'eligible_review_bookings' || $action === 'get_eligible_review_bookings') {
             $actor = authenticateRequest($pdo, false);
             $actorRole = strtolower($actor['role'] ?? ''); // role from the authenticated account only
-            if ($actorRole === 'vendor' || $actorRole === 'hotel_vendor') {
+            if (in_array($actorRole, ['vendor', 'hotel_vendor', 'activity_vendor'], true)) {
                 http_response_code(403);
                 echo json_encode(["success" => false, "error" => "Access denied. Vendors are not permitted to access reviews."]);
                 exit;
@@ -4875,6 +4890,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                     COALESCE(u.status, 'active') AS status,
                     u.kyc_status,
                     u.gst_number,
+                    u.contact_name,
+                    u.contact_email,
+                    u.contact_phone,
+                    u.contact_alt_phone,
+                    u.company_gmail,
                     CASE WHEN COALESCE(u.status, 'active') = 'active' THEN 1 ELSE 0 END AS verified,
                     COALESCE(vhs.allow_hold_booking, v.allow_hold_booking, 1) AS allow_hold_booking,
                     COALESCE(vhs.hold_type, v.hold_type, 'percentage') AS hold_type,
@@ -5242,7 +5262,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             exit;} elseif ($resource === 'b2b_partners') {
             // Admin only or self
             try {
-                $stmt = $pdo->query("SELECT id, username, email, phone, name, company_name, business_type, state, country, pincode, website, contact_name, contact_email, contact_phone, rejection_reason, approved_at, approved_by, city, address, gst_number, role, status, allow_commission, allow_non_commission, default_commission_rate, default_net_discount_rate, credit_limit, wallet_balance, initial_mode, requested_mode, mode_request_status, mode_requested_at, mode_rejection_reason, created_at FROM users WHERE role IN ('b2b', 'agent') ORDER BY created_at DESC");
+                $stmt = $pdo->query("SELECT id, username, email, phone, name, company_name, business_type, state, country, pincode, website, contact_name, contact_email, contact_phone, contact_alt_phone, company_gmail, rejection_reason, approved_at, approved_by, city, address, gst_number, role, status, allow_commission, allow_non_commission, default_commission_rate, default_net_discount_rate, credit_limit, wallet_balance, initial_mode, requested_mode, mode_request_status, mode_requested_at, mode_rejection_reason, created_at FROM users WHERE role IN ('b2b', 'agent') ORDER BY created_at DESC");
                 $partners = $stmt->fetchAll(PDO::FETCH_ASSOC);
                 echo json_encode($partners ?: []);
             } catch (Exception $e) {
@@ -5308,7 +5328,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 $rules = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
                 // Also provide available vendors for dropdowns
-                $stmtV = $pdo->query("SELECT id, name, company_name, username, role FROM users WHERE role IN ('vendor', 'hotel_vendor', 'vehicle_vendor', 'flight_vendor') ORDER BY name ASC");
+                $stmtV = $pdo->query("SELECT id, name, company_name, username, role FROM users WHERE role IN ('vendor', 'hotel_vendor', 'vehicle_vendor', 'flight_vendor', 'activity_vendor', 'taxi_vendor') ORDER BY name ASC");
                 $vendors = $stmtV ? $stmtV->fetchAll(PDO::FETCH_ASSOC) : [];
 
                 echo json_encode([
@@ -5948,6 +5968,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                     foreach ($data as &$bRow) {
                         unset($bRow['b2b_commission_amount'], $bRow['b2b_commission_rate'], $bRow['b2b_net_price']);
                     }
+                } elseif ($role === 'activity_vendor') {
+                    // Activities vendor sees only bookings of their own activities
+                    $stmt = $pdo->prepare("SELECT b.* FROM bookings b
+                        WHERE b.vendor_id = ? OR b.item_id IN (SELECT id FROM add_ons WHERE vendor_id = ?)
+                        ORDER BY b.created_at DESC");
+                    $stmt->execute([$actorId, $actorId]);
+                    $data = $stmt->fetchAll(PDO::FETCH_ASSOC);
+                    foreach ($data as &$bRow) {
+                        unset($bRow['b2b_commission_amount'], $bRow['b2b_commission_rate'], $bRow['b2b_net_price']);
+                    }
+                    unset($bRow);
                 } elseif ($role === 'driver') {
                     // Driver strictly views transport jobs assigned to them
                     $dEmail = $actor['email'] ?? '';
@@ -6202,29 +6233,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             $data = $stmt->fetchAll(PDO::FETCH_ASSOC);
             echo json_encode($data);
             exit;} elseif ($resource === 'add_ons' || $resource === 'activities') {
-            $stmt = $pdo->query("SELECT * FROM add_ons ORDER BY id DESC");
-            $data = $stmt->fetchAll(PDO::FETCH_ASSOC);
-            $normalized = array_map(function($r) {
-                $titleVal = !empty($r['title']) ? $r['title'] : ($r['name'] ?? '');
-                $typeVal = !empty($r['type']) ? $r['type'] : ($r['category'] ?? 'Activity');
-                $imgVal = !empty($r['image_url']) ? $r['image_url'] : ($r['image'] ?? '');
-                return [
-                    'id' => $r['id'],
-                    'title' => $titleVal,
-                    'name' => $titleVal,
-                    'type' => $typeVal,
-                    'item_type' => $typeVal,
-                    'category' => !empty($r['category']) ? $r['category'] : $typeVal,
-                    'location' => $r['location'] ?? 'Goa',
-                    'price' => intval($r['price'] ?? 0),
-                    'duration' => $r['duration'] ?? '2-3 Hours',
-                    'description' => $r['description'] ?? '',
-                    'image_url' => $imgVal,
-                    'image' => $imgVal,
-                    'is_active' => isset($r['is_active']) ? intval($r['is_active']) : 1,
-                ];
-            }, $data);
-            echo json_encode($normalized);
+            // Customers see WOW GOA's own items + vendor items approved by staff; staff see all with ?all=1
+            require_once __DIR__ . '/activity_vendor_actions.php';
+            echo json_encode(activityListForRequest($pdo));
             exit;} elseif ($resource === 'markups') {
             $stmt = $pdo->query("SELECT * FROM markups");
             $data = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -6266,7 +6277,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 // Auto-initialize wallets for all known vendors in users and vendors if missing
                 try {
                     $vendorRows = $pdo->query("
-                        SELECT id, role FROM users WHERE role IN ('vendor', 'hotel_vendor', 'flight_vendor')
+                        SELECT id, role FROM users WHERE role IN ('vendor', 'hotel_vendor', 'flight_vendor', 'activity_vendor')
                         UNION
                         SELECT id, role FROM vendors
                     ")->fetchAll(PDO::FETCH_ASSOC);
@@ -6866,6 +6877,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (strpos($action, 'hotelbeds_') === 0) {
             require_once __DIR__ . '/hotelbeds_actions.php';
             hotelbedsHandleAction($pdo, (string)$action, is_array($payload) ? $payload : []);
+        }
+
+        // Activities & Sightseeing vendors: own listings, admin approval
+        if (strpos($action, 'activity_vendor_') === 0 || $action === 'activity_admin_review') {
+            require_once __DIR__ . '/activity_vendor_actions.php';
+            activityHandleAction($pdo, (string)$action, is_array($payload) ? $payload : []);
+        }
+        // WOW GOA's own activities (add / edit / delete from the admin panel): staff only
+        if (in_array($action, ['create_add_on', 'create_activity', 'update_add_on', 'update_activity', 'delete_add_on', 'delete_activity'], true)) {
+            require_once __DIR__ . '/activity_vendor_actions.php';
+            activityEnsureSchema($pdo);
+            if (!activityIsStaff(authenticateRequest($pdo, true))) {
+                http_response_code(403);
+                echo json_encode(["success" => false, "error" => "Only WOW GOA staff can change these activities."]);
+                exit;
+            }
         }
 
         // Public hotel details (address, stars, photo, policies) for the on-screen booking voucher.
@@ -7497,6 +7524,8 @@ HTML;
             $contactName = trim($payload['contact_name'] ?? ($payload['contact_person_name'] ?? ''));
             $contactEmail = strtolower(trim($payload['contact_email'] ?? ($payload['contact_person_email'] ?? '')));
             $contactPhone = preg_replace('/[^0-9]/', '', trim($payload['contact_phone'] ?? ($payload['contact_person_mobile'] ?? '')));
+            $contactAltPhone = preg_replace('/[^0-9]/', '', trim($payload['contact_alt_phone'] ?? ($payload['alt_phone'] ?? ($payload['alternative_mobile'] ?? ''))));
+            $companyGmail = strtolower(trim($payload['company_gmail'] ?? ($payload['company_email'] ?? '')));
             $address = trim($payload['address'] ?? '');
             $city = trim($payload['city'] ?? '');
             $state = trim($payload['state'] ?? '');
@@ -7508,7 +7537,7 @@ HTML;
             $termsAccepted = !empty($payload['terms_accepted']) || !empty($payload['terms']);
 
             // Validations
-            if (!$companyName || !$businessType || !$email || !$phone || !$contactName || !$contactEmail || !$contactPhone || !$address || !$city || !$state || !$pincode || !$username || !$password) {
+            if (!$companyName || !$businessType || !$email || !$phone || !$contactName || !$contactEmail || !$contactPhone || !$contactAltPhone || !$companyGmail || !$address || !$city || !$state || !$pincode || !$username || !$password) {
                 http_response_code(400);
                 echo json_encode(["success" => false, "error" => "Please fill in all mandatory fields marked with an asterisk (*)."]);
                 exit();
@@ -7526,9 +7555,21 @@ HTML;
                 exit();
             }
 
+            if (!filter_var($companyGmail, FILTER_VALIDATE_EMAIL)) {
+                http_response_code(400);
+                echo json_encode(["success" => false, "error" => "Please provide a valid company Gmail / email address."]);
+                exit();
+            }
+
             if (strlen($phone) < 10) {
                 http_response_code(400);
                 echo json_encode(["success" => false, "error" => "Please provide a valid 10-digit business phone number."]);
+                exit();
+            }
+
+            if (strlen($contactAltPhone) < 10) {
+                http_response_code(400);
+                echo json_encode(["success" => false, "error" => "Please provide a valid 10-digit alternative mobile number."]);
                 exit();
             }
 
@@ -7574,13 +7615,13 @@ HTML;
 
             $ins = $pdo->prepare("INSERT INTO users (
                 id, username, company_name, business_type, name, phone, email, website,
-                contact_name, contact_email, contact_phone, address, city, state, country, pincode,
+                contact_name, contact_email, contact_phone, contact_alt_phone, company_gmail, address, city, state, country, pincode,
                 password_hash, plain_password, role, status,
                 allow_commission, allow_non_commission, default_commission_rate, default_net_discount_rate,
                 credit_limit, wallet_balance, initial_mode, created_at
             ) VALUES (
                 ?, ?, ?, ?, ?, ?, ?, ?,
-                ?, ?, ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 ?, ?, 'b2b', 'pending',
                 0, 0, 10.00, 10.00,
                 0.00, 0.00, ?, ?
@@ -7588,7 +7629,7 @@ HTML;
 
             $ins->execute([
                 $partnerId, $username, $companyName, $businessType, $contactName, $phone, $email, $website,
-                $contactName, $contactEmail, $contactPhone, $address, $city, $state, $country, $pincode,
+                $contactName, $contactEmail, $contactPhone, $contactAltPhone ?: null, $companyGmail ?: null, $address, $city, $state, $country, $pincode,
                 $pwHash, $password, $initialMode, $now
             ]);
 
@@ -7632,6 +7673,10 @@ HTML;
                 $vendorType = 'hotel_vendor';
             } elseif (in_array($rawVendorType, ['vehicle', 'vehicle_vendor', 'vehicle vendor', 'vendor'])) {
                 $vendorType = 'vendor';
+            } elseif (in_array($rawVendorType, ['activity', 'activities', 'activity_vendor', 'activity vendor', 'sightseeing', 'activities & sightseeing'])) {
+                $vendorType = 'activity_vendor';
+            } elseif (in_array($rawVendorType, ['taxi', 'taxi_vendor', 'taxi vendor', 'cab', 'cabs', 'taxi & cabs', 'taxi operator'])) {
+                $vendorType = 'taxi_vendor';
             } else {
                 $vendorType = $rawVendorType;
             }
@@ -7639,13 +7684,15 @@ HTML;
             // Strictly enforce allowed vendor types (Hotel, Vehicle, Flight only)
             $allowedRoles = [
                 'hotel_vendor' => 'Hotel Vendor',
-                'vendor' => 'Vehicle Vendor',
-                'vehicle_vendor' => 'Vehicle Vendor',
-                'flight_vendor' => 'Flight Vendor'
+                'vendor' => 'Self Drive Vendor',
+                'vehicle_vendor' => 'Self Drive Vendor',
+                'flight_vendor' => 'Flight Vendor',
+                'activity_vendor' => 'Activities & Sightseeing Vendor',
+                'taxi_vendor' => 'Taxi & Cab Operator'
             ];
             if (!isset($allowedRoles[$vendorType])) {
                 http_response_code(400);
-                echo json_encode(["success" => false, "error" => "Invalid vendor category. Allowed: Hotel Vendor, Vehicle Vendor, Flight Vendor."]);
+                echo json_encode(["success" => false, "error" => "Invalid vendor category. Allowed: Hotel Vendor, Self Drive Vendor, Taxi & Cab Operator, Flight Vendor, Activities & Sightseeing Vendor."]);
                 exit();
             }
             // Normalize vehicle_vendor to canonical role 'vendor'
@@ -7659,6 +7706,8 @@ HTML;
             $contactName = trim($payload['contact_name'] ?? ($payload['name'] ?? ''));
             $contactEmail = strtolower(trim($payload['contact_email'] ?? $email));
             $contactPhone = preg_replace('/[^0-9]/', '', trim($payload['contact_phone'] ?? $phone));
+            $contactAltPhone = preg_replace('/[^0-9]/', '', trim($payload['contact_alt_phone'] ?? ($payload['alt_phone'] ?? ($payload['alternative_mobile'] ?? ''))));
+            $companyGmail = strtolower(trim($payload['company_gmail'] ?? ($payload['company_email'] ?? '')));
             $address = trim($payload['address'] ?? '');
             $city = trim($payload['city'] ?? 'Goa');
             $state = trim($payload['state'] ?? 'Goa');
@@ -7670,7 +7719,7 @@ HTML;
             $termsAccepted = !empty($payload['terms_accepted']) || !empty($payload['terms']);
 
             // Validations
-            if (!$companyName || !$email || !$phone || !$contactName || !$city || !$username || !$password) {
+            if (!$companyName || !$email || !$phone || !$contactName || !$contactAltPhone || !$companyGmail || !$city || !$username || !$password) {
                 http_response_code(400);
                 echo json_encode(["success" => false, "error" => "Please fill in all mandatory fields marked with an asterisk (*)."]);
                 exit();
@@ -7682,9 +7731,21 @@ HTML;
                 exit();
             }
 
+            if (!filter_var($companyGmail, FILTER_VALIDATE_EMAIL)) {
+                http_response_code(400);
+                echo json_encode(["success" => false, "error" => "Please provide a valid company Gmail / email address."]);
+                exit();
+            }
+
             if (strlen($phone) < 10) {
                 http_response_code(400);
                 echo json_encode(["success" => false, "error" => "Please provide a valid 10-digit phone number."]);
+                exit();
+            }
+
+            if (strlen($contactAltPhone) < 10) {
+                http_response_code(400);
+                echo json_encode(["success" => false, "error" => "Please provide a valid 10-digit alternative mobile number."]);
                 exit();
             }
 
@@ -7731,16 +7792,16 @@ HTML;
                 // 1. Insert into users table
                 $insUser = $pdo->prepare("INSERT INTO users (
                     id, username, company_name, business_type, name, phone, email, website,
-                    contact_name, contact_email, contact_phone, address, city, state, country, pincode,
+                    contact_name, contact_email, contact_phone, contact_alt_phone, company_gmail, address, city, state, country, pincode,
                     password_hash, plain_password, role, status, created_at
                 ) VALUES (
                     ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, 'pending', ?
                 )");
                 $insUser->execute([
                     $vendorId, $username, $companyName, $businessTypeLabel, $contactName, $phone, $email, $website,
-                    $contactName, $contactEmail, $contactPhone, $address, $city, $state, $country, $pincode,
+                    $contactName, $contactEmail, $contactPhone, $contactAltPhone, $companyGmail, $address, $city, $state, $country, $pincode,
                     $pwHash, $password, $canonicalRole, $now
                 ]);
 
@@ -7769,7 +7830,7 @@ HTML;
                 $pdo->commit();
 
                 // Determine dedicated login route for client
-                $loginRoute = ($canonicalRole === 'hotel_vendor') ? '/hotel/login' : (($canonicalRole === 'flight_vendor') ? '/flight/login' : '/vehicle/login');
+                $loginRoute = ($canonicalRole === 'hotel_vendor') ? '/hotel/login' : (($canonicalRole === 'flight_vendor') ? '/flight/login' : (($canonicalRole === 'activity_vendor') ? '/activity/login' : (($canonicalRole === 'taxi_vendor') ? '/taxi/login' : '/vehicle/login')));
 
                 echo json_encode([
                     "success" => true,
@@ -7829,10 +7890,10 @@ HTML;
 
             // 3. Confirm role is one of: vendor, hotel_vendor, flight_vendor
             $userRole = strtolower(trim($user['role'] ?? ''));
-            $allowedVendorRoles = ['vendor', 'hotel_vendor', 'flight_vendor'];
+            $allowedVendorRoles = ['vendor', 'hotel_vendor', 'flight_vendor', 'activity_vendor', 'taxi_vendor'];
             if (!in_array($userRole, $allowedVendorRoles)) {
                 http_response_code(400);
-                echo json_encode(["success" => false, "error" => "Invalid role '$userRole'. Only Vehicle, Hotel, and Flight vendors can be approved through this endpoint."]);
+                echo json_encode(["success" => false, "error" => "Invalid role '$userRole'. Only Self Drive, Taxi, Hotel, Flight and Activities vendors can be approved through this endpoint."]);
                 exit();
             }
 
@@ -7858,7 +7919,7 @@ HTML;
 
                 // Create notification
                 try {
-                    $roleLabel = ($userRole === 'hotel_vendor') ? 'Hotel Vendor' : (($userRole === 'flight_vendor') ? 'Flight Vendor' : 'Vehicle Vendor');
+                    $roleLabel = ($userRole === 'hotel_vendor') ? 'Hotel Vendor' : (($userRole === 'flight_vendor') ? 'Flight Vendor' : (($userRole === 'activity_vendor') ? 'Activities & Sightseeing Vendor' : (($userRole === 'taxi_vendor') ? 'Taxi & Cab Operator' : 'Self Drive Vendor')));
                     createB2BNotification(
                         $pdo,
                         $user['id'],
@@ -9287,6 +9348,8 @@ HTML;
             $name = trim($payload['name'] ?? '');
             $phone = trim($payload['phone'] ?? '');
             $email = trim($payload['email'] ?? '');
+            $contactAltPhone = preg_replace('/[^0-9]/', '', trim($payload['contact_alt_phone'] ?? ''));
+            $companyGmail = strtolower(trim($payload['company_gmail'] ?? ''));
             $password = trim($payload['password'] ?? '');
             $commRate = floatval($payload['default_commission_rate'] ?? 10.00);
             $netRate = floatval($payload['default_net_discount_rate'] ?? 10.00);
@@ -9301,11 +9364,11 @@ HTML;
             $pwHash = $password ? password_hash($password, PASSWORD_DEFAULT) : null;
 
             if ($pwHash) {
-                $stmt = $pdo->prepare("INSERT INTO users (id, username, company_name, name, phone, email, password_hash, plain_password, role, status, default_commission_rate, default_net_discount_rate, allow_commission, allow_non_commission, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'b2b', ?, ?, ?, ?, ?, NOW()) ON DUPLICATE KEY UPDATE company_name = VALUES(company_name), name = VALUES(name), phone = VALUES(phone), email = VALUES(email), password_hash = VALUES(password_hash), plain_password = VALUES(plain_password), status = VALUES(status), default_commission_rate = VALUES(default_commission_rate), default_net_discount_rate = VALUES(default_net_discount_rate), allow_commission = VALUES(allow_commission), allow_non_commission = VALUES(allow_non_commission)");
-                $stmt->execute([$partnerId, $username ?: $email, $companyName, $name, $phone, $email, $pwHash, $password, $status, $commRate, $netRate, $allowComm, $allowNonComm]);
+                $stmt = $pdo->prepare("INSERT INTO users (id, username, company_name, name, phone, email, contact_alt_phone, company_gmail, password_hash, plain_password, role, status, default_commission_rate, default_net_discount_rate, allow_commission, allow_non_commission, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'b2b', ?, ?, ?, ?, ?, NOW()) ON DUPLICATE KEY UPDATE company_name = VALUES(company_name), name = VALUES(name), phone = VALUES(phone), email = VALUES(email), contact_alt_phone = VALUES(contact_alt_phone), company_gmail = VALUES(company_gmail), password_hash = VALUES(password_hash), plain_password = VALUES(plain_password), status = VALUES(status), default_commission_rate = VALUES(default_commission_rate), default_net_discount_rate = VALUES(default_net_discount_rate), allow_commission = VALUES(allow_commission), allow_non_commission = VALUES(allow_non_commission)");
+                $stmt->execute([$partnerId, $username ?: $email, $companyName, $name, $phone, $email, $contactAltPhone ?: null, $companyGmail ?: null, $pwHash, $password, $status, $commRate, $netRate, $allowComm, $allowNonComm]);
             } else {
-                $stmt = $pdo->prepare("INSERT INTO users (id, username, company_name, name, phone, email, role, status, default_commission_rate, default_net_discount_rate, allow_commission, allow_non_commission, created_at) VALUES (?, ?, ?, ?, ?, ?, 'b2b', ?, ?, ?, ?, ?, NOW()) ON DUPLICATE KEY UPDATE company_name = VALUES(company_name), name = VALUES(name), phone = VALUES(phone), email = VALUES(email), status = VALUES(status), default_commission_rate = VALUES(default_commission_rate), default_net_discount_rate = VALUES(default_net_discount_rate), allow_commission = VALUES(allow_commission), allow_non_commission = VALUES(allow_non_commission)");
-                $stmt->execute([$partnerId, $username ?: $email, $companyName, $name, $phone, $email, $status, $commRate, $netRate, $allowComm, $allowNonComm]);
+                $stmt = $pdo->prepare("INSERT INTO users (id, username, company_name, name, phone, email, contact_alt_phone, company_gmail, role, status, default_commission_rate, default_net_discount_rate, allow_commission, allow_non_commission, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'b2b', ?, ?, ?, ?, ?, NOW()) ON DUPLICATE KEY UPDATE company_name = VALUES(company_name), name = VALUES(name), phone = VALUES(phone), email = VALUES(email), contact_alt_phone = VALUES(contact_alt_phone), company_gmail = VALUES(company_gmail), status = VALUES(status), default_commission_rate = VALUES(default_commission_rate), default_net_discount_rate = VALUES(default_net_discount_rate), allow_commission = VALUES(allow_commission), allow_non_commission = VALUES(allow_non_commission)");
+                $stmt->execute([$partnerId, $username ?: $email, $companyName, $name, $phone, $email, $contactAltPhone ?: null, $companyGmail ?: null, $status, $commRate, $netRate, $allowComm, $allowNonComm]);
             }
 
             recordB2BAuditLog($pdo, $tenant_id, $partnerId, null, 'B2B_PARTNER_SAVED', null, $payload, "B2B Partner agency configuration updated");
@@ -9423,16 +9486,20 @@ HTML;
             $contactName = trim($payload['name'] ?? ($payload['contact_name'] ?? ($partner['name'] ?? '')));
             $phone = trim($payload['phone'] ?? ($partner['phone'] ?? ''));
             $email = trim($payload['email'] ?? ($partner['email'] ?? ''));
+            $contactAltPhone = preg_replace('/[^0-9]/', '', trim($payload['contact_alt_phone'] ?? ($partner['contact_alt_phone'] ?? '')));
+            $companyGmail = strtolower(trim($payload['company_gmail'] ?? ($partner['company_gmail'] ?? '')));
             $address = trim($payload['address'] ?? ($partner['address'] ?? ''));
             $gstNumber = trim($payload['gst_number'] ?? ($partner['gst_number'] ?? ''));
             $logoUrl = trim($payload['logo_url'] ?? ($partner['logo_url'] ?? ''));
 
-            $stmt = $pdo->prepare("UPDATE users SET company_name = ?, name = ?, phone = ?, email = ?, address = ?, gst_number = ?, logo_url = ? WHERE id = ?");
+            $stmt = $pdo->prepare("UPDATE users SET company_name = ?, name = ?, phone = ?, email = ?, contact_alt_phone = ?, company_gmail = ?, address = ?, gst_number = ?, logo_url = ? WHERE id = ?");
             $stmt->execute([
                 $companyName,
                 $contactName,
                 $phone,
                 $email,
+                $contactAltPhone ?: null,
+                $companyGmail ?: null,
                 $address,
                 $gstNumber,
                 $logoUrl,
@@ -9448,6 +9515,8 @@ HTML;
                     "name" => $contactName,
                     "phone" => $phone,
                     "email" => $email,
+                    "contact_alt_phone" => $contactAltPhone,
+                    "company_gmail" => $companyGmail,
                     "address" => $address,
                     "gst_number" => $gstNumber,
                     "logo_url" => $logoUrl
@@ -10127,6 +10196,8 @@ HTML;
             $role = $payload['role'] ?? 'vendor';
             $billing_price = intval($payload['billing_price'] ?? ($payload['billingPrice'] ?? 0));
             $password = trim($payload['password'] ?? '');
+            $hasAltPhone = array_key_exists('contact_alt_phone', $payload);
+            $hasCompanyGmail = array_key_exists('company_gmail', $payload);
 
             if ($id) {
                 if ($password) {
@@ -10136,6 +10207,22 @@ HTML;
                 } else {
                     $stmt = $pdo->prepare("UPDATE users SET username=?, name=?, email=?, phone=?, city=?, role=?, billing_price=? WHERE id=?");
                     $stmt->execute([$username, $name, $email, $phone, $city, $role, $billing_price, $id]);
+                }
+                if ($hasAltPhone || $hasCompanyGmail) {
+                    $extraSql = [];
+                    $extraParams = [];
+                    if ($hasAltPhone) {
+                        $extraSql[] = "contact_alt_phone = ?";
+                        $extraParams[] = preg_replace('/[^0-9]/', '', trim((string)$payload['contact_alt_phone'])) ?: null;
+                    }
+                    if ($hasCompanyGmail) {
+                        $extraSql[] = "company_gmail = ?";
+                        $extraParams[] = strtolower(trim((string)$payload['company_gmail'])) ?: null;
+                    }
+                    $extraParams[] = $id;
+                    try {
+                        $pdo->prepare("UPDATE users SET " . implode(', ', $extraSql) . " WHERE id = ?")->execute($extraParams);
+                    } catch (Exception $ue) {}
                 }
                 // Also update vendors table if vendor record exists
                 try {
@@ -15201,6 +15288,19 @@ HTML;
                 exit;
             }
 
+            // Activities vendors may only change bookings of their own activities
+            $statusActor = authenticateRequest($pdo, false);
+            if ($statusActor && strtolower((string)($statusActor['role'] ?? '')) === 'activity_vendor') {
+                $ownStmt = $pdo->prepare("SELECT COUNT(*) FROM bookings b WHERE b.id = ? AND (b.vendor_id = ? OR b.item_id IN (SELECT id FROM add_ons WHERE vendor_id = ?))");
+                $ownStmt->execute([$payload['id'], $statusActor['id'], $statusActor['id']]);
+                if ((int)$ownStmt->fetchColumn() === 0) {
+                    http_response_code(403);
+                    echo json_encode(["success" => false, "error" => "You can only update bookings for your own activities."]);
+                    exit;
+                }
+                $actorId = $statusActor['id'];
+            }
+
             $currentStatus = trim($currentBooking['status'] ?? 'Pending');
             $cleanCurrentStatus = strtolower($currentStatus);
             $cleanNewStatus = $status ? strtolower(trim($status)) : null;
@@ -15475,7 +15575,7 @@ HTML;
             // 5. Vendor Access NOT Allowed: Vendors cannot submit reviews
             $actor = authenticateRequest($pdo, false);
             $actorRole = strtolower($actor['role'] ?? ''); // role from the authenticated account only
-            if ($actorRole === 'vendor' || $actorRole === 'hotel_vendor') {
+            if (in_array($actorRole, ['vendor', 'hotel_vendor', 'activity_vendor'], true)) {
                 http_response_code(403);
                 echo json_encode(["success" => false, "error" => "Vendors are not permitted to submit reviews."]);
                 exit;

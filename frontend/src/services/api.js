@@ -2918,9 +2918,10 @@ export async function deleteVehicleUnit(id) {
 }
 
 // ─── ADD-ONS & SIGHTSEEING / ACTIVITIES MANAGEMENT ──────────────
-export async function getAddOns() {
+// { all: true } = staff view: also vendor activities waiting for approval / rejected
+export async function getAddOns(opts = {}) {
   try {
-    const res = await apiFetch(`${API_BASE}?resource=add_ons`);
+    const res = await apiFetch(`${API_BASE}?resource=add_ons${opts && opts.all ? '&all=1' : ''}`);
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data)) return data;
@@ -2970,6 +2971,27 @@ export const fetchActivities = getAddOns;
 export const createActivity = createAddOn;
 export const updateActivity = updateAddOn;
 export const deleteActivity = deleteAddOn;
+
+// ─── Activities & Sightseeing vendors (role activity_vendor) ──────────────
+async function activityVendorCall(action, params = {}) {
+  try {
+    const res = await apiFetch(API_BASE, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, ...params }),
+    });
+    const data = await res.json().catch(() => null);
+    if (data && typeof data === 'object') return data;
+    return { success: false, error: `Server error (HTTP ${res.status}).` };
+  } catch (err) {
+    return { success: false, error: 'Cannot reach the server. Please try again.' };
+  }
+}
+export const activityVendorList = (vendorId = '') => activityVendorCall('activity_vendor_list', vendorId ? { vendor_id: vendorId } : {});
+export const activityVendorSave = (data) => activityVendorCall('activity_vendor_save', data);
+export const activityVendorToggle = (id, isActive) => activityVendorCall('activity_vendor_save', { id, is_active: isActive ? 1 : 0, only_toggle_active: 1 });
+export const activityVendorDelete = (id) => activityVendorCall('activity_vendor_delete', { id });
+export const activityAdminReview = (id, decision, reason = '') => activityVendorCall('activity_admin_review', { id, decision, reason });
 
 // ─── Hotel Booking Settings API ──────────────────────────────────────────
 export async function fetchHotelBookingSettings() {
