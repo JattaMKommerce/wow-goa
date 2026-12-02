@@ -30,7 +30,7 @@ const TYPE_FIELDS = {
   razorpay: [
     { key: 'key_id', label: 'Razorpay Key ID', type: 'text' },
     { key: 'key_secret', label: 'Razorpay Key Secret', type: 'password' },
-    { key: 'webhook_secret', label: 'Webhook Secret (Optional)', type: 'text' },
+    { key: 'webhook_secret', label: 'Webhook Secret (Optional)', type: 'password' },
   ],
   manual: [
     { key: 'display_name', label: 'Display Name', type: 'text' },
@@ -151,7 +151,9 @@ function GatewayModal({ gateway, onClose, onSave }) {
                       className="form-control form-control-sm"
                       value={form.config?.[f.key] || ''}
                       onChange={e => handleConfigChange(f.key, e.target.value)}
-                      placeholder={f.label}
+                      // Secrets are never sent to the browser: a saved secret shows as a hint; leaving it blank keeps it
+                      placeholder={gateway?.secret_fields_set?.[f.key] ? 'Saved — leave blank to keep' : f.label}
+                      autoComplete={f.type === 'password' ? 'new-password' : undefined}
                     />
                   </div>
                 ))}

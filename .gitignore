@@ -47,3 +47,8 @@ backend/*.sqlite-wal
 
 # Zip packages
 *.zip
+
+# User uploads: never in git (may contain customer data and payment proofs).
+# Deploys already skip backend/uploads; the live site keeps its own files.
+backend/uploads/
+backend/backend/uploads/

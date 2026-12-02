@@ -123,11 +123,21 @@ export default function Navbar({ activeTab, setActiveTab, currentUser, triggerOp
                 <span>More</span>
                 <ChevronDown size={13} className="opacity-75" />
               </a>
-              <ul 
-                className="dropdown-menu dropdown-menu-end shadow-lg border-0 py-2 mt-2" 
+              {/* Dark "More" menu: Bootstrap's default hover is light grey, which hid the white text */}
+              <style>{`
+                .wg-more-menu .dropdown-item { gap: 12px; border-radius: 8px; margin: 1px 6px; width: auto; transition: background .15s ease; }
+                .wg-more-menu .dropdown-item:hover, .wg-more-menu .dropdown-item:focus, .wg-more-menu .dropdown-item:active {
+                  background: rgba(255, 255, 255, 0.10) !important; color: #fff !important;
+                }
+                .wg-more-menu .dropdown-item:focus-visible { outline: 2px solid rgba(255, 99, 51, 0.8); outline-offset: -2px; }
+                .wg-more-menu .dropdown-item > span:first-child { min-width: 0; }
+                .wg-more-menu .dropdown-item .badge { flex-shrink: 0; }
+              `}</style>
+              <ul
+                className="dropdown-menu dropdown-menu-end shadow-lg border-0 py-2 mt-2 wg-more-menu"
                 aria-labelledby="moreServicesDropdown"
-                style={{ 
-                  minWidth: '230px', 
+                style={{
+                  minWidth: '275px',
                   background: 'rgba(11, 25, 44, 0.98)', 
                   backdropFilter: 'blur(12px)',
                   borderRadius: '12px', 
@@ -173,6 +183,28 @@ export default function Navbar({ activeTab, setActiveTab, currentUser, triggerOp
                       <span style={{ fontSize: '13px' }}>Craft My Trip</span>
                     </span>
                     <span className="badge rounded-pill bg-warning text-dark px-2 py-0.5" style={{ fontSize: '9px', fontWeight: 800 }}>Custom</span>
+                  </a>
+                </li>
+
+                {/* Tour guides: optional, separately charged service */}
+                <li>
+                  <a className="dropdown-item d-flex align-items-center justify-content-between py-2 px-3 text-white" href="/hire-guide">
+                    <span className="d-flex align-items-center gap-2">
+                      <span>🧭</span>
+                      <span style={{ fontSize: '13px' }}>Hire a Tour Guide</span>
+                    </span>
+                    <span className="badge rounded-pill bg-success px-2 py-0.5" style={{ fontSize: '9px', fontWeight: 800 }}>Verified</span>
+                  </a>
+                </li>
+
+                {/* WOWGOA Tribe: fixed-date group trips. PDF handover §1: navigation label "Stranger Trips" */}
+                <li>
+                  <a className="dropdown-item d-flex align-items-center justify-content-between py-2 px-3 text-white" href="/stranger-trips">
+                    <span className="d-flex align-items-center gap-2">
+                      <span>🌴</span>
+                      <span style={{ fontSize: '13px' }}>Stranger Trips</span>
+                    </span>
+                    <span className="badge rounded-pill bg-warning text-dark px-2 py-0.5" style={{ fontSize: '9px', fontWeight: 800 }}>Group trips</span>
                   </a>
                 </li>
 
@@ -503,6 +535,23 @@ export default function Navbar({ activeTab, setActiveTab, currentUser, triggerOp
                         }}
                       >
                         <span>🧭 Activities Vendor Portal</span>
+                      </a>
+                    </li>
+                  )}
+                  {currentUser.role === 'guide' && (
+                    <li>
+                      <a
+                        className="dropdown-item d-flex align-items-center gap-2 py-2 fw-bold text-dark"
+                        style={{ fontSize: '13px' }}
+                        href="/guide-portal"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setActiveTab('portal');
+                          window.history.pushState(null, '', '/guide-portal');
+                          window.dispatchEvent(new PopStateEvent('popstate'));
+                        }}
+                      >
+                        <span>🧑‍🏫 Tour Guide Portal</span>
                       </a>
                     </li>
                   )}

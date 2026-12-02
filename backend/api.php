@@ -2531,6 +2531,10 @@ function checkInventoryAvailability($pdo, $serviceType, $itemId, $pickupDate, $d
                         $alreadyBooked += max(1, intval($cData['num_rooms'] ?? 1));
                     }
                 }
+                // WOWGOA Tribe: rooms an admin has held for a Tribe departure are not for normal sale
+                // (0 when Tribe has never been used on this database).
+                require_once __DIR__ . '/tribe_inventory.php';
+                $alreadyBooked += tribeBlockedRoomsFor($pdo, (string)$itemId, (string)$roomTypeId, $pickup, $drop, $lock);
                 $remainingRooms = $totalRoomsAvailable - $alreadyBooked;
                 if ($remainingRooms < $reqRooms) {
                     return [
@@ -2887,9 +2891,17 @@ function handleAuthoritativeLogin($pdo, $username, $password) {
     // Check in users table (support username, email, or phone)
     $digits = preg_replace('/\D/', '', $username);
     $last10 = strlen($digits) >= 10 ? substr($digits, -10) : $digits;
-    $stmt = $pdo->prepare("SELECT * FROM users WHERE username = ? OR email = ? OR phone = ? OR (? != '' AND phone LIKE ?)");
-    $stmt->execute([$username, $username, $username, $last10, "%$last10%"]);
+    // 1. Exact username / email / phone always wins (an email such as name188@gmail.com must never
+    //    match another account whose phone number happens to contain "188").
+    $stmt = $pdo->prepare("SELECT * FROM users WHERE username = ? OR LOWER(email) = LOWER(?) OR phone = ? LIMIT 1");
+    $stmt->execute([$username, $username, $username]);
     $user = $stmt->fetch(PDO::FETCH_ASSOC);
+    // 2. Phone login with another format (+91 ..., spaces): only when a phone number was typed.
+    if (!$user && strpos($username, '@') === false && strlen($digits) >= 10) {
+        $stmt = $pdo->prepare("SELECT * FROM users WHERE REPLACE(REPLACE(REPLACE(REPLACE(phone, ' ', ''), '-', ''), '(', ''), ')', '') LIKE ? LIMIT 1");
+        $stmt->execute(["%$last10"]);
+        $user = $stmt->fetch(PDO::FETCH_ASSOC);
+    }
 
     // Support common email aliases and automatic provisioning for canonical portal accounts (e.g. fresh MySQL on live cPanel)
     if (!$user) {
@@ -6441,9 +6453,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             }
             echo json_encode($data ?: []);
             exit;} elseif ($resource === 'payment_gateways') {
-            $stmt = $pdo->query("SELECT * FROM payment_gateways ORDER BY created_at DESC");
-            $data = $stmt->fetchAll(PDO::FETCH_ASSOC);
-            echo json_encode($data);
+            // SECURITY (payment configuration hotfix): active gateways + customer-facing fields only;
+            // Super Admin also sees inactive gateways. Secret values are never returned to anyone.
+            require_once __DIR__ . '/security_guards.php';
+            echo json_encode(wgPaymentGatewaysResponse($pdo));
             exit;} elseif ($resource === 'admin_subscriptions') {
             $stmt = $pdo->query("SELECT s.*, p.name as plan_name FROM admin_subscriptions s LEFT JOIN subscription_plans p ON s.plan_id = p.id ORDER BY s.created_at DESC");
             $data = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -6877,6 +6890,55 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (strpos($action, 'hotelbeds_') === 0) {
             require_once __DIR__ . '/hotelbeds_actions.php';
             hotelbedsHandleAction($pdo, (string)$action, is_array($payload) ? $payload : []);
+        }
+
+        // SECURITY: payment methods (UPI / QR / bank) need a signed-in owner or admin;
+        // documents are stored privately and only served to staff or their owner.
+        if (in_array($action, ['save_vendor_payment_method', 'add_vendor_payment_method', 'update_vendor_payment_method', 'delete_vendor_payment_method', 'save_hotel_payment_method', 'approve_hotel_payment_method'], true)) {
+            require_once __DIR__ . '/security_guards.php';
+            wgGuardPaymentMethodAction($pdo, (string)$action, $payload);
+        }
+        if ($action === 'upload_document') {
+            require_once __DIR__ . '/security_guards.php';
+            wgGuardUploadDocument($pdo);
+        }
+        // SECURITY: deleting accounts, wallet credits / recharge approvals and booking payment
+        // confirmations need a signed-in Admin / Super Admin, or the vendor who owns the wallet or booking.
+        if (in_array($action, ['delete_user', 'superadmin_delete_user', 'top_up_wallet', 'recharge_wallet', 'approve_recharge', 'verify_booking_payment', 'confirm_booking', 'reject_booking_payment', 'update_booking_payment', 'request_settlement', 'approve_settlement'], true)) {
+            require_once __DIR__ . '/security_guards.php';
+            wgGuardMoneyAndAccountAction($pdo, (string)$action, $payload);
+        }
+        // SECURITY (payment configuration hotfix): payment gateways, payment settings, subscription plans and
+        // subscription approval are Super Admin only; a subscription purchase is tied to the signed-in admin's
+        // own tenant and is never activated without Super Admin approval. Audited in payment_config_audit_log.
+        if (in_array($action, ['create_payment_gateway', 'update_payment_gateway', 'delete_payment_gateway', 'update_payment_settings', 'create_subscription_plan', 'update_subscription_plan', 'delete_subscription_plan', 'approve_subscription', 'purchase_subscription'], true)) {
+            require_once __DIR__ . '/security_guards.php';
+            wgGuardPaymentConfigAction($pdo, (string)$action, $payload);
+        }
+        // Payment proofs are stored privately and only shown to staff or the account that uploaded them.
+        if ($action === 'upload_payment_proof') {
+            require_once __DIR__ . '/security_guards.php';
+            wgUploadPaymentProof($pdo, is_array($payload) ? $payload : []);
+        }
+        if ($action === 'view_private_file') {
+            require_once __DIR__ . '/security_guards.php';
+            wgViewPrivateFile($pdo, is_array($payload) ? $payload : []);
+        }
+        if ($action === 'view_document') {
+            require_once __DIR__ . '/security_guards.php';
+            wgGuardViewDocument($pdo, is_array($payload) ? $payload : []);
+        }
+
+        // Tour guides (separate module): registration, profile, private documents, approval status
+        if (strpos($action, 'guide_') === 0) {
+            require_once __DIR__ . '/guide_actions.php';
+            guideHandleAction($pdo, (string)$action, is_array($payload) ? $payload : []);
+        }
+
+        // WOWGOA Tribe (separate module): fixed-date departures and hotel room blocks
+        if (strpos($action, 'tribe_') === 0) {
+            require_once __DIR__ . '/tribe_actions.php';
+            tribeHandleAction($pdo, (string)$action, is_array($payload) ? $payload : []);
         }
 
         // Activities & Sightseeing vendors: own listings, admin approval
@@ -10301,13 +10363,15 @@ HTML;
             echo json_encode(["success" => true, "message" => "Payment gateway deleted."]);
             exit;} elseif ($action === 'purchase_subscription') {
             $stmt = $pdo->prepare("INSERT INTO admin_subscriptions (admin_id, plan_id, payment_method, payment_proof, payment_reference, status) VALUES (?, ?, ?, ?, ?, ?)");
-            $status = ($payload['payment_method'] === 'Razorpay' || $payload['payment_method'] === 'Stripe') ? 'active' : 'pending_verification';
-            $stmt->execute([$tenant_id, $payload['plan_id'], $payload['payment_method'], $payload['payment_proof'] ?? '', $payload['payment_reference'] ?? '', $status]);
-            echo json_encode(["success" => true, "message" => "Subscription purchased/renewed.", "status" => $status]);
+            // SECURITY: set by wgGuardPaymentConfigAction - the signed-in admin's own tenant, and always
+            // 'pending_verification' (no server-side payment verification exists; Super Admin approves).
+            $status = $payload['_wg_status'] ?? 'pending_verification';
+            $stmt->execute([$payload['_wg_subscriber'] ?? $tenant_id, $payload['plan_id'], $payload['payment_method'], $payload['payment_proof'] ?? '', $payload['payment_reference'] ?? '', $status]);
+            echo json_encode(["success" => true, "message" => "Subscription request received. It becomes active after WOW GOA verifies the payment.", "status" => $status]);
             exit;} elseif ($action === 'approve_subscription') {
-            $status = $payload['status']; // 'active' or 'rejected'
-            $stmt = $pdo->prepare("UPDATE admin_subscriptions SET status = ? WHERE id = ?");
-            $stmt->execute([$status, $payload['id']]);
+            $status = $payload['status']; // 'active' or 'rejected' (checked by wgGuardPaymentConfigAction: Super Admin only)
+            $stmt = $pdo->prepare("UPDATE admin_subscriptions SET status = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ? AND status = 'pending_verification'");
+            $stmt->execute([$status, $payload['_wg_reviewer'] ?? null, gmdate('Y-m-d H:i:s'), $payload['id']]);
             echo json_encode(["success" => true, "message" => "Subscription status updated."]);
             exit;} elseif ($action === 'recharge_wallet') {
             $vendor_id = trim($payload['vendor_id'] ?? '');
@@ -12980,6 +13044,13 @@ HTML;
             }
             $messages = $payload['messages'];
             $incomingContext = isset($payload['context']) && is_array($payload['context']) ? $payload['context'] : [];
+            // Values every reply path may read (some branches only set them conditionally)
+            $reply = '';
+            $prevProposal = null;
+            $craftProposal = null;
+            $chips = [];
+            $cards = [];
+            $cardsMore = null;
 
             $latestUserMsg = '';
             for ($i = count($messages) - 1; $i >= 0; $i--) {
@@ -13007,121 +13078,503 @@ HTML;
                 }
             }
 
-            // Fetch live database inventory
-            $dbCars = [];
-            $dbBikes = [];
-            $dbHotels = [];
-            $dbPackages = [];
-            $dbAddons = [];
-            try {
-                $dbCars = $pdo->query("SELECT * FROM cars WHERE is_available = 1 OR is_available IS NULL")->fetchAll(PDO::FETCH_ASSOC);
-                $dbBikes = $pdo->query("SELECT * FROM bikes WHERE is_available = 1 OR is_available IS NULL")->fetchAll(PDO::FETCH_ASSOC);
-                $dbHotels = $pdo->query("SELECT * FROM hotels WHERE (is_available = 1 OR is_available IS NULL) AND (hotel_status = 'Live' OR hotel_status IS NULL)")->fetchAll(PDO::FETCH_ASSOC);
-                $dbPackages = $pdo->query("SELECT * FROM packages")->fetchAll(PDO::FETCH_ASSOC);
-                $dbAddons = $pdo->query("SELECT * FROM add_ons WHERE is_active = 1 OR is_active IS NULL")->fetchAll(PDO::FETCH_ASSOC);
-            } catch(Exception $e) {}
+            // Fetch live database inventory (the same items the website shows customers)
+            $wgQ = function ($sql) use ($pdo) {
+                try { return $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC) ?: []; } catch (\Throwable $e) { return []; }
+            };
+            $dbCars = $wgQ("SELECT * FROM cars WHERE is_available = 1 OR is_available IS NULL");
+            $dbBikes = $wgQ("SELECT * FROM bikes WHERE is_available = 1 OR is_available IS NULL");
+            $dbHotels = $wgQ("SELECT * FROM hotels WHERE (is_available = 1 OR is_available IS NULL) AND (hotel_status = 'Live' OR hotel_status IS NULL)");
+            $dbPackages = $wgQ("SELECT * FROM packages WHERE (LOWER(status) = 'published' OR status IS NULL OR status = '')");
+            // Activities: WOW GOA's own + vendor items approved by staff (same rule as the Activities page)
+            $dbAddons = array_values(array_filter($wgQ("SELECT * FROM add_ons WHERE is_active = 1 OR is_active IS NULL"), function ($a) {
+                $vid = trim((string)($a['vendor_id'] ?? ''));
+                return $vid === '' || in_array(strtolower((string)($a['approval_status'] ?? 'approved')), ['approved', ''], true);
+            }));
+            // Cheapest active room per hotel = the "from" price the hotel page sells at
+            $hotelRoomFrom = [];
+            foreach ($wgQ("SELECT hotel_id, selling_price, base_price, price, status FROM hotel_room_types") as $wgRt) {
+                if (!in_array(strtolower(trim((string)($wgRt['status'] ?? 'active'))), ['active', ''], true)) continue;
+                $wgRp = floatval($wgRt['selling_price'] ?? 0) > 0 ? floatval($wgRt['selling_price']) : (floatval($wgRt['base_price'] ?? 0) > 0 ? floatval($wgRt['base_price']) : floatval($wgRt['price'] ?? 0));
+                if ($wgRp <= 0) continue;
+                $wgHid = (string)$wgRt['hotel_id'];
+                if (!isset($hotelRoomFrom[$wgHid]) || $wgRp < $hotelRoomFrom[$wgHid]) $hotelRoomFrom[$wgHid] = $wgRp;
+            }
+            // Approved, active tour guides (same rule as the Hire a Guide page); empty if the guide module is not installed
+            $dbGuides = $wgQ("SELECT display_name, experience_years, languages, service_areas, price_hourly, price_half_day, price_full_day, max_group_size FROM tour_guides WHERE status = 'APPROVED' AND is_active = 1");
 
             $msgClean = strtolower(trim($latestUserMsg));
 
-            // Safe word-boundary inventory matcher (handles cars, bikes, hotels, packages, add_ons)
-            $matchInventory = function($text) use ($dbBikes, $dbCars, $dbHotels, $dbPackages, $dbAddons) {
-                $t = strtolower(trim($text));
-                if (empty($t)) return null;
+            // ── WOW GOA chatbot helpers: every answer below is built from this real data ──
+            $wgToday = (new DateTime('now', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
+            $wgMoney = function ($n) { return '₹' . number_format(round(floatval($n))); };
+            $wgSampleRange = date('M j', strtotime($wgToday . ' +14 days')) . ' to ' . date('M j', strtotime($wgToday . ' +17 days'));
+            $wgSampleDate = date('j M', strtotime($wgToday . ' +14 days'));
+            $wgSeats = function ($row) { return intval(preg_replace('/\D/', '', (string)($row['seating'] ?? '5'))) ?: 5; };
+            $wgClean = function ($v, $max = 160) {
+                $v = trim(preg_replace('/\s+/u', ' ', strip_tags((string)$v)));
+                $v = str_replace(['<', '>', '*'], '', $v);
+                return mb_strlen($v) > $max ? rtrim(mb_substr($v, 0, $max - 1)) . '…' : $v;
+            };
+            $wgPct = function ($p) { return rtrim(rtrim(number_format(floatval($p), 2, '.', ''), '0'), '.'); };
+            $wgTime = function ($t) { $ts = strtotime((string)$t); return $ts ? date('g:i A', $ts) : (string)$t; };
+            $wgMostCommon = function (array $rows, $field) {
+                $c = [];
+                foreach ($rows as $r) { $v = trim((string)($r[$field] ?? '')); if ($v !== '') $c[$v] = ($c[$v] ?? 0) + 1; }
+                if (!$c) return '';
+                arsort($c);
+                return (string)array_key_first($c);
+            };
+            $wgRange = function (array $rows, $field) use ($wgMoney) {
+                $v = [];
+                foreach ($rows as $r) { $n = floatval($r[$field] ?? 0); if ($n > 0) $v[] = $n; }
+                if (!$v) return '';
+                return min($v) == max($v) ? $wgMoney(min($v)) : $wgMoney(min($v)) . '–' . $wgMoney(max($v));
+            };
 
-                // 1. Check bikes with word boundary
-                foreach ($dbBikes as $bike) {
-                    $bName = strtolower(trim($bike['name']));
-                    if (preg_match('/\b' . preg_quote($bName, '/') . '\b/i', $t)) {
-                        return ['item' => $bike, 'type' => 'bike'];
-                    }
-                    $bWords = preg_split('/[\s\-\/\(\)]+/', $bName);
-                    foreach ($bWords as $bw) {
-                        $bw = trim($bw);
-                        if (strlen($bw) >= 2 && !in_array($bw, ['bike', 'scooter', 'moped', 'motorcycle', 'royal', 'enfield', 'honda', 'yamaha', 'tvs', 'hero', 'reborn', 'and', 'the', 'for'])) {
-                            if (preg_match('/\b' . preg_quote($bw, '/') . '\b/i', $t)) {
-                                return ['item' => $bike, 'type' => 'bike'];
-                            }
+            // Words that appear in normal questions or in many item names: never enough on their own to pick an item
+            // (this is why "at", "days", "nights", "sunset", "tour" no longer jump to the Fortuner / a package)
+            $wgGenericWords = array_flip([
+                'at', 'in', 'on', 'to', 'of', 'is', 'it', 'an', 'as', 'be', 'by', 'do', 'go', 'he', 'if', 'me', 'my', 'no', 'or', 'so', 'up', 'us', 'we', 'am', 'hi', 'ok', 'pm', 'km',
+                'the', 'and', 'for', 'you', 'are', 'can', 'any', 'how', 'who', 'why', 'all', 'has', 'get', 'one', 'two', 'six', 'ten', 'top', 'per', 'day', 'car', 'suv', 'bus', 'cab',
+                'map', 'spa', 'sea', 'our', 'was', 'its', 'may', 'new', 'old', 'big', 'low', 'out', 'see', 'way', 'now', 'let', 'use', 'did', 'got', 'buy', 'pay', 'but', 'not', 'yes',
+                'off', 'too', 'own', 'set', 'put', 'kms', 'goa', 'india', 'north', 'south', 'east', 'west', 'beach', 'beaches', 'beachfront', 'tour', 'tours', 'trip', 'trips',
+                'package', 'packages', 'holiday', 'holidays', 'days', 'night', 'nights', 'week', 'weekend', 'stay', 'stays', 'hotel', 'hotels', 'resort', 'resorts', 'room', 'rooms',
+                'villa', 'villas', 'luxury', 'premium', 'deluxe', 'delux', 'grand', 'suite', 'suites', 'sightseeing', 'experience', 'experiences', 'adventure', 'adventures', 'combo',
+                'island', 'islands', 'culture', 'cultural', 'sunset', 'sunsets', 'escape', 'explorer', 'getaway', 'coastal', 'coast', 'temple', 'temples', 'waterfall', 'waterfalls',
+                'with', 'from', 'this', 'that', 'have', 'what', 'which', 'price', 'prices', 'cost', 'rent', 'rental', 'rentals', 'book', 'booking', 'self', 'drive', 'cars', 'bike',
+                'bikes', 'scooter', 'scooters', 'moped', 'motorcycle', 'vehicle', 'vehicles', 'seater', 'seat', 'seats', 'automatic', 'manual', 'petrol', 'diesel', 'soft', 'hard',
+                'reborn', 'maruti', 'suzuki', 'hyundai', 'toyota', 'mahindra', 'honda', 'yamaha', 'royal', 'enfield', 'tvs', 'hero', 'bajaj', '4x4', 'water', 'sports', 'sport',
+                'activity', 'activities', 'private', 'shared', 'full', 'half', 'people', 'person', 'guest', 'guests', 'adult', 'adults', 'kids', 'family', 'couple', 'view', 'pool',
+                'garden', 'standard', 'superior', 'included', 'includes', 'best', 'boutique', 'airport', 'transfer', 'transfers', 'pickup', 'drop', 'driver', 'taxi', 'taxis', 'cabs',
+                'available', 'availability', 'today', 'tomorrow', 'please', 'want', 'need', 'like', 'looking', 'show', 'give', 'tell', 'about', 'details', 'info', 'some', 'more',
+                'other', 'also', 'only', 'just', 'near', 'good', 'nice', 'cheap', 'budget', 'rate', 'rates', 'month', 'year', 'three', 'four', 'five', 'seven', 'eight', 'delivery',
+            ]);
+            // Place names: they help but never pick a hotel on their own ("hotel near Baga" lists hotels in Baga)
+            $wgPlaceWords = array_flip(['baga', 'calangute', 'candolim', 'benaulim', 'anjuna', 'vagator', 'morjim', 'ashwem', 'arambol', 'palolem', 'agonda', 'colva', 'majorda',
+                'cavelossim', 'panaji', 'panjim', 'mapusa', 'margao', 'madgaon', 'vasco', 'dabolim', 'mopa', 'siolim', 'assagao', 'sinquerim', 'aguada', 'mandrem', 'varca', 'porvorim']);
+            $wgHas = function ($text, $phrase) {
+                $phrase = trim((string)$phrase);
+                return $phrase !== '' && preg_match('/(?<![\p{L}\p{N}])' . preg_quote($phrase, '/') . '(?![\p{L}\p{N}])/iu', (string)$text) === 1;
+            };
+            // Pick the item the customer actually named: best score wins, a real name word (or two name words together) is required
+            $matchInventory = function ($text) use ($dbBikes, $dbCars, $dbHotels, $dbPackages, $dbAddons, $wgGenericWords, $wgPlaceWords, $wgHas) {
+                $t = mb_strtolower(trim((string)$text));
+                if ($t === '') return null;
+                $best = null;
+                $bestScore = 0;
+                $pools = [['bike', $dbBikes, 'name'], ['car', $dbCars, 'name'], ['hotel', $dbHotels, 'name'], ['package', $dbPackages, 'name'], ['addon', $dbAddons, 'title']];
+                foreach ($pools as $pool) {
+                    [$kind, $rows, $field] = $pool;
+                    foreach ($rows as $row) {
+                        $name = mb_strtolower(trim((string)(($row[$field] ?? '') !== '' ? $row[$field] : ($row['name'] ?? ''))));
+                        if ($name === '') continue;
+                        $tokens = array_values(array_filter(preg_split('/[^\p{L}\p{N}]+/u', $name), 'strlen'));
+                        $score = 0;
+                        $strong = false;
+                        foreach (array_unique($tokens) as $w) {
+                            if (isset($wgGenericWords[$w]) || ctype_digit($w) || mb_strlen($w) < 2) continue;
+                            if (!$wgHas($t, $w)) continue;
+                            if (isset($wgPlaceWords[$w])) { $score += 5; continue; }
+                            $score += 10 + mb_strlen($w);
+                            $strong = true;
+                        }
+                        for ($i = 0; $i + 1 < count($tokens); $i++) {
+                            $a = $tokens[$i];
+                            $b = $tokens[$i + 1];
+                            $special = (!isset($wgGenericWords[$a]) && !ctype_digit($a)) || (!isset($wgGenericWords[$b]) && !ctype_digit($b));
+                            if ($special && $wgHas($t, $a . ' ' . $b)) { $score += 20; $strong = true; }
+                        }
+                        if (count($tokens) > 1 && $wgHas($t, implode(' ', $tokens))) { $score += 50; $strong = true; }
+                        if ($kind === 'car' && strpos($name, 'defend') !== false && preg_match('/\bdefend[ae]r\b/i', $t)) { $score = max($score, 30); $strong = true; }
+                        if ($strong && $score > $bestScore) {
+                            $bestScore = $score;
+                            $type = $kind === 'addon' ? (strtolower(trim((string)($row['type'] ?? ''))) ?: 'activity') : $kind;
+                            $best = ['item' => $row, 'type' => $type];
                         }
                     }
                 }
+                return $best;
+            };
 
-                // 2. Check cars with word boundary
-                foreach ($dbCars as $car) {
-                    $cName = strtolower(trim($car['name']));
-                    if (preg_match('/\b' . preg_quote($cName, '/') . '\b/i', $t)) {
-                        return ['item' => $car, 'type' => 'car'];
-                    }
-                    if (strpos($cName, 'defend') !== false && preg_match('/\bdefend[ae]r\b/i', $t)) {
-                        return ['item' => $car, 'type' => 'car'];
-                    }
-                    $cWords = preg_split('/[\s\-\/\(\)]+/', $cName);
-                    foreach ($cWords as $cw) {
-                        $cw = trim($cw);
-                        if (strlen($cw) >= 2 && !in_array($cw, ['car', 'top', 'soft', 'seater', 'automatic', 'manual', '4x4', 'petrol', 'diesel', 'luxury', 'maruti', 'suzuki', 'hyundai', 'toyota', 'mahindra', 'and', 'the', 'for'])) {
-                            if (preg_match('/\b' . preg_quote($cw, '/') . '\b/i', $t)) {
-                                return ['item' => $car, 'type' => 'car'];
-                            }
-                        }
-                    }
+            // Advance payment = the vendor's own hold settings (same source as the booking pages)
+            $wgHoldCache = [];
+            $wgHoldFor = function ($vendorId) use ($pdo, &$wgHoldCache) {
+                $k = (string)$vendorId;
+                if (!array_key_exists($k, $wgHoldCache)) {
+                    try {
+                        require_once __DIR__ . '/BookingService.php';
+                        $wgHoldCache[$k] = BookingService::getVendorHoldSettings($pdo, $k !== '' ? $k : null);
+                    } catch (\Throwable $e) { $wgHoldCache[$k] = null; }
                 }
-
-                // 3. Check hotels
-                foreach ($dbHotels as $hotel) {
-                    $hName = strtolower(trim($hotel['name']));
-                    if (preg_match('/\b' . preg_quote($hName, '/') . '\b/i', $t)) {
-                        return ['item' => $hotel, 'type' => 'hotel'];
-                    }
-                    $hWords = preg_split('/[\s\-\/\(\)]+/', $hName);
-                    foreach ($hWords as $hw) {
-                        $hw = trim($hw);
-                        if (strlen($hw) >= 4 && !in_array($hw, ['hotel', 'resort', 'stay', 'beach', 'luxury', 'spa', 'suites', 'grand'])) {
-                            if (preg_match('/\b' . preg_quote($hw, '/') . '\b/i', $t)) {
-                                return ['item' => $hotel, 'type' => 'hotel'];
-                            }
-                        }
-                    }
+                return $wgHoldCache[$k];
+            };
+            $wgDueText = function ($policy) {
+                $p = strtolower(trim((string)$policy));
+                if ($p === '' || in_array($p, ['checkin', 'check_in', 'check-in', 'pickup', 'arrival', 'on_arrival'], true)) return 'at pickup / check-in';
+                if (preg_match('/^(\d+)\s*h(?:ours?)?_?before$/', $p, $m)) return $m[1] . ' hours before the start date';
+                if (preg_match('/^(\d+)\s*d(?:ays?)?_?before$/', $p, $m)) return $m[1] . ' days before the start date';
+                return 'before the start date';
+            };
+            $wgAdvanceText = function ($vendorId, $total = null) use ($wgHoldFor, $wgDueText, $wgMoney, $wgPct) {
+                $h = $wgHoldFor($vendorId);
+                if (!$h || intval($h['allow_hold_booking'] ?? 1) === 0) return 'Full payment at checkout.';
+                $min = floatval($h['min_booking_amount'] ?? 500);
+                if ($total !== null && $total < $min) return 'Full payment at checkout (the advance option is for bookings of ' . $wgMoney($min) . ' or more).';
+                $due = $wgDueText($h['hold_due_policy'] ?? '');
+                if (($h['hold_type'] ?? 'percentage') === 'fixed') {
+                    $amt = max(100, floatval($h['hold_value'] ?? 1500));
+                    if ($total !== null) $amt = min($total, $amt);
+                    return 'Pay in full, or pay ' . $wgMoney($amt) . ' now to hold the booking; the rest is due ' . $due . '.';
                 }
-
-                // 4. Check packages
-                foreach ($dbPackages as $pkg) {
-                    $pName = strtolower(trim($pkg['name']));
-                    if (preg_match('/\b' . preg_quote($pName, '/') . '\b/i', $t)) {
-                        return ['item' => $pkg, 'type' => 'package'];
-                    }
-                    $pWords = preg_split('/[\s\-\/\(\)]+/', $pName);
-                    foreach ($pWords as $pw) {
-                        $pw = trim($pw);
-                        if (strlen($pw) >= 4 && !in_array($pw, ['package', 'tour', 'trip', 'holiday', 'escape', 'explorer'])) {
-                            if (preg_match('/\b' . preg_quote($pw, '/') . '\b/i', $t)) {
-                                return ['item' => $pkg, 'type' => 'package'];
-                            }
-                        }
-                    }
+                $pct = min(90, max(5, floatval($h['hold_value'] ?? 20)));
+                return 'Pay in full, or pay ' . $wgPct($pct) . '% now' . ($total !== null ? ' (' . $wgMoney(round($total * $pct / 100)) . ')' : '') . ' to hold the booking; the rest is due ' . $due . '.';
+            };
+            // Cancellation rules = the vendor's policy used when a customer cancels (standard rules if none is set)
+            $wgDefaultCancel = ['More than 7 days before service: 90% refund', '3–7 days before service: 75% refund', '1–3 days before service: 50% refund', 'Less than 24 hours before service: 25% refund', 'After service starts: No refund'];
+            $wgCancelLines = function ($vendorId, $type) use ($pdo, $wgDefaultCancel, $wgClean) {
+                $rules = [];
+                if ((string)$vendorId !== '') {
+                    try {
+                        require_once __DIR__ . '/BookingService.php';
+                        $pol = BookingService::getVendorCancellationPolicy($pdo, (string)$vendorId, $type ?: 'all');
+                        foreach (($pol['rules'] ?? []) as $r) { if (!empty($r['rule_description'])) $rules[] = $wgClean($r['rule_description'], 120); }
+                    } catch (\Throwable $e) {}
                 }
+                return $rules ?: $wgDefaultCancel;
+            };
 
-                // 5. Check add_ons (Sightseeing & Activities)
-                foreach ($dbAddons as $addon) {
-                    $aTitle = strtolower(trim($addon['title'] ?? ($addon['name'] ?? '')));
-                    $aType = strtolower(trim($addon['type'] ?? 'activity'));
-                    if ($aTitle && preg_match('/\b' . preg_quote($aTitle, '/') . '\b/i', $t)) {
-                        return ['item' => $addon, 'type' => $aType];
-                    }
-                    $aWords = preg_split('/[\s\-\/\(\)]+/', $aTitle);
-                    foreach ($aWords as $aw) {
-                        $aw = trim($aw);
-                        if (strlen($aw) >= 4 && !in_array($aw, ['with', 'from', 'tour', 'trip', 'island', 'beach', 'experience', 'package', 'combo', 'south', 'north'])) {
-                            if (preg_match('/\b' . preg_quote($aw, '/') . '\b/i', $t)) {
-                                return ['item' => $addon, 'type' => $aType];
-                            }
-                        }
-                    }
+            // One-line item formats
+            $wgMore = function (array $rows, $n = 12) { $c = count($rows); return $c > $n ? "\n…and " . ($c - $n) . " more on the website." : ''; };
+            $wgCarLine = function ($c) use ($wgMoney, $wgSeats, $wgClean) {
+                return '• **' . $wgClean($c['name'] ?? 'Car', 60) . '** — ' . $wgMoney($c['price'] ?? 0) . '/day · ' . implode(' · ', array_filter([$wgClean($c['transmission'] ?? '', 20), $wgSeats($c) . ' seats', $wgClean($c['fuel'] ?? '', 20)]));
+            };
+            $wgBikeLine = function ($b) use ($wgMoney, $wgClean) {
+                return '• **' . $wgClean($b['name'] ?? 'Bike', 60) . '** — ' . $wgMoney($b['price'] ?? 0) . '/day' . (!empty($b['engine']) ? ' · ' . $wgClean($b['engine'], 20) : '') . (!empty($b['category']) ? ' · ' . $wgClean($b['category'], 30) : '');
+            };
+            $wgHotelFrom = function ($h) use ($hotelRoomFrom) { $id = (string)($h['id'] ?? ''); return isset($hotelRoomFrom[$id]) ? $hotelRoomFrom[$id] : floatval($h['price'] ?? 0); };
+            $wgHotelPlace = function ($h) use ($wgClean) {
+                $area = trim((string)($h['area'] ?? ''));
+                return $wgClean(($area !== '' && strtolower($area) !== 'goa') ? $area : ($h['location'] ?? 'Goa'), 50);
+            };
+            $wgHotelLine = function ($h) use ($wgMoney, $wgClean, $wgHotelFrom, $wgHotelPlace) {
+                $st = intval($h['stars'] ?? 0);
+                return '• **' . $wgClean($h['name'] ?? 'Hotel', 70) . '** (' . ($st ? $st . '★, ' : '') . $wgHotelPlace($h) . ') — from ' . $wgMoney($wgHotelFrom($h)) . '/night';
+            };
+            // Photo cards for the chat window: the same picture the website shows for the item, plus name, price and its page
+            $wgImg = function ($row) {
+                $cands = [$row['image'] ?? '', $row['image_url'] ?? ''];
+                foreach (['images_json', 'images'] as $f) {
+                    $j = is_array($row[$f] ?? null) ? $row[$f] : json_decode((string)($row[$f] ?? ''), true);
+                    if (is_array($j)) foreach ($j as $x) $cands[] = is_array($x) ? ($x['url'] ?? ($x['src'] ?? '')) : $x;
                 }
+                foreach ($cands as $c) {
+                    $c = trim((string)$c);
+                    if ($c !== '' && preg_match('#^(https?://|/)#i', $c) && !preg_match('#[\s"\'<>]#', $c)) return $c;
+                }
+                return '';
+            };
+            $wgCard = function ($row, $type) use ($wgImg, $wgClean, $wgSeats, $wgHotelFrom, $wgHotelPlace) {
+                $id = (string)($row['id'] ?? '');
+                $title = $wgClean(($row['title'] ?? '') !== '' ? $row['title'] : ($row['name'] ?? ''), 70);
+                $price = round(floatval($row['price'] ?? 0));
+                if ($type === 'hotel') {
+                    $st = intval($row['stars'] ?? 0);
+                    $x = ['subtitle' => ($st ? $st . '★ · ' : '') . $wgHotelPlace($row), 'price' => round($wgHotelFrom($row)), 'price_prefix' => 'from', 'unit' => '/night', 'url' => '/hotels?id=' . rawurlencode($id) . '&type=hotel', 'tab' => 'hotels'];
+                } elseif ($type === 'car') {
+                    $x = ['subtitle' => implode(' · ', array_filter([$wgClean($row['transmission'] ?? '', 20), $wgSeats($row) . ' seats', $wgClean($row['fuel'] ?? '', 20)])), 'unit' => '/day', 'url' => '/cars?id=' . rawurlencode($id) . '&type=car', 'tab' => 'cars'];
+                } elseif ($type === 'bike') {
+                    $x = ['subtitle' => implode(' · ', array_filter([$wgClean($row['engine'] ?? '', 20), $wgClean($row['category'] ?? '', 30)])), 'unit' => '/day', 'url' => '/bikes?id=' . rawurlencode($id) . '&type=bike', 'tab' => 'bikes'];
+                } elseif ($type === 'package') {
+                    $x = ['subtitle' => $wgClean($row['duration'] ?? '', 40), 'unit' => '/person', 'url' => '/packages?id=' . rawurlencode($id), 'tab' => 'packages'];
+                } else {
+                    $type = 'activity';
+                    $x = ['subtitle' => implode(' · ', array_filter([$wgClean($row['duration'] ?? '', 30), $wgClean($row['location'] ?? '', 40)])), 'unit' => '/person', 'url' => '/activities?id=' . rawurlencode($id) . '&type=activity', 'tab' => 'activities'];
+                }
+                return array_merge(['type' => $type, 'id' => $id, 'title' => $title !== '' ? $title : 'View', 'subtitle' => '', 'image' => $wgImg($row), 'price' => $price, 'price_prefix' => '', 'unit' => ''], $x);
+            };
+            $wgCardsFor = function (array $rows, $type, $n = 20) use ($wgCard) {
+                return array_map(function ($r) use ($wgCard, $type) { return $wgCard($r, $type); }, array_slice(array_values($rows), 0, $n));
+            };
+            $wgMore2 = function ($type) {
+                $m = ['hotel' => ['See all hotels with photos', '/hotels', 'hotels'], 'car' => ['See all cars with photos', '/cars', 'cars'], 'bike' => ['See all bikes with photos', '/bikes', 'bikes'],
+                    'package' => ['See all packages with photos', '/packages', 'packages'], 'activity' => ['See all activities with photos', '/activities', 'activities']][$type] ?? null;
+                return $m ? ['label' => $m[0], 'url' => $m[1], 'tab' => $m[2]] : null;
+            };
+            $wgActLine = function ($a) use ($wgMoney, $wgClean) {
+                return '• **' . $wgClean($a['title'] ?? ($a['name'] ?? 'Experience'), 70) . '** — ' . $wgMoney($a['price'] ?? 0) . '/person' . (!empty($a['duration']) ? ' · ' . $wgClean($a['duration'], 30) : '') . (!empty($a['location']) ? ' · ' . $wgClean($a['location'], 50) : '');
+            };
+            $wgPkgBits = function ($p) use ($wgClean, $wgMoney) {
+                $bits = [];
+                if (!empty($p['hotel_included'])) $bits[] = '🏨 ' . $wgClean($p['hotel_included'], 60);
+                if (!empty($p['car_included'])) $bits[] = '🚗 ' . $wgClean($p['car_included'], 40);
+                if (!empty($p['food_included'])) $bits[] = '🍽️ ' . $wgClean($p['food_included'], 50);
+                if (!empty($p['pickup_drop_included'])) $bits[] = '🚐 ' . $wgClean($p['pickup_drop_included'], 50);
+                $fl = trim((string)($p['flights_included'] ?? ''));
+                $pwf = floatval($p['price_with_flight'] ?? 0);
+                $flName = ($fl !== '' && $fl !== '0' && $fl !== '1') ? $wgClean($fl, 40) : '';
+                if ($pwf > 0) $bits[] = '✈️ with flights' . ($flName ? ' (' . $flName . ')' : '') . ': ' . $wgMoney($pwf) . '/person';
+                elseif ($flName) $bits[] = '✈️ ' . $flName;
+                elseif ($fl === '1') $bits[] = '✈️ flights can be added';
+                return $bits;
+            };
+            $wgPkgLine = function ($p) use ($wgMoney, $wgClean, $wgPkgBits) {
+                $bits = $wgPkgBits($p);
+                return '• **' . $wgClean($p['name'] ?? 'Package', 80) . '**' . (!empty($p['duration']) ? ' (' . $wgClean($p['duration'], 30) . ')' : '') . ' — ' . $wgMoney($p['price'] ?? 0) . '/person' . ($bits ? "\n   " . implode(' · ', $bits) : '');
+            };
+            $wgLines = function (array $rows, $fmt, $n = 12) use ($wgMore) {
+                $rows = array_values($rows);
+                return implode("\n", array_map($fmt, array_slice($rows, 0, $n))) . $wgMore($rows, $n);
+            };
+            $wgNamesFor = function (array $rows, $field = 'name', $n = 3) use ($wgClean) {
+                return array_slice(array_values(array_filter(array_map(function ($r) use ($field, $wgClean) { return $wgClean($r[$field] ?? ($r['name'] ?? ''), 60); }, array_values($rows)))), 0, $n);
+            };
 
+            // Facts shown under the lists (taken from the listings, not typed in)
+            $wgCarFacts = function () use ($dbCars, $wgMostCommon, $wgRange, $wgClean) {
+                $opts = $wgMostCommon($dbCars, 'delivery_options');
+                $dep = $wgRange($dbCars, 'security_deposit');
+                $age = $wgMostCommon($dbCars, 'min_age');
+                $km = $wgMostCommon($dbCars, 'km_limit');
+                $fuel = $wgMostCommon($dbCars, 'fuel_policy');
+                $l = ['Prices are per day, before 18% GST and the ₹250 delivery fee.'];
+                if ($opts) $l[] = '📍 Delivery: ' . $wgClean($opts, 120);
+                $x = array_filter([$dep ? 'refundable deposit ' . $dep : '', $age ? 'driving licence, age ' . intval($age) . '+' : 'driving licence needed', $km ? $wgClean($km, 30) : '', $fuel ? 'fuel ' . $wgClean($fuel, 30) : '']);
+                if ($x) $l[] = '📋 ' . ucfirst(implode(' · ', $x));
+                $l[] = '🧑‍✈️ Want a driver? Add one: ₹400 airport pickup or drop, ₹800/day full day.';
+                return implode("\n", $l);
+            };
+            $wgBikeFacts = function () use ($dbBikes, $wgMostCommon, $wgRange, $wgClean) {
+                $helm = $wgMostCommon($dbBikes, 'helmets_included');
+                $dep = $wgRange($dbBikes, 'security_deposit');
+                $age = $wgMostCommon($dbBikes, 'min_age');
+                $opts = $wgMostCommon($dbBikes, 'delivery_options');
+                $l = ['Prices are per day, before 18% GST and the ₹250 delivery fee.'];
+                $x = array_filter([intval($helm) > 0 ? intval($helm) . ' helmet' . (intval($helm) > 1 ? 's' : '') . ' included' : '', $dep ? 'refundable deposit ' . $dep : '', $age ? 'driving licence, age ' . intval($age) . '+' : 'driving licence needed']);
+                if ($x) $l[] = '🪖 ' . ucfirst(implode(' · ', $x));
+                if ($opts) $l[] = '📍 Delivery: ' . $wgClean($opts, 120);
+                return implode("\n", $l);
+            };
+
+            // Filters for "7 seater", "automatic", "scooter", "5 star", "in Baga", "water sports", "3 nights"…
+            $wgPlaceList = ['north goa', 'south goa', 'old goa', 'baga', 'calangute', 'candolim', 'benaulim', 'anjuna', 'vagator', 'morjim', 'ashwem', 'arambol', 'palolem', 'agonda',
+                'colva', 'majorda', 'cavelossim', 'panaji', 'panjim', 'mapusa', 'margao', 'madgaon', 'vasco', 'siolim', 'assagao', 'sinquerim', 'aguada', 'mandrem', 'varca', 'dona paula', 'miramar', 'porvorim'];
+            $wgPlaceIn = function ($text) use ($wgPlaceList) {
+                $t = strtolower((string)$text);
+                foreach ($wgPlaceList as $pl) { if (preg_match('/\b' . preg_quote($pl, '/') . '\b/', $t)) return $pl; }
                 return null;
+            };
+            $wgCheapFirst = function ($t) { return preg_match('/\b(cheap\w*|budget|low\s+(?:price|cost)|affordable|economy|lowest)\b/', $t) === 1; };
+            $wgFilterCars = function ($text) use ($dbCars, $wgSeats, $wgCheapFirst) {
+                $t = strtolower((string)$text);
+                $rows = $dbCars;
+                $why = [];
+                $n = 0;
+                if (preg_match('/\b(\d{1,2})\s*-?\s*seat(?:er|ers|s)?\b/', $t, $m)) $n = intval($m[1]);
+                elseif (preg_match('/\b(seven|eight)\s*-?\s*seat(?:er|ers|s)?\b|\b(big\s+family|large\s+group|muv)\b/', $t, $m)) $n = (($m[1] ?? '') === 'eight') ? 8 : 7;
+                if ($n > 0) { $rows = array_filter($rows, function ($c) use ($wgSeats, $n) { return $wgSeats($c) >= $n; }); $why[] = $n . '+ seats'; }
+                if (preg_match('/\bautomatic\b/', $t)) { $rows = array_filter($rows, function ($c) { return stripos((string)($c['transmission'] ?? ''), 'auto') !== false; }); $why[] = 'automatic'; }
+                elseif (preg_match('/\bmanual\b/', $t)) { $rows = array_filter($rows, function ($c) { return stripos((string)($c['transmission'] ?? ''), 'manual') !== false; }); $why[] = 'manual'; }
+                if (preg_match('/\b(suvs?|4\s*x\s*4|jeeps?|off\s*-?\s*road)\b/', $t)) {
+                    $rows = array_filter($rows, function ($c) { $s = strtolower(($c['category'] ?? '') . ' ' . ($c['name'] ?? '')); return strpos($s, 'suv') !== false || strpos($s, '4x4') !== false || strpos($s, 'thar') !== false; });
+                    $why[] = 'SUV / 4x4';
+                }
+                if (preg_match('/\b(luxury|premium)\b/', $t)) { $rows = array_filter($rows, function ($c) { return stripos((string)($c['category'] ?? ''), 'luxury') !== false || floatval($c['price'] ?? 0) >= 5000; }); $why[] = 'luxury'; }
+                if (preg_match('/\b(hatchbacks?|small\s+cars?)\b/', $t)) { $rows = array_filter($rows, function ($c) { return stripos((string)($c['category'] ?? ''), 'hatch') !== false; }); $why[] = 'hatchback'; }
+                if (preg_match('/\bdiesel\b/', $t)) { $rows = array_filter($rows, function ($c) { return stripos((string)($c['fuel'] ?? ''), 'diesel') !== false; }); $why[] = 'diesel'; }
+                elseif (preg_match('/\bpetrol\b/', $t)) { $rows = array_filter($rows, function ($c) { return stripos((string)($c['fuel'] ?? ''), 'petrol') !== false; }); $why[] = 'petrol'; }
+                $rows = array_values($rows);
+                if ($wgCheapFirst($t)) { usort($rows, function ($a, $b) { return floatval($a['price'] ?? 0) <=> floatval($b['price'] ?? 0); }); $why[] = 'cheapest first'; }
+                if (!$rows) return [array_values($dbCars), ' — none match (' . implode(', ', $why) . '), so here are all our cars'];
+                return [$rows, $why ? ' (' . implode(', ', $why) . ')' : ''];
+            };
+            $wgFilterBikes = function ($text) use ($dbBikes, $wgCheapFirst) {
+                $t = strtolower((string)$text);
+                $rows = $dbBikes;
+                $why = [];
+                $has = function ($b, $re) { return preg_match($re, strtolower(($b['category'] ?? '') . ' ' . ($b['name'] ?? ''))) === 1; };
+                if (preg_match('/\b(scooters?|scooty|activa|mopeds?|gearless)\b/', $t)) { $rows = array_filter($rows, function ($b) use ($has) { return $has($b, '/scooter|moped|activa|access|jupiter|ntorq|fascino|dio\b/'); }); $why[] = 'scooters'; }
+                elseif (preg_match('/\b(royal\s*enfield|bullet|cruisers?|classic)\b/', $t)) { $rows = array_filter($rows, function ($b) use ($has) { return $has($b, '/royal\s*enfield|bullet|cruiser|classic/'); }); $why[] = 'Royal Enfield / cruiser'; }
+                elseif (preg_match('/\b(sports?|ktm|duke|r15|ninja)\b/', $t)) { $rows = array_filter($rows, function ($b) use ($has) { return $has($b, '/sport|ktm|duke|r15|ninja/'); }); $why[] = 'sports'; }
+                elseif (preg_match('/\b(adventure|touring|himalayan)\b/', $t)) { $rows = array_filter($rows, function ($b) use ($has) { return $has($b, '/adventure|himalayan|touring/'); }); $why[] = 'adventure'; }
+                $rows = array_values($rows);
+                if ($wgCheapFirst($t)) { usort($rows, function ($a, $b) { return floatval($a['price'] ?? 0) <=> floatval($b['price'] ?? 0); }); $why[] = 'cheapest first'; }
+                if (!$rows) return [array_values($dbBikes), ' — none match (' . implode(', ', $why) . '), so here are all our bikes'];
+                return [$rows, $why ? ' (' . implode(', ', $why) . ')' : ''];
+            };
+            $wgFilterHotels = function ($text) use ($dbHotels, $wgPlaceIn, $wgHotelFrom, $wgCheapFirst) {
+                $t = strtolower((string)$text);
+                $rows = $dbHotels;
+                $why = [];
+                $st = 0;
+                if (preg_match('/\b([1-5])\s*-?\s*(?:stars?|★)/u', $t, $m)) $st = intval($m[1]);
+                elseif (preg_match('/\b(five|four|three)\s*-?\s*stars?\b/', $t, $m)) $st = ['five' => 5, 'four' => 4, 'three' => 3][$m[1]];
+                elseif (preg_match('/\bluxury\b/', $t)) $st = 5;
+                if ($st) { $rows = array_filter($rows, function ($h) use ($st) { return intval($h['stars'] ?? 0) === $st; }); $why[] = $st . '★'; }
+                $pl = $wgPlaceIn($t);
+                if ($pl) {
+                    $rows = array_filter($rows, function ($h) use ($pl) { return stripos(($h['location'] ?? '') . ' ' . ($h['area'] ?? '') . ' ' . ($h['name'] ?? '') . ' ' . ($h['address'] ?? '') . ' ' . ($h['city'] ?? ''), $pl) !== false; });
+                    $why[] = 'in ' . ucwords($pl);
+                }
+                $rows = array_values($rows);
+                if ($wgCheapFirst($t)) { usort($rows, function ($a, $b) use ($wgHotelFrom) { return $wgHotelFrom($a) <=> $wgHotelFrom($b); }); $why[] = 'cheapest first'; }
+                if (!$rows) return [array_values($dbHotels), ' — we have no hotels matching ' . implode(', ', $why) . ' right now, so here are all our hotels'];
+                return [$rows, $why ? ' (' . implode(', ', $why) . ')' : ''];
+            };
+            $wgFilterActivities = function ($text) use ($dbAddons) {
+                $t = strtolower((string)$text);
+                $typeOf = function ($a) { return strtolower(trim((string)($a['type'] ?? ''))); };
+                $rows = $dbAddons;
+                $why = '';
+                if (preg_match('/\b(water\s*sports?|watersports?|scuba|snorkel\w*|parasail\w*|diving|jet\s*ski\w*|kayak\w*|banana\s+ride|sea\s+walk)\b/', $t)) { $rows = array_filter($rows, function ($a) use ($typeOf) { return $typeOf($a) !== 'sightseeing'; }); $why = ' (water sports & adventure)'; }
+                elseif (preg_match('/\b(sightseeing|heritage|culture|churches|forts?|city\s+tours?|tours?)\b/', $t)) { $rows = array_filter($rows, function ($a) use ($typeOf) { return $typeOf($a) === 'sightseeing'; }); $why = ' (sightseeing tours)'; }
+                $rows = array_values($rows);
+                return $rows ? [$rows, $why] : [array_values($dbAddons), ''];
+            };
+            $wgMissingActivity = function ($text) use ($dbAddons) {
+                $t = strtolower((string)$text);
+                $want = ['cruise' => 'cruise', 'dudhsagar' => 'Dudhsagar waterfall trip', 'waterfall' => 'waterfall trip', 'dolphin' => 'dolphin trip', 'kayak' => 'kayaking', 'snorkel' => 'snorkelling',
+                    'jet ski' => 'jet ski ride', 'banana' => 'banana boat ride', 'bungee' => 'bungee jump', 'trek' => 'trek', 'spice' => 'spice plantation tour', 'casino' => 'casino night',
+                    'rafting' => 'river rafting', 'boat' => 'boat trip', 'yoga' => 'yoga class', 'cooking' => 'cooking class', 'fishing' => 'fishing trip', 'crocodile' => 'crocodile safari'];
+                foreach ($want as $kw => $label) {
+                    if (strpos($t, $kw) === false) continue;
+                    foreach ($dbAddons as $a) { if (stripos(($a['title'] ?? '') . ' ' . ($a['name'] ?? '') . ' ' . ($a['description'] ?? ''), $kw) !== false) continue 2; }
+                    return $label;
+                }
+                return null;
+            };
+            $wgFilterPackages = function ($text) use ($dbPackages) {
+                $t = strtolower((string)$text);
+                $rows = $dbPackages;
+                $why = [];
+                $txt = function ($p) { return (string)($p['duration'] ?? '') . ' ' . (string)($p['name'] ?? ''); };
+                if (preg_match('/\b(\d+)\s*nights?\b/', $t, $m)) { $n = $m[1]; $rows = array_filter($rows, function ($p) use ($n, $txt) { return preg_match('/\b' . $n . '\s*n(?:ights?)?\b/i', $txt($p)) === 1; }); $why[] = $n . ' nights'; }
+                elseif (preg_match('/\b(\d+)\s*-?\s*days?\b/', $t, $m)) { $n = $m[1]; $rows = array_filter($rows, function ($p) use ($n, $txt) { return preg_match('/\b' . $n . '\s*d(?:ays?)?\b/i', $txt($p)) === 1; }); $why[] = $n . ' days'; }
+                if (preg_match('/\b(honeymoon|romantic|couples?)\b/', $t)) { $rows = array_filter($rows, function ($p) { return preg_match('/honeymoon|romantic|couple/i', ($p['name'] ?? '') . ' ' . ($p['tag'] ?? '') . ' ' . ($p['description'] ?? '')) === 1; }); $why[] = 'honeymoon'; }
+                $rows = array_values($rows);
+                if (!$rows) return [array_values($dbPackages), ' — none match (' . implode(', ', $why) . '), so here are all our packages'];
+                return [$rows, $why ? ' (' . implode(', ', $why) . ')' : ''];
+            };
+
+            // Item details (only facts saved on the listing)
+            $wgCarDetail = function ($c) use ($wgMoney, $wgSeats, $wgClean, $wgAdvanceText) {
+                $l = ['🚙 **' . $wgClean($c['name'] ?? 'Car', 70) . '** — self-drive in Goa', '• **Price:** ' . $wgMoney($c['price'] ?? 0) . ' / day (+18% GST and the ₹250 delivery fee at checkout)'];
+                $l[] = '• **Car:** ' . implode(' · ', array_filter([$wgClean($c['category'] ?? '', 30), $wgClean($c['transmission'] ?? '', 20), $wgSeats($c) . ' seats', $wgClean($c['fuel'] ?? '', 20), !empty($c['has_ac']) ? 'AC' : '']));
+                if (!empty($c['luggage_capacity'])) $l[] = '• **Luggage:** ' . $wgClean($c['luggage_capacity'], 40);
+                $kf = array_filter([$wgClean($c['km_limit'] ?? '', 30), !empty($c['fuel_policy']) ? 'fuel ' . $wgClean($c['fuel_policy'], 30) : '']);
+                if ($kf) $l[] = '• **Km / fuel:** ' . implode(' · ', $kf);
+                if (floatval($c['security_deposit'] ?? 0) > 0) $l[] = '• **Refundable deposit:** ' . $wgMoney($c['security_deposit']);
+                if (!empty($c['delivery_options'])) $l[] = '• **Delivery:** ' . $wgClean($c['delivery_options'], 120);
+                $l[] = '• **To drive:** driving licence' . (!empty($c['min_age']) ? ', age ' . intval($c['min_age']) . '+' : '') . ' — or add a driver (₹400 airport pickup/drop, ₹800/day full day)';
+                $l[] = '• **Payment:** ' . $wgAdvanceText($c['vendor_id'] ?? '');
+                return implode("\n", $l);
+            };
+            $wgBikeDetail = function ($b) use ($wgMoney, $wgClean, $wgAdvanceText) {
+                $l = ['🏍️ **' . $wgClean($b['name'] ?? 'Bike', 70) . '** — rent in Goa', '• **Price:** ' . $wgMoney($b['price'] ?? 0) . ' / day (+18% GST and the ₹250 delivery fee at checkout)'];
+                $spec = array_filter([$wgClean($b['category'] ?? '', 30), $wgClean($b['engine'] ?? '', 20), $wgClean($b['fuel'] ?? '', 20)]);
+                if ($spec) $l[] = '• **Bike:** ' . implode(' · ', $spec);
+                if (intval($b['helmets_included'] ?? 0) > 0) $l[] = '• **Helmets:** ' . intval($b['helmets_included']) . ' included';
+                $kf = array_filter([$wgClean($b['km_limit'] ?? '', 30), !empty($b['fuel_policy']) ? 'fuel ' . $wgClean($b['fuel_policy'], 30) : '']);
+                if ($kf) $l[] = '• **Km / fuel:** ' . implode(' · ', $kf);
+                if (floatval($b['security_deposit'] ?? 0) > 0) $l[] = '• **Refundable deposit:** ' . $wgMoney($b['security_deposit']);
+                if (!empty($b['delivery_options'])) $l[] = '• **Delivery:** ' . $wgClean($b['delivery_options'], 120);
+                elseif (!empty($b['location'])) $l[] = '• **Where:** ' . $wgClean($b['location'], 60);
+                $l[] = '• **To ride:** driving licence' . (!empty($b['min_age']) ? ', age ' . intval($b['min_age']) . '+' : '');
+                $l[] = '• **Payment:** ' . $wgAdvanceText($b['vendor_id'] ?? '');
+                return implode("\n", $l);
+            };
+            $wgMealPlansText = function ($h) use ($pdo, $wgMoney, $wgClean, $wgHotelFrom) {
+                $rows = [];
+                try {
+                    $st = $pdo->prepare("SELECT name, meal_plan, base_price FROM hotel_rate_plans WHERE hotel_id = ? AND (is_active = 1 OR is_active IS NULL) ORDER BY base_price ASC");
+                    $st->execute([(string)($h['id'] ?? '')]);
+                    $rows = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+                } catch (\Throwable $e) {}
+                $l = [];
+                if ($rows) {
+                    foreach (array_slice($rows, 0, 6) as $r) $l[] = '• ' . $wgClean(($r['name'] ?? '') !== '' ? $r['name'] : ($r['meal_plan'] ?? 'Plan'), 50) . ': ' . $wgMoney($r['base_price'] ?? 0) . '/night';
+                } else {
+                    $b = $wgHotelFrom($h);
+                    $l[] = '• Room only: from ' . $wgMoney($b) . '/night';
+                    $l[] = '• With breakfast: from ' . $wgMoney($b + 500) . '/night';
+                    $l[] = '• Breakfast + dinner: from ' . $wgMoney($b + 1400) . '/night';
+                    $l[] = '• All meals: from ' . $wgMoney($b + 2200) . '/night';
+                }
+                return implode("\n", $l);
+            };
+            $wgHotelDetail = function ($h) use ($wgMoney, $wgClean, $wgHotelFrom, $wgHotelPlace, $wgTime, $wgAdvanceText) {
+                $st = intval($h['stars'] ?? 0);
+                $l = ['🏨 **' . $wgClean($h['name'] ?? 'Hotel', 80) . '**' . ($st ? ' (' . $st . '★)' : ''), '• **Location:** ' . $wgClean($h['location'] ?? $wgHotelPlace($h), 80)];
+                $l[] = '• **Rooms from:** ' . $wgMoney($wgHotelFrom($h)) . ' / night, room only (+18% GST and the ₹250 platform fee)';
+                $am = array_values(array_filter(array_map('trim', explode(',', (string)($h['amenities'] ?? '')))));
+                if ($am) $l[] = '• **Amenities:** ' . $wgClean(implode(', ', array_slice($am, 0, 6)), 180);
+                if (!empty($h['checkin_time']) || !empty($h['checkout_time'])) $l[] = '• **Check-in / check-out:** ' . (!empty($h['checkin_time']) ? $wgTime($h['checkin_time']) : '—') . ' / ' . (!empty($h['checkout_time']) ? $wgTime($h['checkout_time']) : '—');
+                $l[] = '• **Meals:** choose room only or a meal plan (breakfast, dinner…) on the hotel page';
+                $l[] = '• **Payment:** ' . $wgAdvanceText($h['vendor_id'] ?? '');
+                return implode("\n", $l);
+            };
+            $wgPackageDetail = function ($p) use ($wgMoney, $wgClean, $wgPkgBits, $wgPct) {
+                $l = ['🌴 **' . $wgClean($p['name'] ?? 'Package', 90) . '**'];
+                if (!empty($p['duration'])) $l[] = '• **Duration:** ' . $wgClean($p['duration'], 40);
+                $l[] = '• **Price:** ' . $wgMoney($p['price'] ?? 0) . ' per person';
+                foreach ($wgPkgBits($p) as $b) $l[] = '• ' . $b;
+                $l[] = '• **Advance:** ' . $wgPct(floatval($p['advance_percentage'] ?? 0) ?: 25) . '% to reserve, the rest later (shown at checkout)';
+                if (trim((string)($p['cancellation_policy'] ?? '')) !== '') $l[] = '• **Cancellation:** ' . $wgClean($p['cancellation_policy'], 220);
+                return implode("\n", $l);
+            };
+            $wgActivityDetail = function ($a) use ($wgMoney, $wgClean) {
+                $l = ['🤿 **' . $wgClean($a['title'] ?? ($a['name'] ?? 'Experience'), 80) . '**', '• **Price:** ' . $wgMoney($a['price'] ?? 0) . ' per person (+5% GST at checkout)'];
+                if (!empty($a['location'])) $l[] = '• **Where:** ' . $wgClean($a['location'], 80);
+                if (!empty($a['duration'])) $l[] = '• **Duration:** ' . $wgClean($a['duration'], 40);
+                if (!empty($a['meeting_point'])) $l[] = '• **Meeting point:** ' . $wgClean($a['meeting_point'], 80);
+                $inc = $a['inclusions'] ?? '';
+                if (is_string($inc) && ($dec = json_decode($inc, true)) && is_array($dec)) $inc = implode(', ', array_map('strval', $dec));
+                if (!empty($inc)) $l[] = '• **Includes:** ' . $wgClean($inc, 160);
+                if (!empty($a['description'])) $l[] = "\n" . $wgClean($a['description'], 300);
+                return implode("\n", $l);
+            };
+            // Names for craft-mode prompts and chips (from the data, never typed in)
+            $wgNamesOf = function ($kind) use ($dbCars, $dbHotels, $dbAddons, $wgSeats, $wgClean, &$chips) {
+                $pick = [];
+                foreach ($dbCars as $c) {
+                    if (floatval($c['price'] ?? 0) < 500) continue;
+                    $cat = strtolower((string)($c['category'] ?? ''));
+                    $nm = strtolower((string)($c['name'] ?? ''));
+                    $lux = strpos($cat, 'luxury') !== false || floatval($c['price']) >= 5000 || strpos($nm, 'defend') !== false;
+                    $suv = strpos($cat, 'suv') !== false || strpos($nm, 'thar') !== false || strpos($nm, 'creta') !== false;
+                    if (($kind === 'luxury' && $lux) || ($kind === 'suv' && ($suv || $lux)) || ($kind === '7seater' && $wgSeats($c) >= 7) || $kind === 'car') $pick[] = $c['name'] ?? '';
+                }
+                foreach ($dbHotels as $h) {
+                    $s = intval($h['stars'] ?? 0);
+                    if (($kind === 'hotel5' && $s >= 5) || ($kind === 'hotel4' && $s === 4) || ($kind === 'hotel3' && $s <= 3)) $pick[] = $h['name'] ?? '';
+                }
+                foreach ($dbAddons as $a) {
+                    $ty = strtolower((string)($a['type'] ?? ''));
+                    if (($kind === 'act' && $ty !== 'sightseeing') || ($kind === 'sight' && $ty === 'sightseeing') || $kind === 'allact') $pick[] = $a['title'] ?? ($a['name'] ?? '');
+                }
+                $pick = array_values(array_unique(array_filter(array_map(function ($n) use ($wgClean) { return $wgClean($n, 60); }, $pick))));
+                if (!$pick) return 'the name of the one you like';
+                $chips = array_slice($pick, 0, 4);
+                $show = array_map(function ($n) { return '*' . $n . '*'; }, array_slice($pick, 0, 3));
+                return count($show) > 1 ? implode(', ', array_slice($show, 0, -1)) . ' or ' . end($show) : $show[0];
             };
 
             // Detect if latest user message specifically mentions an item
             $directMatch = $matchInventory($latestUserMsg);
+
+            // Services that are not inventory items: Taxis & Cabs, Hire a Guide, Visa
+            $wgNamedVehicle = $directMatch && in_array($directMatch['type'], ['car', 'bike'], true);
+            $wgCraftCtx = ($incomingContext['mode'] ?? '') === 'craft_my_trip' || !empty($incomingContext['craft_mode']);
+            $wgService = null;
+            if (preg_match('/\b(e-?visas?|visas?)\b/i', $msgClean)) {
+                $wgService = 'visa';
+            } elseif (preg_match('/\bguides?\b/i', $msgClean) && !preg_match('/\bguide\s+(?:me|us)\b/i', $msgClean)) {
+                $wgService = 'guide';
+            } elseif (preg_match('/\b(taxis?|cabs?|chauffeurs?)\b/i', $msgClean)
+                || (!$wgNamedVehicle && !$wgCraftCtx && preg_match('/\b(airport\s+(?:transfers?|pick\s*-?\s*ups?|drops?)|(?:pick\s*-?\s*up|drop)\s+(?:from|to|at)\s+(?:the\s+)?airport|with\s+(?:a\s+)?driver|need\s+a\s+driver|driver\s+service|hire\s+a\s+driver)\b/i', $msgClean))) {
+                $wgService = 'taxi';
+            }
+            if ($wgService) $directMatch = null;
 
             // Resolve active item from incoming context OR conversation history
             $activeItem = null;
@@ -13138,7 +13591,9 @@ HTML;
             $isResetCurrentItem = preg_match('/\b(other|another|different|change|switch|all|more|browse)\s+(cars?|bikes?|hotels?|resorts?|vehicles?|activities|stays?|rooms?)\b/i', $msgClean)
                 || preg_match('/\b(change\s*(?:the\s*)?(?:car|vehicle|hotel|resort|bike|activity)|switch\s*(?:the\s*)?(?:car|vehicle|hotel|resort|bike|activity))\b/i', $msgClean);
 
-            if (preg_match('/\b(hotels?|resorts?|beach\s*resorts?|luxury\s*stays?|stays?|rooms?|rooom|villas?|cottages?|accommodations?|homestays?|guest\s*houses?)\b/i', $msgClean) && !in_array($currentActiveType, ['hotel'])) {
+            if ($wgService) {
+                $genericCategorySwitch = $wgService;
+            } elseif (preg_match('/\b(hotels?|resorts?|beach\s*resorts?|luxury\s*stays?|stays?|rooms?|rooom|villas?|cottages?|accommodations?|homestays?|guest\s*houses?)\b/i', $msgClean) && !in_array($currentActiveType, ['hotel'])) {
                 $genericCategorySwitch = 'hotel';
             } elseif (preg_match('/\b(bikes?|scooters?|scooty|moped|two\s*wheelers?|activa|bullet|royal\s*enfield|hunter|classic\s*350|meteor|himalayan|ktm|duke|yamaha|r15|fascino|access\s*125|aerox)\b/i', $msgClean) && !in_array($currentActiveType, ['bike'])) {
                 $genericCategorySwitch = 'bike';
@@ -13297,123 +13752,121 @@ HTML;
 
             $isConfirmationWord = preg_match('/\b(yes|yeah|sure|confirm|confirmed|proceed|ok|okay|yep|lock it|done|go ahead|please do)\b/i', $msgClean);
 
-            // Robust Travel Dates Normalizer
-            $parseTravelDates = function($text, $itemType = 'vehicle', $knownDuration = null) {
-                $now = time();
-                $curYear = intval(date('Y', $now));
-                $curMonth = intval(date('m', $now));
+            // Robust Travel Dates Normalizer: never invents dates; refuses past dates; a date without a year means the next upcoming one
+            $wgPastDate = false;
+            $parseTravelDates = function($text, $itemType = 'vehicle', $knownDuration = null) use ($wgToday, &$wgPastDate) {
+                $text = (string)$text;
+                $todayTs = strtotime($wgToday);
+                $curYear = intval(substr($wgToday, 0, 4));
                 $isActivity = ($itemType === 'activity' || $itemType === 'sightseeing');
+                $fullMonths = ['january' => 1, 'february' => 2, 'march' => 3, 'april' => 4, 'may' => 5, 'june' => 6, 'july' => 7, 'august' => 8, 'september' => 9, 'october' => 10, 'november' => 11, 'december' => 12];
+                $mon = function ($w) use ($fullMonths) {
+                    $w = strtolower(trim((string)$w));
+                    if (strlen($w) < 3) return null;
+                    foreach ($fullMonths as $full => $num) { if (strpos($full, $w) === 0) return $num; }
+                    return null;
+                };
+                $ymd = function ($y, $m, $d) { return ($m && checkdate($m, $d, $y)) ? sprintf('%04d-%02d-%02d', $y, $m, $d) : null; };
 
-                $validMonths = [
-                    'jan' => 1, 'january' => 1, 'feb' => 2, 'february' => 2, 'mar' => 3, 'march' => 3,
-                    'apr' => 4, 'april' => 4, 'may' => 5, 'jun' => 6, 'june' => 6, 'jul' => 7, 'july' => 7,
-                    'aug' => 8, 'august' => 8, 'sep' => 9, 'september' => 9, 'oct' => 10, 'october' => 10,
-                    'nov' => 11, 'november' => 11, 'dec' => 12, 'december' => 12
-                ];
-
-                $duration = $knownDuration;
-                if (preg_match('/\b(\d+)\s*days?\b/i', $text, $dm) || preg_match('/\b(\d+)\s*-\s*day\b/i', $text, $dm)) {
-                    $duration = max(1, intval($dm[1]));
-                }
+                $duration = $knownDuration ? max(1, intval($knownDuration)) : null;
+                $unit = 'days';
+                if (preg_match('/\b(\d+)\s*nights?\b/i', $text, $dm)) { $duration = max(1, intval($dm[1])); $unit = 'nights'; }
+                elseif (preg_match('/\b(\d+)\s*-?\s*days?\b/i', $text, $dm)) { $duration = max(1, intval($dm[1])); }
+                elseif (preg_match('/\b(?:a|one)\s+week\b/i', $text)) { $duration = 7; }
 
                 $pickup = null;
                 $drop = null;
+                $yearGiven = false;
+                $noCount = '(?!\s*(?:days?|nights?|people|persons?|pax|adults?|guests?|travell?ers?|members?|rooms?|kids?|child(?:ren)?|hours?|hrs?|tickets?|seats?|seater))';
+                // 1. ISO range
+                if (preg_match('/(\d{4}-\d{2}-\d{2})\s*(?:to|-|–|till|until)\s*(\d{4}-\d{2}-\d{2})/i', $text, $m)) {
+                    $pickup = $m[1]; $drop = $m[2]; $yearGiven = true;
+                }
+                // 2. Month-first range: "Dec 15 to Dec 18", "October 25 to 28, 2026"
+                if (!$pickup && preg_match_all('/\b([a-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s*,?\s*(\d{4}))?\s*(?:to|-|–|till|until)\s*(?:([a-z]+)\.?\s+)?(\d{1,2})(?:st|nd|rd|th)?(?:\s*,?\s*(\d{4}))?/i', $text, $all, PREG_SET_ORDER)) {
+                    foreach ($all as $m) {
+                        $m1 = $mon($m[1]);
+                        $m2 = !empty($m[4]) ? $mon($m[4]) : $m1;
+                        if (!$m1 || !$m2) continue;
+                        $y2 = !empty($m[6]) ? intval($m[6]) : null;
+                        $y1 = !empty($m[3]) ? intval($m[3]) : ($y2 ?: $curYear);
+                        $pickup = $ymd($y1, $m1, intval($m[2]));
+                        $drop = $ymd($y2 ?: $y1, $m2, intval($m[5]));
+                        if ($pickup && $drop) { $yearGiven = !empty($m[3]) || !empty($m[6]); break; }
+                        $pickup = $drop = null;
+                    }
+                }
+                // 3. Day-first range: "15 Dec to 17 Dec", "15th to 17th Sep 2026"
+                if (!$pickup && preg_match_all('/\b(\d{1,2})(?:st|nd|rd|th)?(?:\s+(?:of\s+)?([a-z]+)\.?)?(?:\s*,?\s*(\d{4}))?\s*(?:to|-|–|till|until)\s*(\d{1,2})(?:st|nd|rd|th)?(?:\s+(?:of\s+)?([a-z]+)\.?)?(?:\s*,?\s*(\d{4}))?/i', $text, $all, PREG_SET_ORDER)) {
+                    foreach ($all as $m) {
+                        $m2 = !empty($m[5]) ? $mon($m[5]) : null;
+                        $m1 = !empty($m[2]) ? $mon($m[2]) : $m2;
+                        if (!$m2) $m2 = $m1;
+                        if (!$m1 || !$m2) continue;
+                        $y2 = !empty($m[6]) ? intval($m[6]) : null;
+                        $y1 = !empty($m[3]) ? intval($m[3]) : ($y2 ?: $curYear);
+                        $pickup = $ymd($y1, $m1, intval($m[1]));
+                        $drop = $ymd($y2 ?: $y1, $m2, intval($m[4]));
+                        if ($pickup && $drop) { $yearGiven = !empty($m[3]) || !empty($m[6]); break; }
+                        $pickup = $drop = null;
+                    }
+                }
+                // 4. Single ISO date
+                if (!$pickup && preg_match('/\b(\d{4}-\d{2}-\d{2})\b/', $text, $m)) { $pickup = $m[1]; $yearGiven = true; }
+                // 5. Single month-first date: "Dec 20", "December 20, 2026" (the first real month in the text, so "from 20 Dec" works)
+                if (!$pickup && preg_match_all('/\b([a-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b' . $noCount . '(?:\s*,?\s*(\d{4}))?/i', $text, $all, PREG_SET_ORDER)) {
+                    foreach ($all as $m) {
+                        $mm = $mon($m[1]);
+                        if (!$mm) continue;
+                        $pickup = $ymd(!empty($m[3]) ? intval($m[3]) : $curYear, $mm, intval($m[2]));
+                        if ($pickup) { $yearGiven = !empty($m[3]); break; }
+                    }
+                }
+                // 6. Single day-first date: "20 Dec", "20th of December 2026"
+                if (!$pickup && preg_match_all('/\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]+)\b(?:\s*,?\s*(\d{4}))?/i', $text, $all, PREG_SET_ORDER)) {
+                    foreach ($all as $m) {
+                        $mm = $mon($m[2]);
+                        if (!$mm) continue;
+                        $pickup = $ymd(!empty($m[3]) ? intval($m[3]) : $curYear, $mm, intval($m[1]));
+                        if ($pickup) { $yearGiven = !empty($m[3]); break; }
+                    }
+                }
+                // 7. Relative days
+                if (!$pickup) {
+                    if (preg_match('/\bday\s+after\s+tomorrow\b/i', $text)) $pickup = date('Y-m-d', strtotime($wgToday . ' +2 days'));
+                    elseif (preg_match('/\btomorrow\b/i', $text)) $pickup = date('Y-m-d', strtotime($wgToday . ' +1 day'));
+                    elseif (preg_match('/\b(today|tonight)\b/i', $text)) $pickup = $wgToday;
+                    elseif (preg_match('/\bweekend\b/i', $text)) {
+                        $dow = intval(date('N', $todayTs));
+                        $pickup = $dow === 6 ? $wgToday : ($dow === 7 ? $wgToday : date('Y-m-d', strtotime($wgToday . ' next saturday')));
+                        if (!$duration) $drop = date('Y-m-d', strtotime($pickup . ' +1 day'));
+                    } elseif (preg_match('/\bnext\s+week\b/i', $text)) $pickup = date('Y-m-d', strtotime($wgToday . ' next monday'));
+                    if ($pickup) $yearGiven = true;
+                }
+                if (!$pickup) return null;
 
-                // 1. ISO date range: '2026-10-25 to 2026-10-28' or '2026-10-25 - 2026-10-28'
-                if (preg_match('/(\d{4}-\d{2}-\d{2})\s*(?:to|-|till|until)\s*(\d{4}-\d{2}-\d{2})/i', $text, $m)) {
-                    $pickup = $m[1];
-                    $drop = $m[2];
-                }
-                // 2. Month-first date range: 'October 25 to October 28, 2026' or 'October 25 to 28, 2026' or 'from October 25 to October 28'
-                elseif (preg_match('/(?:from\s+)?([a-zA-Z]+)\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s*,?\s*(\d{4}))?\s*(?:to|\s*-\s*|till|until)\s*(?:([a-zA-Z]+)\s+)?(\d{1,2})(?:st|nd|rd|th)?(?:\s*,?\s*(\d{4}))?/i', $text, $m)) {
-                    $m1Name = strtolower(trim($m[1]));
-                    $m2Name = !empty($m[4]) ? strtolower(trim($m[4])) : $m1Name;
-                    if (isset($validMonths[$m1Name]) && isset($validMonths[$m2Name])) {
-                        $d1 = intval($m[2]);
-                        $d2 = intval($m[5]);
-                        $yr = !empty($m[6]) ? intval($m[6]) : (!empty($m[3]) ? intval($m[3]) : $curYear);
-                        $pickup = sprintf('%04d-%02d-%02d', $yr, $validMonths[$m1Name], $d1);
-                        $drop = sprintf('%04d-%02d-%02d', $yr, $validMonths[$m2Name], $d2);
+                // No year typed: Dec→Jan ranges cross the year; a date that passed long ago means next year; a recent past date is refused
+                if (!$yearGiven) {
+                    if ($drop && strtotime($drop) < strtotime($pickup)) $drop = date('Y-m-d', strtotime($drop . ' +1 year'));
+                    $endTs = strtotime($drop ?: $pickup);
+                    if ($endTs < $todayTs && ($todayTs - $endTs) > 60 * 86400) {
+                        $pickup = date('Y-m-d', strtotime($pickup . ' +1 year'));
+                        if ($drop) $drop = date('Y-m-d', strtotime($drop . ' +1 year'));
                     }
                 }
-                // 3. Day-first date range: '25th to 28th October 2026' or '25 October to 28 October 2026' or '15th to 17th Sep 2026'
-                elseif (preg_match('/(?:from\s+)?(\d{1,2})(?:st|nd|rd|th)?(?:\s+([a-zA-Z]+))?(?:\s+(\d{4}))?\s*(?:to|\s*-\s*|till|until)\s*(\d{1,2})(?:st|nd|rd|th)?(?:\s+([a-zA-Z]+))?(?:\s+(\d{4}))?/i', $text, $m)) {
-                    $d1 = intval($m[1]);
-                    $d2 = intval($m[4]);
-                    $m1 = !empty($m[2]) ? strtolower(trim($m[2])) : (!empty($m[5]) ? strtolower(trim($m[5])) : '');
-                    $m2 = !empty($m[5]) ? strtolower(trim($m[5])) : $m1;
-                    if (isset($validMonths[$m1]) && isset($validMonths[$m2])) {
-                        $yr = !empty($m[6]) ? intval($m[6]) : (!empty($m[3]) ? intval($m[3]) : $curYear);
-                        $pickup = sprintf('%04d-%02d-%02d', $yr, $validMonths[$m1], $d1);
-                        $drop = sprintf('%04d-%02d-%02d', $yr, $validMonths[$m2], $d2);
-                    }
-                }
-                // 4. Single ISO date: '2026-10-25'
-                elseif (preg_match('/\b(\d{4}-\d{2}-\d{2})\b/', $text, $m)) {
-                    $pickup = $m[1];
-                }
-                // 5. Single Month-first date: 'October 25, 2026' or 'October 25' or 'Oct 25'
-                elseif (preg_match('/\b([a-zA-Z]+)\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s*,?\s*(\d{4}))?\b/i', $text, $m)) {
-                    $mName = strtolower(trim($m[1]));
-                    if (isset($validMonths[$mName])) {
-                        $d = intval($m[2]);
-                        $yr = !empty($m[3]) ? intval($m[3]) : $curYear;
-                        $pickup = sprintf('%04d-%02d-%02d', $yr, $validMonths[$mName], $d);
-                    }
-                }
-                // 6. Single Day-first date: '25th October 2026' or '25 Oct'
-                elseif (preg_match('/\b(\d{1,2})(?:st|nd|rd|th)?\s+([a-zA-Z]+)(?:\s+(\d{4}))?\b/i', $text, $m)) {
-                    $mName = strtolower(trim($m[2]));
-                    if (isset($validMonths[$mName])) {
-                        $d = intval($m[1]);
-                        $yr = !empty($m[3]) ? intval($m[3]) : $curYear;
-                        $pickup = sprintf('%04d-%02d-%02d', $yr, $validMonths[$mName], $d);
-                    }
-                }
-                // 7. Explicit relative day words: 'tomorrow', 'day after tomorrow', 'today'
-                elseif (stripos($text, 'day after tomorrow') !== false) {
-                    $pickup = date('Y-m-d', strtotime('+2 days', $now));
-                } elseif (stripos($text, 'tomorrow') !== false) {
-                    $pickup = date('Y-m-d', strtotime('+1 day', $now));
-                } elseif (stripos($text, 'today') !== false) {
-                    $pickup = date('Y-m-d', $now);
-                }
+                if (strtotime($pickup) < $todayTs) { $wgPastDate = true; return null; }
 
-                // If pickup is found but drop is missing, safely derive drop from duration!
-                if ($pickup && !$drop && $duration) {
-                    $drop = date('Y-m-d', strtotime('+' . ($duration - 1) . ' days', strtotime($pickup)));
+                // Length of stay/rental: vehicles count 24-hour days (15→17 = 2 days, like the booking page), hotels count nights
+                if (!$drop && $duration) {
+                    if ($isActivity) $drop = $pickup;
+                    elseif ($itemType === 'hotel') $drop = date('Y-m-d', strtotime($pickup . ' +' . ($unit === 'nights' ? $duration : max(1, $duration - 1)) . ' days'));
+                    elseif ($itemType === 'craft') $drop = date('Y-m-d', strtotime($pickup . ' +' . ($unit === 'nights' ? $duration : max(0, $duration - 1)) . ' days'));
+                    else $drop = date('Y-m-d', strtotime($pickup . ' +' . $duration . ' days'));
                 }
-
-                // Non-craft single day default drop
-                if ($pickup && !$drop && $itemType !== 'craft') {
-                    $drop = $isActivity ? $pickup : date('Y-m-d', strtotime('+1 day', strtotime($pickup)));
-                }
-
-                if ($pickup && $drop) {
-                    if (strtotime($drop) <= strtotime($pickup)) {
-                        $drop = date('Y-m-d', strtotime('+1 day', strtotime($pickup)));
-                    }
-                    $days = max(1, (int)round((strtotime($drop) - strtotime($pickup)) / 86400));
-                    if ($duration && $duration > $days) {
-                        $days = $duration;
-                    }
-                    return [
-                        'pickup_date' => $pickup,
-                        'drop_date' => $drop,
-                        'days' => $days,
-                        'duration' => $duration
-                    ];
-                } elseif ($pickup) {
-                    return [
-                        'pickup_date' => $pickup,
-                        'drop_date' => null,
-                        'days' => $duration ?: 1,
-                        'duration' => $duration
-                    ];
-                }
-
-                // Fallback: NEVER invent dates!
-                return null;
+                if (!$drop && $itemType !== 'craft') $drop = $isActivity ? $pickup : date('Y-m-d', strtotime($pickup . ' +1 day'));
+                if ($drop && !$isActivity && strtotime($drop) <= strtotime($pickup)) $drop = date('Y-m-d', strtotime($pickup . ' +1 day'));
+                $days = ($drop && !$isActivity) ? max(1, (int)round((strtotime($drop) - strtotime($pickup)) / 86400)) : 1;
+                return ['pickup_date' => $pickup, 'drop_date' => $drop, 'days' => $days, 'duration' => $duration];
             };
 
             // ── Sophia Conversation Field Extraction ─────────────────────────────────
@@ -13521,23 +13974,39 @@ HTML;
             }
 
             // ── Booking Preview Construction ──────────────────────────────────────────
+            // Totals follow the booking pages: cars & bikes = days × rate + 18% GST + ₹250 delivery fee (+ driver, no GST);
+            // hotels = the hotel booking calculator (room + GST + platform fee); activities = people × price + 5% GST.
             $bookingPreview = null;
-            if ($activeItem && !empty($activeDates)) {
-                $parsedDates = $parseTravelDates($activeDates, $activeType);
+            $wgPastDateReply = '';
+            if ($activeItem && !empty($activeDates) && $activeType !== 'package') {
+                $wgNoDob = preg_replace('/\b(?:dob|d\.o\.b\.?|date\s+of\s+birth|born(?:\s+on)?|birth\s*date)\b(?:\s+is)?[:\s]*[^,;]*/i', ' ', (string)$latestUserMsg);
+                $wgNoDob = preg_replace('/\b(?:19\d{2}|200\d)-\d{2}-\d{2}\b|\b\d{1,2}[\/\-]\d{1,2}[\/\-](?:19\d{2}|200\d)\b/', ' ', $wgNoDob);
+                $wgDateSource = !empty($detectedDates) ? $wgNoDob : $activeDates;
+                // "Thar for 3 days" then "from 20 Dec": keep the 3 days
+                if (!preg_match('/\b\d+\s*-?\s*(?:days?|nights?)\b/i', $wgDateSource) && !$itemChanged && !$genericCategorySwitch && !$isResetCurrentItem) {
+                    for ($i = count($messages) - 2; $i >= 0; $i--) {
+                        if (($messages[$i]['role'] ?? '') === 'user' && preg_match('/\b\d+\s*-?\s*(?:days?|nights?)\b/i', (string)($messages[$i]['content'] ?? ''), $wgDm)) { $wgDateSource .= ' ' . $wgDm[0]; break; }
+                    }
+                }
+                $wgPastDate = false;
+                $parsedDates = $parseTravelDates($wgDateSource, $activeType);
+                if (!$parsedDates && !$wgPastDate && !empty($detectedDates) && !empty($incomingContext['travel_dates']) && !$itemChanged && !$genericCategorySwitch) {
+                    $parsedDates = $parseTravelDates($incomingContext['travel_dates'], $activeType);
+                }
+                if (!$parsedDates && $wgPastDate) {
+                    $wgPastDateReply = "📅 That date has already passed. Please send me future dates (for example *{$wgSampleRange}*).";
+                }
                 if ($parsedDates && !empty($parsedDates['pickup_date']) && !empty($parsedDates['drop_date'])) {
                     $activeStage = 'ready_to_confirm';
 
                     if ($activeType === 'hotel') {
-                        // ── Authoritative Hotel Concierge Flow ──
+                        // ── Hotel: same calculator the hotel booking uses ──
                         require_once __DIR__ . '/BookingService.php';
-
                         $hDep = $parsedDates['pickup_date'];
                         $hRet = $parsedDates['drop_date'];
                         if ($hDep === $hRet || strtotime($hRet) <= strtotime($hDep)) {
                             $hRet = date('Y-m-d', strtotime('+1 day', strtotime($hDep)));
                         }
-
-                        // Parse meal plan
                         $hotelMealPlan = 'EP';
                         if (preg_match('/\b(with\s+breakfast|including\s+breakfast|cp|bed\s+and\s+breakfast)\b/i', $msgClean)) {
                             $hotelMealPlan = 'CP';
@@ -13548,21 +14017,18 @@ HTML;
                         } elseif (preg_match('/\b(ep|room\s+only)\b/i', $msgClean)) {
                             $hotelMealPlan = 'EP';
                         }
-
-                        // Parse rooms & guests
                         $numRooms = 1;
                         if (preg_match('/\b(\d+)\s*(?:rooms?)\b/i', $msgClean, $rm)) {
                             $numRooms = max(1, intval($rm[1]));
                         }
                         $numAdults = 2 * $numRooms;
-                        if (preg_match('/\b(\d+)\s*(?:adults?)\b/i', $msgClean, $am)) {
+                        if (preg_match('/\b(\d+)\s*(?:adults?|people|persons?|guests?)\b/i', $msgClean, $am)) {
                             $numAdults = max(1, intval($am[1]));
                         }
                         $numChildren = 0;
                         if (preg_match('/\b(\d+)\s*(?:children|child|kids?)\b/i', $msgClean, $cm)) {
                             $numChildren = max(0, intval($cm[1]));
                         }
-
                         try {
                             $hotelCalc = BookingService::calculateAuthoritativeHotelPrice($pdo, [
                                 'meal_plan' => $hotelMealPlan,
@@ -13570,76 +14036,78 @@ HTML;
                                 'adults' => $numAdults,
                                 'children' => $numChildren
                             ], $activeItem['id'], $hDep, $hRet);
-
-                            $total = $hotelCalc['authoritative_total'];
-                            $nights = $hotelCalc['nights'];
+                            $total = floatval($hotelCalc['authoritative_total']);
+                            $nights = intval($hotelCalc['nights']);
                             $rate = $hotelCalc['base_rate'];
-
-                            $bookingPreview = [
-                                'item_id'              => $activeItem['id'],
-                                'item_name'            => $activeItem['name'],
-                                'item_type'            => 'hotel',
-                                'room_type_id'         => $hotelCalc['room_type']['id'] ?? null,
-                                'room_type_name'       => $hotelCalc['room_type']['name'] ?? 'Deluxe Room',
-                                'rate_plan_id'         => $hotelCalc['rate_plan_id'] ?? null,
-                                'meal_plan'            => $hotelCalc['meal_plan'] ?? $hotelMealPlan,
-                                'num_rooms'            => $numRooms,
-                                'adults'               => $numAdults,
-                                'children'             => $numChildren,
-                                'pickup_date'          => $hDep,
-                                'drop_date'            => $hRet,
-                                'days'                 => $nights,
-                                'duration'             => "{$nights} " . ($nights === 1 ? "Night" : "Nights"),
-                                'price_per_day'        => $rate,
-                                'estimated_total'      => $total,
-                                'travel_dates'         => "{$hDep} to {$hRet}",
-                                'pickup_time'          => '02:00 PM',
-                                'drop_time'            => '11:00 AM',
-                                'pickup_location'      => $activeItem['area'] ?? ($activeItem['location'] ?? 'Goa'),
-                                'drop_location'        => $activeItem['area'] ?? ($activeItem['location'] ?? 'Goa'),
-                                'is_self_drive'        => false,
-                                'requires_dob'         => false,
-                                'requires_license'     => false,
-                                'missing_fields'       => []
-                            ];
-                        } catch (Exception $e) {
+                            $hGst = floatval($hotelCalc['gst'] ?? 0);
+                            $hFee = floatval($hotelCalc['platform_fee'] ?? 0);
+                            $hSub = isset($hotelCalc['room_total_with_markup']) ? floatval($hotelCalc['room_total_with_markup']) : max(0, $total - $hGst - $hFee);
+                            $hMeal = (string)($hotelCalc['meal_plan'] ?? $hotelMealPlan);
+                            $hRoom = $hotelCalc['room_type']['name'] ?? 'Room';
+                            $hRoomId = $hotelCalc['room_type']['id'] ?? null;
+                            $hPlanId = $hotelCalc['rate_plan_id'] ?? null;
+                            $hCancel = $hotelCalc['cancellation_policy'] ?? null;
+                        } catch (\Throwable $e) {
                             $nights = max(1, (int)round((strtotime($hRet) - strtotime($hDep)) / 86400));
-                            $rate = floatval($activeItem['price'] ?? 4500);
-                            $total = $rate * $nights * $numRooms;
-
-                            $bookingPreview = [
-                                'item_id'              => $activeItem['id'],
-                                'item_name'            => $activeItem['name'],
-                                'item_type'            => 'hotel',
-                                'meal_plan'            => $hotelMealPlan,
-                                'num_rooms'            => $numRooms,
-                                'adults'               => $numAdults,
-                                'children'             => $numChildren,
-                                'pickup_date'          => $hDep,
-                                'drop_date'            => $hRet,
-                                'days'                 => $nights,
-                                'duration'             => "{$nights} " . ($nights === 1 ? "Night" : "Nights"),
-                                'price_per_day'        => $rate,
-                                'estimated_total'      => $total,
-                                'travel_dates'         => "{$hDep} to {$hRet}",
-                                'pickup_time'          => '02:00 PM',
-                                'drop_time'            => '11:00 AM',
-                                'pickup_location'      => $activeItem['area'] ?? ($activeItem['location'] ?? 'Goa'),
-                                'drop_location'        => $activeItem['area'] ?? ($activeItem['location'] ?? 'Goa'),
-                                'is_self_drive'        => false,
-                                'requires_dob'         => false,
-                                'requires_license'     => false,
-                                'missing_fields'       => []
-                            ];
+                            $rate = $wgHotelFrom($activeItem);
+                            $hSub = $rate * $nights * $numRooms;
+                            $hGst = round($hSub * 0.18);
+                            $hFee = 250;
+                            $total = $hSub + $hGst + $hFee;
+                            $hMeal = $hotelMealPlan;
+                            $hRoom = 'Room';
+                            $hRoomId = null;
+                            $hPlanId = null;
+                            $hCancel = null;
                         }
+                        $bookingPreview = [
+                            'item_id'              => $activeItem['id'],
+                            'item_name'            => $activeItem['name'],
+                            'item_type'            => 'hotel',
+                            'room_type_id'         => $hRoomId,
+                            'room_type_name'       => $hRoom,
+                            'rate_plan_id'         => $hPlanId,
+                            'meal_plan'            => $hMeal,
+                            'num_rooms'            => $numRooms,
+                            'adults'               => $numAdults,
+                            'children'             => $numChildren,
+                            'pickup_date'          => $hDep,
+                            'drop_date'            => $hRet,
+                            'days'                 => $nights,
+                            'duration'             => "{$nights} " . ($nights === 1 ? "Night" : "Nights"),
+                            'price_per_day'        => $rate,
+                            'subtotal'             => $hSub,
+                            'gst'                  => $hGst,
+                            'fee'                  => $hFee,
+                            'estimated_total'      => $total,
+                            'cancellation_policy'  => $hCancel,
+                            'advance_note'         => $wgAdvanceText($activeItem['vendor_id'] ?? '', $total),
+                            'travel_dates'         => "{$hDep} to {$hRet}",
+                            'pickup_time'          => '02:00 PM',
+                            'drop_time'            => '11:00 AM',
+                            'pickup_location'      => $activeItem['area'] ?? ($activeItem['location'] ?? 'Goa'),
+                            'drop_location'        => $activeItem['area'] ?? ($activeItem['location'] ?? 'Goa'),
+                            'is_self_drive'        => false,
+                            'requires_dob'         => false,
+                            'requires_license'     => false,
+                            'missing_fields'       => []
+                        ];
                     } elseif ($activeType === 'activity' || $activeType === 'sightseeing') {
-                        // ── Sightseeing & Activities Flow ──
-                        $guests = 1;
-                        if (preg_match('/\b(\d+)\s*(?:people|persons?|guests?|adults?|pax|tickets?)\b/i', $latestUserMsg . ' ' . $activeDates, $gm)) {
-                            $guests = max(1, intval($gm[1]));
+                        // ── Activity: people × price + 5% GST (same as the activity booking form) ──
+                        $guests = 0;
+                        if (preg_match('/\b(\d+)\s*(?:people|persons?|guests?|adults?|pax|tickets?|members?)\b/i', $latestUserMsg, $gm)) $guests = max(1, intval($gm[1]));
+                        if (!$guests && preg_match('/\b(couple|two\s+of\s+us)\b/i', $latestUserMsg)) $guests = 2;
+                        if (!$guests && !empty($incomingContext['booking_preview']['guests']) && strval($incomingContext['booking_preview']['item_id'] ?? '') === strval($activeItem['id'] ?? '')) $guests = max(1, intval($incomingContext['booking_preview']['guests']));
+                        if (!$guests) {
+                            for ($i = count($messages) - 2; $i >= 0; $i--) {
+                                if (($messages[$i]['role'] ?? '') === 'user' && preg_match('/\b(\d+)\s*(?:people|persons?|guests?|adults?|pax|tickets?|members?)\b/i', (string)($messages[$i]['content'] ?? ''), $gm)) { $guests = max(1, intval($gm[1])); break; }
+                            }
                         }
+                        $guests = $guests ?: 1;
                         $rate = floatval($activeItem['price'] ?? 0);
-                        $total = $rate * $guests;
+                        $aSub = $rate * $guests;
+                        $aGst = round($aSub * 0.05);
+                        $total = $aSub + $aGst;
                         $activityDate = $parsedDates['pickup_date'];
                         $resolvedItemTitle = $activeItem['title'] ?? ($activeItem['name'] ?? 'Experience');
 
@@ -13653,7 +14121,11 @@ HTML;
                             'days'                 => 1,
                             'duration'             => $activeItem['duration'] ?? '1 Day',
                             'price_per_day'        => $rate,
+                            'subtotal'             => $aSub,
+                            'gst'                  => $aGst,
+                            'fee'                  => 0,
                             'estimated_total'      => $total,
+                            'advance_note'         => 'Paid in full at checkout.',
                             'travel_dates'         => $activityDate,
                             'pickup_time'          => $sophiaPickupTime ?: '09:00 AM',
                             'drop_time'            => $sophiaDropTime ?: '05:00 PM',
@@ -13665,11 +14137,9 @@ HTML;
                             'missing_fields'       => []
                         ];
                     } else {
-                        // ── Vehicle (Car / Bike) Flow ──
+                        // ── Vehicle (Car / Bike): same sums as the car/bike booking window ──
                         $days = $parsedDates['days'];
                         $rate = floatval($activeItem['price'] ?? 0);
-
-                        // Authoritative vehicle price from DB (mirrors B2B pattern)
                         if (in_array($activeType, ['car', 'bike', 'vehicle'])) {
                             $stmtRate = $pdo->prepare("SELECT price FROM cars WHERE id = ?");
                             $stmtRate->execute([$activeItem['id']]);
@@ -13681,29 +14151,27 @@ HTML;
                             }
                             if ($rr && isset($rr['price'])) $rate = floatval($rr['price']);
                         }
-
-                        // Driver charge estimate (PICKUP/DROP=400, FULL=800/day)
+                        // Driver: ₹400 airport pickup or drop; ₹800 per calendar day for a full-day driver (15→17 Dec = 3 days)
                         $estimatedDriverCharge = 0;
+                        $wgDriverDays = 0;
                         if ($sophiaDriverIntent === 'PICKUP' || $sophiaDriverIntent === 'DROP') {
                             $estimatedDriverCharge = 400;
+                            $wgDriverDays = 1;
                         } elseif ($sophiaDriverIntent === 'FULL') {
-                            $dDays = 1;
-                            if ($sophiaDriverPickupDate && $sophiaDriverDropDate) {
-                                $dDays = max(1, (int)round((strtotime($sophiaDriverDropDate) - strtotime($sophiaDriverPickupDate)) / 86400));
-                            } else {
-                                $dDays = $days;
-                            }
-                            $estimatedDriverCharge = 800 * $dDays;
+                            $wgDStart = $sophiaDriverPickupDate ?: $parsedDates['pickup_date'];
+                            $wgDEnd = $sophiaDriverDropDate ?: $parsedDates['drop_date'];
+                            $wgDriverDays = max(1, (int)round((strtotime($wgDEnd) - strtotime($wgDStart)) / 86400) + 1);
+                            $estimatedDriverCharge = 800 * $wgDriverDays;
                         }
-
-                        $total = ($days * $rate) + $estimatedDriverCharge;
+                        $vSub = $days * $rate;
+                        $vGst = round($vSub * 0.18);
+                        $vFee = 250;
+                        $total = $vSub + $vGst + $vFee + $estimatedDriverCharge;
 
                         $isVehicleType = in_array($activeType, ['car', 'bike', 'vehicle']);
                         $isSelfDrive = $isVehicleType && !$sophiaDriverIntent;
                         $requiresLicense = $isSelfDrive;
                         $requiresDob = $isVehicleType;
-
-                        // Determine missing required fields so frontend can prompt
                         $missingFields = [];
                         if ($requiresDob && !$sophiaDob) $missingFields[] = 'dob';
                         if ($requiresLicense && !$sophiaLicense) $missingFields[] = 'license';
@@ -13717,31 +14185,34 @@ HTML;
                             'pickup_date'          => $parsedDates['pickup_date'],
                             'drop_date'            => $parsedDates['drop_date'],
                             'days'                 => $days,
-                            'duration'             => "{$days} Days",
+                            'duration'             => "{$days} " . ($days === 1 ? 'Day' : 'Days'),
+                            'subtotal'             => $vSub,
+                            'gst'                  => $vGst,
+                            'fee'                  => $vFee,
                             'estimated_total'      => $total,
-                            'travel_dates'         => $activeDates,
-                            // Times & Locations
+                            'advance_note'         => $wgAdvanceText($activeItem['vendor_id'] ?? '', $total),
+                            'travel_dates'         => $parsedDates['pickup_date'] . ' to ' . $parsedDates['drop_date'],
                             'pickup_time'          => $sophiaPickupTime,
                             'drop_time'            => $sophiaDropTime,
                             'pickup_location'      => $sophiaPickupLocation,
                             'drop_location'        => $sophiaDropLocation,
-                            // Customer info (collected conversationally)
                             'dob'                  => $sophiaDob,
                             'license'              => $sophiaLicense,
-                            // Driver fields
                             'driver_service_type'  => $sophiaDriverIntent,
                             'driver_pickup_date'   => $sophiaDriverPickupDate ?? ($sophiaDriverIntent ? $parsedDates['pickup_date'] : null),
                             'driver_drop_date'     => $sophiaDriverDropDate ?? ($sophiaDriverIntent ? $parsedDates['drop_date'] : null),
                             'driver_pickup_time'   => $sophiaDriverPickupTime,
                             'driver_drop_time'     => $sophiaDriverDropTime,
+                            'driver_days'          => $wgDriverDays,
                             'driver_charge'        => $estimatedDriverCharge,
-                            // Flags
                             'is_self_drive'        => $isSelfDrive,
                             'requires_dob'         => $requiresDob,
                             'requires_license'     => $requiresLicense,
                             'missing_fields'       => $missingFields,
                         ];
                     }
+                    // Keep the exact dates so a later "book it" uses the same ones
+                    $activeDates = $parsedDates['pickup_date'] . ($parsedDates['drop_date'] !== $parsedDates['pickup_date'] ? ' to ' . $parsedDates['drop_date'] : '');
                 } else {
                     $activeDates = '';
                 }
@@ -13806,21 +14277,26 @@ HTML;
                     }
                 }
 
+                // Was the date in the customer's latest message already in the past?
+                $wgPastDate = false;
+                $parseTravelDates($latestUserMsg, 'craft', $craftDuration);
+                $craftPast = $wgPastDate;
+
                 // Safe derivation: if pickup is provided and duration is provided, but drop is missing
                 if ($craftPickup && !$craftDrop && $craftDuration) {
                     $craftDrop = date('Y-m-d', strtotime('+' . ($craftDuration - 1) . ' days', strtotime($craftPickup)));
                     $dateDerivedFromDuration = true;
                 }
 
+                // Same counting as the Craft My Trip builder: nights = drop - pickup (car and hotel are priced per night), days = nights + 1
                 $craftDays = null;
+                $craftNights = null;
                 if ($craftPickup && $craftDrop) {
                     if (strtotime($craftDrop) <= strtotime($craftPickup)) {
                         $craftDrop = date('Y-m-d', strtotime('+1 day', strtotime($craftPickup)));
                     }
-                    $craftDays = max(1, (int)round((strtotime($craftDrop) - strtotime($craftPickup)) / 86400));
-                    if ($craftDuration && $craftDuration > $craftDays) {
-                        $craftDays = $craftDuration;
-                    }
+                    $craftNights = max(1, (int)round((strtotime($craftDrop) - strtotime($craftPickup)) / 86400));
+                    $craftDays = $craftNights + 1;
                 }
 
                 // Detect if user is asking to change or view available cars / vehicles
@@ -13959,7 +14435,10 @@ HTML;
 
                 // ── GATE 1: MANDATORY DATES CHECK ──
                 // Sophia must NEVER invent a date, silently use today's date, or use hardcoded/default dates.
-                if (!$craftPickup || !$craftDrop) {
+                if ($craftPast) {
+                    $craftProposal = null;
+                    $reply = "📅 That date has already passed. Please tell me a future start date for your trip (for example *{$wgSampleRange}*).";
+                } elseif (!$craftPickup || !$craftDrop) {
                     $craftProposal = null;
                     if ($isAskingCarChangeOrList) {
                         $reply = "Here are the vehicles we have available by category for your Goa trip:\n\n"
@@ -13975,10 +14454,12 @@ HTML;
                             . "What date would you like your trip to start so I can plan your custom trip?";
                     } elseif ($capacityConflict) {
                         $reply = "⚠️ **Vehicle Seating Notice**\n\n{$capacityConflictMsg}\n\nWhat date would you like your trip to start so I can prepare your custom proposal?";
+                    } elseif ($craftPickup && !$craftDrop) {
+                        $reply = "Got it, your trip starts on **" . date('F j, Y', strtotime($craftPickup)) . "**" . ($craftMemberCount ? " for **{$craftMemberCount} " . ($craftMemberCount === 1 ? 'traveller' : 'travellers') . "**" : '') . " 🌴 How many days will it be? (or tell me your return date)";
                     } elseif (preg_match('/^(hi|hello|hey|start)[\!\.\?]*$/i', $msgClean)) {
-                        $reply = "Hi! I'm **Sophia** 🌴 Let's craft your dream Goa trip together!\n\nWhat date would you like your trip to start?";
+                        $reply = "Hi! I'm **Luzia** 🌴 Let's craft your dream Goa trip together!\n\nWhat date would you like your trip to start? (for example *{$wgSampleRange}*)";
                     } else {
-                        $reply = "Absolutely! I'd be happy to plan that for you. What date would you like your trip to start?";
+                        $reply = "Absolutely! I'd be happy to plan that for you. What date would you like your trip to start? (for example *{$wgSampleRange}*)";
                     }
                 }
                 // ── GATE 2: MANDATORY TRAVELLER COUNT CHECK ──
@@ -14072,37 +14553,37 @@ HTML;
                         if ($wantsLuxuryCar) {
                             $reply = "Sure! Here are our available Luxury Cars & Premium SUVs:\n\n"
                                 . $formatCarsByCategory($dbCars, 'luxury') . "\n\n"
-                                . "Which luxury car would you prefer? Reply with *DEFENDAR* or *Toyota Fortuner*, and I will update your trip plan!";
+                                . "Which luxury car would you prefer? Reply with " . $wgNamesOf('luxury') . ", and I will update your trip plan!";
                         } elseif ($wantsSUV) {
                             $reply = "Sure! Here are our available SUVs & 4x4 vehicles:\n\n"
                                 . $formatCarsByCategory($dbCars, 'suv') . "\n\n"
-                                . "Which SUV would you prefer? Reply with *Thar*, *Creta*, or *Fortuner*, and I will update your trip plan!";
+                                . "Which SUV would you prefer? Reply with " . $wgNamesOf('suv') . ", and I will update your trip plan!";
                         } elseif ($wants7Seater) {
                             $reply = "Sure! Here are our available 7-Seater vehicles:\n\n"
                                 . $formatCarsByCategory($dbCars, '7seater') . "\n\n"
-                                . "Which 7-seater vehicle would you prefer? Reply with *Ertiga* or *Fortuner*, and I will update your trip plan!";
+                                . "Which 7-seater vehicle would you prefer? Reply with " . $wgNamesOf('7seater') . ", and I will update your trip plan!";
                         } else {
                             $reply = "Sure! Which category of car would you prefer? Here are our available vehicles:\n\n"
                                 . $formatCarsByCategory($dbCars) . "\n\n"
-                                . "Reply with a category (e.g. *Luxury car*, *SUV*, *7-seater*) or the car name (e.g. *Ertiga*, *Thar*), and I will update your trip plan!";
+                                . "Reply with a category (e.g. *Luxury car*, *SUV*, *7-seater*) or the car name (e.g. " . $wgNamesOf('car') . "), and I will update your trip plan!";
                         }
                         // Hide the review card while user browses cars — show it again only after they pick a car
                         $craftProposal = null;
                     }
                     // 2. If user asks "change hotel" / "what hotels do you have" WITHOUT naming a specific hotel:
-                    elseif ($isAskingHotelChangeOrList && !preg_match('/\b(candolim|taj|baga)\b/i', $msgClean)) {
+                    elseif ($isAskingHotelChangeOrList && !($directMatch && $directMatch['type'] === 'hotel')) {
                         if ($wants5Star) {
                             $reply = "Sure! Here are our available 5-Star Luxury Resorts:\n\n"
                                 . $formatHotelsByStars($dbHotels, 5) . "\n\n"
-                                . "Would you like to choose *Taj Exotica Resort & Spa*? Reply yes or say *Taj Exotica*, and I will update your trip plan!";
+                                . "Which one would you like? Reply with " . $wgNamesOf('hotel5') . ", and I will update your trip plan!";
                         } elseif ($wants4Star) {
                             $reply = "Sure! Here are our available 4-Star Beachfront & Premium stays:\n\n"
                                 . $formatHotelsByStars($dbHotels, 4) . "\n\n"
-                                . "Which hotel would you prefer? Reply with *The Grand Candolim*, and I will update your trip plan!";
+                                . "Which hotel would you prefer? Reply with " . $wgNamesOf('hotel4') . ", and I will update your trip plan!";
                         } elseif ($wants3Star) {
                             $reply = "Sure! Here are our available 3-Star Boutique & Budget stays:\n\n"
                                 . $formatHotelsByStars($dbHotels, 3) . "\n\n"
-                                . "Which hotel would you prefer? Reply with *Casa Baga*, and I will update your trip plan!";
+                                . "Which hotel would you prefer? Reply with " . $wgNamesOf('hotel3') . ", and I will update your trip plan!";
                         } else {
                             $reply = "Sure! Which category of stay do you prefer? Here are our available hotels by star rating:\n\n"
                                 . $formatHotelsByStars($dbHotels) . "\n\n"
@@ -14112,19 +14593,19 @@ HTML;
                         $craftProposal = null;
                     }
                     // 3. If user asks "change activities" / "what activities do you have" WITHOUT naming an activity:
-                    elseif ($isAskingActivityChangeOrList && !preg_match('/\b(scuba|parasail|heritage|culture|north|tour)\b/i', $msgClean)) {
+                    elseif ($isAskingActivityChangeOrList && !($directMatch && in_array($directMatch['type'], ['activity', 'sightseeing'], true))) {
                         if ($wantsWaterSports) {
                             $reply = "Sure! Here are our Water Sports & Adventures:\n\n"
                                 . $formatActivitiesByType($dbAddons, 'water') . "\n\n"
-                                . "Which activity would you like to add or switch to? (e.g. *Scuba Diving* or *Parasailing*)";
+                                . "Which activity would you like to add or switch to? (e.g. " . $wgNamesOf('act') . ")";
                         } elseif ($wantsSightseeing) {
                             $reply = "Sure! Here are our Sightseeing & Heritage Tours:\n\n"
                                 . $formatActivitiesByType($dbAddons, 'sightseeing') . "\n\n"
-                                . "Which tour would you like to add or switch to? (e.g. *Goa Heritage & Culture Tour* or *North Goa Beach Sightseeing*)";
+                                . "Which tour would you like to add or switch to? (e.g. " . $wgNamesOf('sight') . ")";
                         } else {
                             $reply = "Sure! What kind of experiences would you like to add? Here are our available options by category:\n\n"
                                 . $formatActivitiesByType($dbAddons) . "\n\n"
-                                . "Reply with the activity you'd like (for example: *Parasailing*, *Scuba Diving*, or *Heritage Tour*), and I will update your trip plan!";
+                                . "Reply with the activity you'd like (for example: " . $wgNamesOf('allact') . "), and I will update your trip plan!";
                         }
                         // Hide the review card while user browses activities — show it again only after they pick one
                         $craftProposal = null;
@@ -14204,20 +14685,15 @@ HTML;
                                 }
                             }
                             if (!$matchedVehicle) {
-                                foreach ($dbCars as $c) {
-                                    $carSeats = intval(preg_replace('/\D/', '', $c['seating'] ?? '5')) ?: 5;
-                                    if ($carSeats >= $craftMemberCount) {
-                                        if (preg_match('/\b(suv|4x4|thar|creta|fortuner)\b/i', $msgClean) && stripos($c['category'] ?? '', 'suv') !== false) {
-                                            $matchedVehicle = $c;
-                                            break;
-                                        }
-                                        if (!$matchedVehicle) {
-                                            $matchedVehicle = $c;
-                                        }
-                                    }
-                                }
+                                $wgFit = array_values(array_filter($dbCars, function ($c) use ($wgSeats, $craftMemberCount) {
+                                    return $wgSeats($c) >= $craftMemberCount && floatval($c['price'] ?? 0) >= 500;
+                                }));
+                                usort($wgFit, function ($a, $b) { return floatval($a['price'] ?? 0) <=> floatval($b['price'] ?? 0); });
+                                $matchedVehicle = $wgFit[0] ?? null;
                                 if (!$matchedVehicle && !empty($dbCars)) {
-                                    $matchedVehicle = $dbCars[0];
+                                    $wgBig = $dbCars;
+                                    usort($wgBig, function ($a, $b) use ($wgSeats) { return $wgSeats($b) <=> $wgSeats($a); });
+                                    $matchedVehicle = $wgBig[0];
                                 }
                             }
                         }
@@ -14225,8 +14701,9 @@ HTML;
                         // 4. Match a real hotel from $dbHotels (Rule 2)
                         $matchedHotel = null;
                         if (!empty($dbHotels)) {
-                            // First check if a hotel is explicitly named
-                            foreach ($dbHotels as $h) {
+                            // First check if a hotel is explicitly named (the shared matcher also knows short names like "Taj")
+                            if ($directMatch && $directMatch['type'] === 'hotel') $matchedHotel = $directMatch['item'];
+                            foreach (($matchedHotel ? [] : $dbHotels) as $h) {
                                 if (preg_match('/\b' . preg_quote(strtolower($h['name']), '/') . '\b/i', $msgClean)) {
                                     $matchedHotel = $h;
                                     break;
@@ -14292,6 +14769,15 @@ HTML;
                                 }
                             }
 
+                            if ($directMatch && in_array($directMatch['type'], ['activity', 'sightseeing'], true)) $matchedActivities[] = $directMatch['item'];
+                            $wgSeenAct = [];
+                            $matchedActivities = array_values(array_filter($matchedActivities, function ($a) use (&$wgSeenAct) {
+                                $k = strval($a['id'] ?? '');
+                                if (isset($wgSeenAct[$k])) return false;
+                                $wgSeenAct[$k] = true;
+                                return true;
+                            }));
+
                             if ($isAddIntent && !empty($prevActivities)) {
                                 $existingIds = array_map(function($act) { return strval($act['id'] ?? ''); }, $prevActivities);
                                 $combined = $prevActivities;
@@ -14317,8 +14803,8 @@ HTML;
                         // 6. Build proposal structure
                         $vRate = floatval($matchedVehicle['price'] ?? 0);
                         $hRate = floatval($matchedHotel['price'] ?? 3500);
-                        $vTotal = $vRate * $craftDays;
-                        $hTotal = $hRate * $craftDays;
+                        $vTotal = $vRate * $craftNights;
+                        $hTotal = $hRate * $craftNights;
                         $actTotal = 0;
                         foreach ($matchedActivities as $act) {
                             $actTotal += floatval($act['price'] ?? 0) * $craftMemberCount;
@@ -14328,7 +14814,7 @@ HTML;
                         if ($matchedHotel) {
                             $matchedHotel['_nightPrice'] = $hRate;
                             $matchedHotel['_totalPrice'] = $hTotal;
-                            $matchedHotel['_nights'] = $craftDays;
+                            $matchedHotel['_nights'] = $craftNights;
                         }
 
                         $craftProposal = [
@@ -14336,7 +14822,7 @@ HTML;
                             'pickup_date' => $craftPickup,
                             'drop_date' => $craftDrop,
                             'days' => $craftDays,
-                            'nights' => $craftDays,
+                            'nights' => $craftNights,
                             'memberCount' => $craftMemberCount,
                             'vehicle' => $matchedVehicle,
                             'hotel' => $matchedHotel,
@@ -14364,7 +14850,7 @@ HTML;
                         } elseif ($isUpdatedVehicle) {
                             $reply = "🌴 **I've updated your trip plan with the {$matchedVehicle['name']}!**\n\n"
                                 . "• 👥 **Travellers:** {$craftMemberCount} " . ($craftMemberCount === 1 ? 'Adult' : 'Adults') . "\n"
-                                . "• 📅 **Dates:** {$pickupPretty} to {$dropPretty} ({$craftDays} Days)\n"
+                                . "• 📅 **Dates:** {$pickupPretty} to {$dropPretty} ({$craftDays} days / {$craftNights} nights)\n"
                                 . "• 🚗 **Ride:** {$matchedVehicle['name']} (₹" . number_format($vRate) . "/day)\n"
                                 . "• 🏨 **Stay:** {$matchedHotel['name']} (" . ($matchedHotel['stars'] ?? '4') . "★, ₹" . number_format($hRate) . "/night)\n"
                                 . "• 🎯 **Activities:** {$actString}\n\n"
@@ -14372,7 +14858,7 @@ HTML;
                         } elseif ($isUpdatedHotel) {
                             $reply = "🌴 **I've updated your stay to {$matchedHotel['name']}!**\n\n"
                                 . "• 👥 **Travellers:** {$craftMemberCount} " . ($craftMemberCount === 1 ? 'Adult' : 'Adults') . "\n"
-                                . "• 📅 **Dates:** {$pickupPretty} to {$dropPretty} ({$craftDays} Days)\n"
+                                . "• 📅 **Dates:** {$pickupPretty} to {$dropPretty} ({$craftDays} days / {$craftNights} nights)\n"
                                 . "• 🚗 **Ride:** {$matchedVehicle['name']} (₹" . number_format($vRate) . "/day)\n"
                                 . "• 🏨 **Stay:** {$matchedHotel['name']} (" . ($matchedHotel['stars'] ?? '4') . "★, ₹" . number_format($hRate) . "/night)\n"
                                 . "• 🎯 **Activities:** {$actString}\n\n"
@@ -14380,7 +14866,7 @@ HTML;
                         } elseif ($isUpdatedActivities) {
                             $reply = "🌴 **I've updated your activities!**\n\n"
                                 . "• 👥 **Travellers:** {$craftMemberCount} " . ($craftMemberCount === 1 ? 'Adult' : 'Adults') . "\n"
-                                . "• 📅 **Dates:** {$pickupPretty} to {$dropPretty} ({$craftDays} Days)\n"
+                                . "• 📅 **Dates:** {$pickupPretty} to {$dropPretty} ({$craftDays} days / {$craftNights} nights)\n"
                                 . "• 🚗 **Ride:** {$matchedVehicle['name']} (₹" . number_format($vRate) . "/day)\n"
                                 . "• 🏨 **Stay:** {$matchedHotel['name']} (" . ($matchedHotel['stars'] ?? '4') . "★, ₹" . number_format($hRate) . "/night)\n"
                                 . "• 🎯 **Activities:** {$actString}\n\n"
@@ -14388,7 +14874,7 @@ HTML;
                         } else {
                             $reply = $derivedPrefix . "🌴 **I've prepared your custom Goa Trip Plan!**\n\n"
                                 . "• 👥 **Travellers:** {$craftMemberCount} " . ($craftMemberCount === 1 ? 'Adult' : 'Adults') . "\n"
-                                . "• 📅 **Dates:** {$pickupPretty} to {$dropPretty} ({$craftDays} Days)\n"
+                                . "• 📅 **Dates:** {$pickupPretty} to {$dropPretty} ({$craftDays} days / {$craftNights} nights)\n"
                                 . "• 🚗 **Ride:** {$matchedVehicle['name']} (₹" . number_format($vRate) . "/day)\n"
                                 . "• 🏨 **Stay:** {$matchedHotel['name']} (" . ($matchedHotel['stars'] ?? '4') . "★, ₹" . number_format($hRate) . "/night)\n"
                                 . "• 🎯 **Activities:** {$actString}\n\n"
@@ -14396,6 +14882,196 @@ HTML;
                         }
                     }
                 }
+            }
+
+            // ─────────────────────────────────────────────────────────────────
+            // SERVICES & COMMON QUESTIONS: answered from real data before the generic flows
+            // ─────────────────────────────────────────────────────────────────
+            $wgFocus = $directMatch ?: ($activeItem ? ['item' => $activeItem, 'type' => $activeType] : null);
+            $wgFocusItem = $wgFocus['item'] ?? null;
+            $wgFocusType = $wgFocus['type'] ?? null;
+            $wgFocusName = $wgFocusItem ? $wgClean($wgFocusItem['title'] ?? ($wgFocusItem['name'] ?? ''), 80) : '';
+            $wgIsVehicle = $wgFocusItem && in_array($wgFocusType, ['car', 'bike'], true);
+            $wgContactText = "📞 **Talk to the WOW GOA team**\n• Phone / WhatsApp: **+91 76765 73476**\n• Email: **support@wowgoa.in**\n👉 [Chat on WhatsApp](https://wa.me/917676573476)";
+            $wgServiceChips = ['🚗 Self-drive cars', '🚕 Book a taxi', '🏨 Hotels', '🌴 Trip packages', '🤿 Activities', '🧭 Hire a guide'];
+            $wgServicesText = "Here's everything you can book with WOW GOA 🌴\n\n• 🚗 **Self-drive cars** and 🛵 **bikes & scooters**\n• 🚕 **Taxis & airport cabs** (with a driver)\n• 🏨 **Hotels & resorts**\n• 🌴 **Trip packages**\n• 🤿 **Sightseeing & activities**\n• ✈️ **Flights**\n• 🧭 **Local tour guides**\n• 🛂 **Visa assistance**\n• ✨ **Craft My Trip** (build your own trip)\n\nWhich one would you like to explore?";
+            $wgCapText = "I'm **Luzia**, WOW GOA's travel assistant 🌴 I can:\n• Show real prices and details for cars, bikes, hotels, packages, activities and tour guides\n• Work out the total for your dates (including GST and fees)\n• Answer questions about documents, deposits, fuel, payment and cancellation\n• Plan a full trip with you (**Craft My Trip**)\n• Point you to Taxis & Cabs, Flights and Visa assistance\n\nWhat would you like help with?";
+            $wgFeesText = "🧾 **Taxes & fees added at checkout**\n• Cars & bikes: 18% GST + ₹250 admin / delivery fee (a driver, if added, has no GST)\n• Hotels: 18% GST + ₹250 platform fee\n• Activities: 5% GST\n• Packages, flights & tour guides: the final price is shown before you pay";
+            $wgCarAge = $wgMostCommon($dbCars, 'min_age');
+            $wgBikeAge = $wgMostCommon($dbBikes, 'min_age');
+            $wgDocsText = "📄 **Documents for self-drive rentals**\n• **Driving licence**: needed for every self-drive car or bike (you enter the licence number when you book)\n• **Date of birth**: asked at booking\n• **Minimum age:** " . ($wgCarAge !== '' ? intval($wgCarAge) : 18) . "+ for cars, " . ($wgBikeAge !== '' ? intval($wgBikeAge) : 18) . "+ for bikes & scooters\n• Booking a car **with a driver**? No licence is needed.";
+            $wgMealLabel = ['EP' => 'Room only', 'CP' => 'With breakfast', 'MAP' => 'Breakfast + dinner', 'AP' => 'All meals'];
+            // Booking summary text (same numbers as the booking card)
+            $wgPreviewText = function ($bp, $type, $name, $page, $emoji) use ($wgMoney, $wgMealLabel) {
+                $fmt = function ($d) { return date('D, j M Y', strtotime($d)); };
+                $total = $wgMoney($bp['estimated_total'] ?? 0);
+                if ($type === 'hotel') {
+                    $n = intval($bp['days'] ?? 1);
+                    $mealCode = strtoupper((string)strtok((string)($bp['meal_plan'] ?? 'EP'), ' -'));
+                    $meal = $wgMealLabel[$mealCode] ?? 'Room only';
+                    $ad = intval($bp['adults'] ?? 2);
+                    $ch = intval($bp['children'] ?? 0);
+                    $rooms = intval($bp['num_rooms'] ?? 1);
+                    return "🏨 **{$name}**\n📅 " . $fmt($bp['pickup_date']) . " → " . $fmt($bp['drop_date']) . " ({$n} night" . ($n === 1 ? '' : 's') . ")\n🛏️ " . ($bp['room_type_name'] ?? 'Room') . " · {$meal} · {$rooms} room" . ($rooms === 1 ? '' : 's') . ", {$ad} adult" . ($ad === 1 ? '' : 's') . ($ch > 0 ? ", {$ch} child" . ($ch === 1 ? '' : 'ren') : '') . "\n\n"
+                        . "Room charges: " . $wgMoney($bp['subtotal'] ?? 0) . "\nGST (18%): " . $wgMoney($bp['gst'] ?? 0) . "\nPlatform fee: " . $wgMoney($bp['fee'] ?? 0) . "\n💰 **Total: {$total}**\n\n"
+                        . (!empty($bp['advance_note']) ? $bp['advance_note'] . "\n" : '') . "Other rooms and meal plans (with breakfast etc.) are on the hotel page.\n\n👉 **[Confirm & Book {$name} →]({$page})**";
+                }
+                if ($type === 'activity' || $type === 'sightseeing') {
+                    $g = intval($bp['guests'] ?? 1);
+                    return "🤿 **{$name}**\n📅 " . $fmt($bp['pickup_date']) . "\n👥 {$g} " . ($g === 1 ? 'person' : 'people') . " × " . $wgMoney($bp['price_per_day'] ?? 0) . " = " . $wgMoney($bp['subtotal'] ?? 0) . "\nGST (5%): " . $wgMoney($bp['gst'] ?? 0) . "\n💰 **Total: {$total}**\nPaid in full at checkout.\n\n👉 **[Confirm & Book {$name} →]({$page})**";
+                }
+                $d = intval($bp['days'] ?? 1);
+                $drv = floatval($bp['driver_charge'] ?? 0);
+                $drvType = (string)($bp['driver_service_type'] ?? '');
+                $drvLabel = $drvType === 'FULL' ? 'Driver, full day × ' . intval($bp['driver_days'] ?? 1) : 'Driver, airport ' . ($drvType === 'DROP' ? 'drop' : 'pickup');
+                return "{$emoji} **{$name}**\n📅 " . $fmt($bp['pickup_date']) . " → " . $fmt($bp['drop_date']) . " ({$d} rental day" . ($d === 1 ? '' : 's') . ")\n\n"
+                    . $wgMoney($bp['price_per_day'] ?? 0) . "/day × {$d} = " . $wgMoney($bp['subtotal'] ?? 0) . "\nGST (18%): " . $wgMoney($bp['gst'] ?? 0) . "\nDelivery / admin fee: " . $wgMoney($bp['fee'] ?? 250) . "\n"
+                    . ($drv > 0 ? "{$drvLabel}: " . $wgMoney($drv) . "\n" : '')
+                    . "💰 **Total: {$total}**\n\n" . (!empty($bp['advance_note']) ? $bp['advance_note'] . "\n" : '') . "Wallet or loyalty discounts, if you have any, are applied at checkout.\n\n👉 **[Confirm & Book →]({$page})**";
+            };
+
+            $wgSpecial = '';
+            $wgAsks = preg_match('/\?|\b(what|which|how|do|does|is|are|can|need|needed|require|required|any|tell|explain|policy|rules?)\b/i', $msgClean) === 1;
+            if (!preg_match('/\b[6-9]\d{9}\b/', $latestUserMsg) && !preg_match('/\d{6,}/', $msgClean)) {
+                if ($wgService === 'taxi') {
+                    $wgSpecial = "🚕 **Taxis & Airport Cabs**\nNeed a ride with a driver? Book an airport transfer (Mopa GOX / Dabolim GOI) or a cab in Goa on our Taxis & Cabs page: just enter your pickup point, drop place and date.\n👉 **[Book a Taxi →](/cabs)**\n\nPrefer a car of your own with a driver? Add a driver to any self-drive car: **₹400** for an airport pickup or drop, or **₹800 per day** for a full-day driver.";
+                    $chips = ['🚗 Self-drive cars', '🏨 Hotels', '📞 Contact us'];
+                    $activeStage = 'idle';
+                } elseif ($wgService === 'guide') {
+                    $wgArea = null;
+                    foreach ($dbGuides as $wgG) {
+                        foreach ((json_decode((string)($wgG['service_areas'] ?? ''), true) ?: []) as $wgAr) {
+                            if (is_string($wgAr) && $wgAr !== '' && stripos($msgClean, strtolower($wgAr)) !== false) { $wgArea = $wgAr; break 2; }
+                        }
+                    }
+                    $wgGl = array_values(array_filter($dbGuides, function ($g) use ($wgArea) {
+                        return !$wgArea || in_array($wgArea, (json_decode((string)($g['service_areas'] ?? ''), true) ?: []), true);
+                    }));
+                    usort($wgGl, function ($a, $b) { return intval($b['experience_years'] ?? 0) <=> intval($a['experience_years'] ?? 0); });
+                    $wgGLines = [];
+                    foreach (array_slice($wgGl, 0, 5) as $wgG) {
+                        $wgLangs = implode(', ', array_slice(json_decode((string)($wgG['languages'] ?? ''), true) ?: [], 0, 4));
+                        $wgAreas = implode(', ', array_slice(json_decode((string)($wgG['service_areas'] ?? ''), true) ?: [], 0, 4));
+                        $wgPr = array_filter([
+                            intval($wgG['price_hourly'] ?? 0) > 0 ? $wgMoney($wgG['price_hourly']) . '/hour' : '',
+                            intval($wgG['price_half_day'] ?? 0) > 0 ? $wgMoney($wgG['price_half_day']) . ' half day' : '',
+                            intval($wgG['price_full_day'] ?? 0) > 0 ? $wgMoney($wgG['price_full_day']) . ' full day' : '',
+                        ]);
+                        $wgExp = intval($wgG['experience_years'] ?? 0);
+                        $wgGLines[] = '• **' . $wgClean(($wgG['display_name'] ?? '') !== '' ? $wgG['display_name'] : 'Guide', 40) . '**' . ($wgExp ? ' — ' . $wgExp . ' yr' . ($wgExp > 1 ? 's' : '') . ' experience' : '') . ($wgLangs ? ' · ' . $wgClean($wgLangs, 60) : '') . ($wgAreas ? ' · ' . $wgClean($wgAreas, 80) : '') . ($wgPr ? "\n   " . implode(' · ', $wgPr) : '');
+                    }
+                    $wgSpecial = "🧭 **Hire a Local Tour Guide**\nBook a verified local guide by the hour, half day or full day. You pay WOW GOA securely, chat with your guide in the app, and get their phone number shortly before the tour.\n\n"
+                        . ($wgGLines ? '**Guides available' . ($wgArea ? ' for ' . $wgClean($wgArea, 40) : '') . ":**\n" . implode("\n", $wgGLines) . "\n\nThe final price is shown before you pay.\n" : '')
+                        . "👉 **[Hire a Guide →](/hire-guide)**";
+                    $activeStage = 'idle';
+                } elseif ($wgService === 'visa') {
+                    $wgSpecial = "🛂 **Tourist Visa Assistance**\nComing to Goa from abroad? Apply on our Visa page: fill in your travel and passport details and upload your documents (PDF, JPG or PNG). Our team reviews your application and contacts you by email.\n👉 **[Apply for a Visa →](/visa)**\n\nIndian citizens don't need a visa to visit Goa.";
+                    $activeStage = 'idle';
+                } elseif (preg_match('/\b(contact|customer\s*care|customer\s*support|support\s*(?:team|number)|helpline|phone\s*number|mobile\s*number|call\s+you|whats\s*app|e-?mail|talk\s+to\s+(?:a\s+|an\s+)?(?:human|person|agent|someone|somebody|team|executive)|speak\s+to\s+(?:a\s+|an\s+)?(?:human|person|agent|someone))\b/i', $msgClean)) {
+                    $wgSpecial = $wgContactText;
+                } elseif (!$genericCategorySwitch && !$directMatch && preg_match('/\b(what\s+can\s+you\s+do|what\s+are\s+your\s+capabilities|how\s+can\s+you\s+help(?:\s+me)?|how\s+do\s+you\s+work)\b/i', $msgClean)) {
+                    $wgSpecial = $wgCapText;
+                    $chips = $wgServiceChips;
+                } elseif (!$genericCategorySwitch && !$directMatch && preg_match('/\b(what\s+(?:all\s+)?(?:services?|options?)|what\s+(?:all\s+)?do\s+you\s+(?:offer|provide|have|do)|services?\s+(?:offered|provided|available|do\s+you)|your\s+services|which\s+services|list\s+of\s+services|all\s+services)\b/i', $msgClean)) {
+                    $wgSpecial = $wgServicesText;
+                    $chips = $wgServiceChips;
+                } elseif ($wgAsks && preg_match('/\b(documents?|docs|paperwork|licen[cs]es?|dl|id\s*proofs?|aadha?ar|minimum\s+age|age\s+limit|how\s+old|what\s+age)\b/i', $msgClean)) {
+                    $wgSpecial = $wgDocsText;
+                    if ($wgIsVehicle && !empty($wgFocusItem['min_age'])) $wgSpecial .= "\n• For the **{$wgFocusName}**: age " . intval($wgFocusItem['min_age']) . "+";
+                } elseif (preg_match('/\b(security\s+)?deposits?\b/i', $msgClean)) {
+                    if ($wgIsVehicle) {
+                        $wgDep = floatval($wgFocusItem['security_deposit'] ?? 0);
+                        $wgSpecial = $wgDep > 0 ? "🔐 The **{$wgFocusName}** has a **refundable security deposit of " . $wgMoney($wgDep) . "**." : "🔐 No security deposit is listed for the **{$wgFocusName}**.";
+                    } else {
+                        $wgCr = $wgRange($dbCars, 'security_deposit');
+                        $wgBr = $wgRange($dbBikes, 'security_deposit');
+                        $wgSpecial = "🔐 **Refundable security deposit** (self-drive vehicles)\n" . ($wgCr ? "• Cars: {$wgCr}\n" : '') . ($wgBr ? "• Bikes & scooters: {$wgBr}\n" : '') . "The exact amount is shown on each vehicle's page.";
+                    }
+                } elseif (preg_match('/\b(fuel|km\s*limits?|kms?\s+limits?|kilomet\w*|mileage|unlimited\s+kms?|(?:petrol|diesel)\s+(?:included|charges?|cost|policy))\b/i', $msgClean)) {
+                    $wgSrc = $wgIsVehicle ? [$wgFocusItem] : array_merge($dbCars, $dbBikes);
+                    $wgFuel = $wgMostCommon($wgSrc, 'fuel_policy');
+                    $wgKm = $wgMostCommon($wgSrc, 'km_limit');
+                    $wgFuelText = $wgFuel === '' ? 'shown on the vehicle page' : (stripos($wgFuel, 'same') !== false ? $wgClean($wgFuel, 40) . ': fuel is not included; return the vehicle with the same fuel level you got it with' : $wgClean($wgFuel, 60));
+                    $wgSpecial = "⛽ **Fuel & kilometres** " . ($wgIsVehicle ? "for the **{$wgFocusName}**" : 'for self-drive cars & bikes') . "\n• Fuel policy: {$wgFuelText}\n• Km limit: " . ($wgKm !== '' ? $wgClean($wgKm, 40) : 'shown on the vehicle page');
+                } elseif (preg_match('/\b(cancel\w*|refunds?|money\s+back)\b/i', $msgClean)) {
+                    $wgTypeMap = ['car' => 'car', 'bike' => 'bike', 'hotel' => 'hotel', 'activity' => 'activity', 'sightseeing' => 'activity', 'package' => 'package'];
+                    if ($wgFocusItem && isset($wgTypeMap[$wgFocusType])) {
+                        $wgRules = ($wgFocusType === 'package' && trim((string)($wgFocusItem['cancellation_policy'] ?? '')) !== '')
+                            ? [$wgClean($wgFocusItem['cancellation_policy'], 400)]
+                            : $wgCancelLines($wgFocusItem['vendor_id'] ?? '', $wgTypeMap[$wgFocusType]);
+                        $wgSpecial = "↩️ **Cancellation & refund: {$wgFocusName}**\n• " . implode("\n• ", $wgRules) . "\n\nAny platform / delivery fee is not refundable. You can cancel from 👉 [My Bookings](/customer); the refund is worked out with these rules.";
+                    } else {
+                        $wgSpecial = "↩️ **Cancellation & refunds**\nStandard rules (each item's own rules are shown on its page and in your voucher):\n• " . implode("\n• ", $wgDefaultCancel) . "\n\nAny platform / delivery fee is not refundable. You can cancel from 👉 [My Bookings](/customer); the refund is worked out with these rules. Tour guide bookings have their own rules in My Guide Bookings.";
+                    }
+                } elseif (preg_match('/\b(advance|token\s+(?:amount|money)|part\s*-?\s*payment|partial\s+payment|pay\s+later|pay\s+(?:at|on)\s+(?:pickup|check\s*-?\s*in|arrival|the\s+hotel|delivery)|balance\s+(?:amount|payment)|how\s+(?:do|can|to)\s+i\s+pay|how\s+to\s+pay|payment\s+(?:options?|methods?|modes?|policy|terms)|full\s+payment|pay\s+in\s+full)\b/i', $msgClean)) {
+                    if ($wgFocusItem && $wgFocusType === 'package') {
+                        $wgSpecial = "💳 **Payment: {$wgFocusName}**\nPay **" . $wgPct(floatval($wgFocusItem['advance_percentage'] ?? 0) ?: 25) . "% advance** to reserve; the rest is shown at checkout.";
+                    } elseif ($wgFocusItem && in_array($wgFocusType, ['car', 'bike', 'hotel'], true)) {
+                        $wgSpecial = "💳 **Payment: {$wgFocusName}**\n" . $wgAdvanceText($wgFocusItem['vendor_id'] ?? '') . "\nThe exact amounts are shown at checkout.";
+                    } elseif ($wgFocusItem && in_array($wgFocusType, ['activity', 'sightseeing'], true)) {
+                        $wgSpecial = "💳 **Payment: {$wgFocusName}**\nActivities are paid in full at checkout (price + 5% GST).";
+                    } else {
+                        $wgPcts = [];
+                        foreach (array_merge($dbCars, $dbBikes, $dbHotels) as $wgR) {
+                            $wgH = $wgHoldFor($wgR['vendor_id'] ?? '');
+                            if ($wgH && intval($wgH['allow_hold_booking'] ?? 1) !== 0 && ($wgH['hold_type'] ?? 'percentage') !== 'fixed') {
+                                $wgK = $wgPct($wgH['hold_value'] ?? 20);
+                                $wgPcts[$wgK] = ($wgPcts[$wgK] ?? 0) + 1;
+                            }
+                        }
+                        arsort($wgPcts);
+                        $wgPList = array_map('strval', array_keys($wgPcts));
+                        $wgHoldLine = $wgPList ? 'usually **' . $wgPList[0] . '%**' . (count($wgPList) > 1 ? ', ' . implode('% / ', array_slice($wgPList, 1)) . '% for some' : '') : 'shown at checkout';
+                        $wgPkgP = array_values(array_unique(array_map(function ($p) use ($wgPct) { return $wgPct(floatval($p['advance_percentage'] ?? 0) ?: 25); }, $dbPackages)));
+                        sort($wgPkgP, SORT_NUMERIC);
+                        $wgPkgLine = $wgPkgP ? (count($wgPkgP) > 1 ? reset($wgPkgP) . '–' . end($wgPkgP) . '%' : $wgPkgP[0] . '%') : '';
+                        $wgSpecial = "💳 **How payment works**\n• Cars, bikes & hotels: pay in full, or pay an advance to hold the booking ({$wgHoldLine}). The rest is usually due at pickup / check-in; the exact amount and due date are shown at checkout.\n" . ($wgPkgLine ? "• Trip packages: {$wgPkgLine} advance to reserve\n" : '') . "• Activities: paid in full at checkout\n• Tour guides: paid in full to WOW GOA once the guide accepts\n\n" . $wgFeesText;
+                    }
+                } elseif (preg_match('/\b(upi|bank\s+transfer|neft|imps|rtgs|credit\s+cards?|debit\s+cards?|cash|g\s*pay|google\s+pay|phone\s*pe|paytm|net\s*banking|payment\s+link)\b/i', $msgClean)) {
+                    $wgSpecial = "💳 **Ways to pay**\nYou pay online at checkout; the payment options available for your booking are shown there.\nWant to pay another way (for example a bank transfer)? Our team can help: 📞 **+91 76765 73476** · ✉️ **support@wowgoa.in**";
+                } elseif (preg_match('/\b(gst|tax|taxes|hidden\s+(?:charges?|costs?|fees?)|extra\s+(?:charges?|fees?|costs?)|convenience\s+fees?|platform\s+fees?|delivery\s+(?:fees?|charges?)|service\s+(?:charges?|fees?)|any\s+charges)\b/i', $msgClean)) {
+                    $wgSpecial = $wgFeesText;
+                } elseif (preg_match('/\b(deliver\w*|doorstep|home\s+delivery|where\s+(?:do|can|will)\s+i\s+(?:collect|get|pick)|pick\s*-?\s*up\s+(?:point|location|place))\b/i', $msgClean) && ($wgIsVehicle || !$wgFocusItem || preg_match('/\b(cars?|bikes?|scooters?|vehicles?)\b/i', $msgClean))) {
+                    $wgSrc = $wgIsVehicle ? [$wgFocusItem] : array_merge($dbCars, $dbBikes);
+                    $wgOpts = $wgMostCommon($wgSrc, 'delivery_options');
+                    $wgSpecial = "🚚 **Vehicle delivery & pickup**" . ($wgIsVehicle ? ": {$wgFocusName}" : '') . "\n• Options: " . ($wgOpts !== '' ? $wgClean($wgOpts, 140) : 'shown on the vehicle page') . "\n• A ₹250 admin / delivery fee is added at checkout.";
+                } elseif (preg_match('/\b(breakfast|meals?|meal\s+plans?|food\s+included|dinner\s+included|all\s+inclusive)\b/i', $msgClean)) {
+                    if ($wgFocusItem && $wgFocusType === 'package') {
+                        $wgFood = $wgClean($wgFocusItem['food_included'] ?? '', 120);
+                        $wgSpecial = "🍽️ **Meals: {$wgFocusName}**\n• " . ($wgFood !== '' ? $wgFood : 'Meal details are on the package page.');
+                    } elseif ($wgFocusItem && $wgFocusType === 'hotel') {
+                        $wgSpecial = "🍽️ **Meal plans: {$wgFocusName}**\nYou choose the meal plan on the hotel page; the price changes with it:\n" . $wgMealPlansText($wgFocusItem);
+                        if (stripos((string)($wgFocusItem['amenities'] ?? ''), 'breakfast') !== false) $wgSpecial .= "\n\nThe hotel's amenities mention breakfast, but what you pay depends on the meal plan you pick.";
+                    } else {
+                        $wgSpecial = "🍽️ **Meals at hotels**\nYou choose the meal plan on each hotel's page: Room only, With breakfast, Breakfast + dinner, or All meals. The price changes with the plan (for most hotels: breakfast +₹500, breakfast + dinner +₹1,400, all meals +₹2,200 per night).";
+                    }
+                } elseif (preg_match('/\b(check\s*-?\s*in|check\s*-?\s*out)\s+(?:time|timing|timings)\b|\bwhat\s+time\b.*\bcheck\s*-?\s*(?:in|out)\b|\b(?:early|late)\s+check\s*-?\s*(?:in|out)\b/i', $msgClean)) {
+                    $wgIsHotel = $wgFocusItem && $wgFocusType === 'hotel';
+                    $wgHsrc = $wgIsHotel ? [$wgFocusItem] : $dbHotels;
+                    $wgIn = $wgMostCommon($wgHsrc, 'checkin_time');
+                    $wgOut = $wgMostCommon($wgHsrc, 'checkout_time');
+                    $wgSpecial = "🕑 **Check-in & check-out" . ($wgIsHotel ? ": {$wgFocusName}" : ' (most hotels)') . "**\n• Check-in from " . ($wgIn !== '' ? $wgTime($wgIn) : '—') . "\n• Check-out by " . ($wgOut !== '' ? $wgTime($wgOut) : '—') . "\nFor early check-in or late check-out, ask our team: +91 76765 73476.";
+                } elseif ($activeItem && preg_match('/\b(change|modify|update|different|other|new)\s+(?:the\s+|my\s+)?dates?\b/i', $msgClean)) {
+                    $wgSpecial = "Sure! 📅 Send me the new dates for **" . $wgClean($activeItem['title'] ?? ($activeItem['name'] ?? ''), 80) . "** (for example *{$wgSampleRange}*).";
+                    $activeStage = 'awaiting_dates';
+                }
+            }
+            if ($wgSpecial === '' && !empty($bookingPreview) && in_array($activeType, ['car', 'bike'], true) && preg_match('/\b(dob|d\.o\.b|date\s+of\s+birth|born|licen[cs]e|dl)\b/i', $msgClean)) {
+                $wgGot = array_values(array_filter([!empty($bookingPreview['dob']) ? 'date of birth' : '', !empty($bookingPreview['license']) ? 'driving licence' : '']));
+                $wgPage = $activeType === 'bike' ? "/bikes?id={$activeItem['id']}&type=bike" : "/cars?id={$activeItem['id']}&type=car";
+                $wgSpecial = "✅ Thanks, I've noted your " . ($wgGot ? implode(' and ', $wgGot) : 'details') . ".\n\n"
+                    . $wgPreviewText($bookingPreview, $activeType, $wgClean($activeItem['name'] ?? 'Vehicle', 80), $wgPage, $activeType === 'bike' ? '🏍️' : '🚗');
+                $activeStage = 'ready_to_confirm';
+            }
+            if ($wgSpecial !== '') {
+                if ($isCraftMode) {
+                    $wgSpecial .= "\n\n🌴 To continue your trip plan, just reply with your trip dates or number of travellers.";
+                    $craftProposal = null;
+                }
+                $reply = $wgSpecial;
+            } elseif (!$reply && $wgPastDateReply !== '') {
+                $reply = $wgPastDateReply;
+                $activeStage = 'awaiting_dates';
             }
 
             // ─────────────────────────────────────────────────────────────────
@@ -14445,13 +15121,16 @@ HTML;
 
             // ── INTERCEPTOR 1: List bikes (no specific bike mentioned, no booking) ──
             if (!$reply && $isAskingBikeList && !$directMatch) {
-                $bikeList = !empty($dbBikes) ? $formatBikesCategoryWise($dbBikes)
-                    : "🛵 Scooter\n  • Honda Activa 6G — ₹450/day · 110cc · All Goa\n🏍️ Classic Cruiser\n  • Royal Enfield Classic 350 — ₹800/day · 350cc · Calangute / Baga\n🏎️ Sports\n  • Yamaha FZ-S V3 — ₹700/day · 150cc · Panaji / North Goa\n🧭 Adventure\n  • Royal Enfield Himalayan 450 — ₹1,100/day · 450cc · Airport / North Goa";
-
-                $reply = "🛵 **Here are our Bikes & Scooters available in Goa:**\n\n" . $bikeList
-                    . "\n\n🛡️ All rentals include **2 sanitized helmets** & a valid commercial road permit."
-                    . "\n📋 Requirements: Valid 2-wheeler driving license, 18+ years."
-                    . "\n\nWhich bike would you like to rent? Reply with the bike name and I will show you full details!";
+                if (empty($dbBikes)) {
+                    $reply = "🛵 See all our bikes and scooters here: 👉 **[Browse Bikes →](/bikes)**";
+                } else {
+                    [$wgBikeRows, $wgBikeNote] = $wgFilterBikes($msgClean);
+                    $cards = $wgCardsFor($wgBikeRows, 'bike');
+                    $cardsMore = $wgMore2('bike');
+                    $reply = "🛵 **" . count($wgBikeRows) . " bikes & scooters for rent in Goa{$wgBikeNote}** 👇\n\n" . $wgBikeFacts()
+                        . "\n\nTap a bike to see its photos, or tell me its name and your dates.";
+                    $chips = $wgNamesFor($wgBikeRows);
+                }
             }
 
             // ── INTERCEPTOR 2: Direct item match + booking intent
@@ -14460,53 +15139,19 @@ HTML;
             if (!$reply && $directMatch && $isBookingIntent) {
                 $dItem = $directMatch['item'];
                 $dType = $directMatch['type'];
-                $dName = $dItem['name'] ?? ($dItem['title'] ?? 'Item');
-                $dPrice = number_format(floatval($dItem['price']));
-
+                $dName = $wgClean($dItem['name'] ?? ($dItem['title'] ?? 'Item'), 80);
+                $activeStage = 'item_selected';
+                $cards = [$wgCard($dItem, $dType)];
                 if ($dType === 'bike') {
-                    $dCat    = $dItem['category'] ?? 'Scooter / Bike';
-                    $dEngine = !empty($dItem['engine']) ? $dItem['engine'] : '—';
-                    $activeStage = 'item_selected';
-                    $reply = "🏍️ **{$dName}**\n"
-                        . "₹{$dPrice} / day\n\n"
-                        . "• **Category:** {$dCat}\n"
-                        . "• **Engine:** {$dEngine}\n"
-                        . "• **Inclusions:** 2 Sanitized Helmets & Commercial Permit\n\n"
-                        . "👉 **[Book {$dName} →](/bikes?id={$dItem['id']}&type=bike)**\n\n"
-                        . "💬 **[Get Price for My Dates](#get-price)**";
+                    $reply = $wgBikeDetail($dItem) . "\n\n👉 **[Book {$dName} →](/bikes?id={$dItem['id']}&type=bike)**\n\n💬 **[Get Price for My Dates](#get-price)**";
                 } elseif ($dType === 'car') {
-                    $dTrans  = $dItem['transmission'] ?? 'Automatic';
-                    $dSeats  = $dItem['seating'] ?? '5 Seater';
-                    $dFuel   = $dItem['fuel'] ?? 'Petrol';
-                    $activeStage = 'item_selected';
-                    $reply = "🚗 **{$dName}**\n"
-                        . "₹{$dPrice} / day\n\n"
-                        . "• **Transmission:** {$dTrans} • **Seating:** {$dSeats} • **Fuel:** {$dFuel}\n"
-                        . "• **Inclusions:** Free doorstep delivery across Goa, 24/7 on-road support\n\n"
-                        . "👉 **[Book {$dName} →](/cars?id={$dItem['id']}&type=car)**\n\n"
-                        . "💬 **[Get Price for My Dates](#get-price)**";
+                    $reply = $wgCarDetail($dItem) . "\n\n👉 **[Book {$dName} →](/cars?id={$dItem['id']}&type=car)**\n\n💬 **[Get Price for My Dates](#get-price)**";
                 } elseif ($dType === 'hotel') {
-                    $dStars = $dItem['stars'] ?? '4';
-                    $dLoc   = $dItem['location'] ?? 'Goa Beachfront';
-                    $activeStage = 'item_selected';
-                    $reply = "🏨 **{$dName}** ({$dStars}★) is available! Here are the details:\n\n"
-                        . "• **Rating:** {$dStars}★\n"
-                        . "• **Location:** {$dLoc}\n"
-                        . "• **Starting from:** ₹{$dPrice}/night\n"
-                        . "• **Inclusions:** Daily buffet breakfast, pool access, free Wi-Fi\n\n"
-                        . "To book, head to our Hotels page and select your check-in dates:\n"
-                        . "👉 **[Book {$dName} →](/hotels?id={$dItem['id']}&type=hotel)**\n\n"
-                        . "Or tell me your **check-in & check-out dates** — I'll prepare your Booking Summary right here!";
+                    $reply = $wgHotelDetail($dItem) . "\n\n👉 **[Book {$dName} →](/hotels?id={$dItem['id']}&type=hotel)**\n\nOr tell me your **check-in and check-out dates** (for example *{$wgSampleRange}*) and I'll prepare the booking summary here.";
+                } elseif ($dType === 'package') {
+                    $reply = $wgPackageDetail($dItem) . "\n\n👉 **[Book {$dName} →](/packages?id={$dItem['id']})**\nPick your travel date and number of travellers on the package page.";
                 } elseif ($dType === 'activity' || $dType === 'sightseeing') {
-                    $dLoc = $dItem['location'] ?? 'Goa';
-                    $dDur = $dItem['duration'] ?? '3-4 Hours';
-                    $activeStage = 'item_selected';
-                    $reply = "🤿 **{$dName}** is available! Here are the details:\n\n"
-                        . "• **Price:** ₹{$dPrice}/person\n"
-                        . "• **Location:** {$dLoc}\n"
-                        . "• **Duration:** {$dDur}\n\n"
-                        . "👉 **[Book {$dName} →](/activities?id={$dItem['id']}&type=activity)**\n\n"
-                        . "What date would you like to reserve this experience? Tell me the date and number of guests!";
+                    $reply = $wgActivityDetail($dItem) . "\n\n👉 **[Book {$dName} →](/activities?id={$dItem['id']}&type=activity)**\n\nWhat date would you like, and for how many people? (for example *{$wgSampleDate} for 2 people*)";
                 }
             }
 
@@ -14521,49 +15166,47 @@ HTML;
                 $ctxItemName = $incomingContext['active_item_name'] ?? null;
 
                 if ($ctxItemId && $ctxItemType && $ctxItemName) {
-                    $ctxEmoji = $ctxItemType === 'bike' ? '🏍️' : ($ctxItemType === 'car' ? '🚗' : ($ctxItemType === 'hotel' ? '🏨' : '🤿'));
-                    $ctxPage  = in_array($ctxItemType, ['bike']) ? "/bikes?id={$ctxItemId}&type=bike" : (in_array($ctxItemType, ['car']) ? "/cars?id={$ctxItemId}&type=car" : ($ctxItemType === 'hotel' ? "/hotels?id={$ctxItemId}&type=hotel" : "/activities?id={$ctxItemId}&type=activity"));
+                    $ctxEmoji = $ctxItemType === 'bike' ? '🏍️' : ($ctxItemType === 'car' ? '🚗' : ($ctxItemType === 'hotel' ? '🏨' : ($ctxItemType === 'package' ? '🌴' : '🤿')));
+                    $ctxPage  = $ctxItemType === 'bike' ? "/bikes?id={$ctxItemId}&type=bike" : ($ctxItemType === 'car' ? "/cars?id={$ctxItemId}&type=car" : ($ctxItemType === 'hotel' ? "/hotels?id={$ctxItemId}&type=hotel" : ($ctxItemType === 'package' ? "/packages?id={$ctxItemId}" : "/activities?id={$ctxItemId}&type=activity")));
                     $activeStage = 'item_selected';
 
                     if ($ctxItemType === 'bike' || $ctxItemType === 'car') {
-                        $priceStr = isset($activeItem['price']) ? "₹" . number_format(floatval($activeItem['price'])) . " / day\n\n" : "";
-                        $reply = "{$ctxEmoji} **{$ctxItemName}**\n"
-                            . $priceStr
-                            . "👉 **[Book {$ctxItemName} →]({$ctxPage})**\n\n"
-                            . "💬 **[Get Price for My Dates](#get-price)**";
+                        $priceStr = isset($activeItem['price']) ? $wgMoney($activeItem['price']) . " / day\n\n" : "";
+                        $reply = "{$ctxEmoji} **{$ctxItemName}**\n" . $priceStr . "👉 **[Book {$ctxItemName} →]({$ctxPage})**\n\n💬 **[Get Price for My Dates](#get-price)**";
                     } elseif ($ctxItemType === 'hotel') {
                         $activeStage = 'awaiting_dates';
-                        $reply = "Great choice! 🏨 Let's book **{$ctxItemName}**!\n\n"
-                            . "To complete your booking, just tell me:\n"
-                            . "• 📅 **Check-in & Check-out dates** (e.g. *25th October to 28th October*)\n"
-                            . "• 👥 **Number of guests / rooms**\n\n"
-                            . "I'll prepare your Booking Summary card right here with the full pricing breakdown!\n\n"
-                            . "Or head directly to our booking page: 👉 **[Book {$ctxItemName} →]({$ctxPage})**";
+                        $reply = "Great choice! 🏨 Let's book **{$ctxItemName}**!\n\nJust tell me:\n• 📅 **Check-in & check-out dates** (for example *{$wgSampleRange}*)\n• 👥 **Number of guests / rooms**\n\nI'll prepare your booking summary right here with the full price.\n\nOr go straight to the booking page: 👉 **[Book {$ctxItemName} →]({$ctxPage})**";
+                    } elseif ($ctxItemType === 'package') {
+                        $reply = "Great choice! 🌴 Pick your travel date and number of travellers on the package page:\n👉 **[Book {$ctxItemName} →]({$ctxPage})**";
                     } else {
                         $activeStage = 'awaiting_dates';
-                        $reply = "Great choice! 🤿 Let's book **{$ctxItemName}**!\n\n"
-                            . "To complete your booking, just tell me:\n"
-                            . "• 📅 **Date of experience** (e.g. *25th October*)\n"
-                            . "• 👥 **Number of participants / tickets**\n\n"
-                            . "Or head directly to our booking page: 👉 **[Book {$ctxItemName} →]({$ctxPage})**";
+                        $reply = "Great choice! 🤿 Let's book **{$ctxItemName}**!\n\nJust tell me:\n• 📅 **Date** (for example *{$wgSampleDate}*)\n• 👥 **Number of people**\n\nOr go straight to the booking page: 👉 **[Book {$ctxItemName} →]({$ctxPage})**";
                     }
-                } elseif (preg_match('/\b(bike|bikes|scooter|motorcycle|two.?wheel)\b/i', $msgClean)) {
-                    // Generic "book a bike" with no specific item in context
-                    $reply = "Sure! 🛵 Which bike would you like to rent?\n\n"
-                        . "We have:\n• 🛵 Honda Activa 6G — ₹450/day\n• 🏍️ Royal Enfield Classic 350 — ₹800/day\n• 🏎️ Yamaha FZ-S V3 — ₹700/day\n• 🧭 Royal Enfield Himalayan 450 — ₹1,100/day\n\n"
-                        . "Or browse all bikes here: 👉 **[Browse Bikes →](/bikes)**";
+                } elseif (preg_match('/\b(bike|bikes|scooter|scooters|motorcycle|two.?wheel)\b/i', $msgClean)) {
+                    $cards = $wgCardsFor($dbBikes, 'bike');
+                    $cardsMore = $wgMore2('bike');
+                    $reply = empty($dbBikes) ? "🛵 See all our bikes and scooters here: 👉 **[Browse Bikes →](/bikes)**" : "Sure! 🛵 Which bike would you like to rent? Tap one to see its photos, or tell me its name and your dates.";
+                    $chips = $wgNamesFor($dbBikes);
                 } elseif (preg_match('/\b(car|cars|suv|vehicle|self.?drive)\b/i', $msgClean)) {
-                    $reply = "Sure! 🚗 Which car would you like to rent?\n\n"
-                        . "We have:\n• 🚙 Mahindra Thar 4x4 — ₹3,000/day\n• 🚗 Hyundai Creta — ₹2,500/day\n• 🚐 Maruti Ertiga (7-Seater) — ₹2,800/day\n• 💎 Land Rover Defender — ₹9,500/day\n\n"
-                        . "Or browse all self-drive cars here: 👉 **[Browse Cars →](/cars)**";
+                    $cards = $wgCardsFor($dbCars, 'car');
+                    $cardsMore = $wgMore2('car');
+                    $reply = empty($dbCars) ? "🚗 See all our self-drive cars here: 👉 **[Browse Cars →](/cars)**" : "Sure! 🚗 Which car would you like to rent? Tap one to see its photos, or tell me its name and your dates.\n\nPrices are per day, before 18% GST and the ₹250 delivery fee.";
+                    $chips = $wgNamesFor($dbCars);
                 } elseif (preg_match('/\b(hotel|hotels|resort|resorts|stay|stays|room|rooms)\b/i', $msgClean)) {
-                    $reply = "Sure! 🏨 Which hotel or resort would you like to book?\n\n"
-                        . "We have:\n• ⭐⭐⭐⭐⭐ Taj Exotica Resort & Spa (Benaulim) — ₹14,500/night\n• ⭐⭐⭐⭐ The Grand Candolim (Candolim) — ₹4,800/night\n• ⭐⭐⭐ Casa Baga (Baga) — ₹2,800/night\n\n"
-                        . "Or browse all verified hotels here: 👉 **[Browse Hotels →](/hotels)**";
-                } elseif (preg_match('/\b(activity|activities|sightseeing|experience|scuba|cruise|watersports?)\b/i', $msgClean)) {
-                    $reply = "Sure! 🤿 Which activity or tour would you like to reserve?\n\n"
-                        . "We offer:\n• 🤿 Scuba Diving at Grande Island — ₹2,499/person\n• 🚢 Sunset Dinner Cruise — ₹1,499/person\n• 🌊 Watersports Combo (5-in-1) — ₹1,800/person\n• 🏛️ North Goa Sightseeing Tour — ₹1,200/person\n\n"
-                        . "Tell me which one you'd like and your preferred date!";
+                    $cards = $wgCardsFor($dbHotels, 'hotel');
+                    $cardsMore = $wgMore2('hotel');
+                    $reply = empty($dbHotels) ? "🏨 See all our hotels here: 👉 **[Browse Hotels →](/hotels)**" : "Sure! 🏨 Which hotel would you like to book? Tap one to see its photos and rooms, or tell me its name and your dates.\n\nPrices are per night for the cheapest room (room only), before 18% GST and the ₹250 platform fee.";
+                    $chips = $wgNamesFor($dbHotels);
+                } elseif (preg_match('/\b(activity|activities|sightseeing|experience|scuba|cruise|watersports?|tour)\b/i', $msgClean)) {
+                    $cards = $wgCardsFor($dbAddons, 'activity');
+                    $cardsMore = $wgMore2('activity');
+                    $reply = empty($dbAddons) ? "🤿 See all our activities here: 👉 **[Browse Activities →](/activities)**" : "Sure! 🤿 Which activity would you like to book? Tap one to see its photos, or tell me its name and your date.\n\nPrices are per person (+5% GST).";
+                    $chips = $wgNamesFor($dbAddons, 'title');
+                } elseif (preg_match('/\b(packages?|holiday)\b/i', $msgClean)) {
+                    $cards = $wgCardsFor($dbPackages, 'package');
+                    $cardsMore = $wgMore2('package');
+                    $reply = empty($dbPackages) ? "🌴 See all our trip packages here: 👉 **[Browse Packages →](/packages)**" : "Sure! 🌴 Which package would you like? Tap one to see its photos and full plan, or tell me its name.\n\nPrices are per person.";
+                    $chips = $wgNamesFor($dbPackages);
                 }
             }
 
@@ -14571,20 +15214,22 @@ HTML;
             $isGetPriceIntent = preg_match('/\b(get\s+price(?:\s+for\s+my\s+dates)?|check\s+price|calculate\s+price|price\s+for\s+(?:my\s+)?dates|what(?:\'s|\s+is)\s+the\s+price\s+for\s+dates)\b/i', $msgClean);
             if (!$reply && $isGetPriceIntent && empty($activeDates) && empty($incomingContext['travel_dates'])) {
                 $activeStage = 'awaiting_dates';
-                $reply = "What are your rental dates?\n\nPlease provide your start and end date.\nExample: 25 Sep to 27 Sep";
+                $reply = "What are your dates?\n\nPlease send your start and end date.\nExample: {$wgSampleRange}";
             }
 
             // Try Groq first if real API key configured
             $groq_api_key = getenv('GROQ_API_KEY') ?: ($_ENV['GROQ_API_KEY'] ?? '');
 
             if (!$reply && !empty($groq_api_key) && strpos($groq_api_key, 'demo') === false) {
-                $inventoryContext = "Live Inventory on TripGalileo:\n";
+                $inventoryContext = "Live inventory on WOW GOA (prices before tax):\n";
                 $inventoryContext .= "Cars: " . implode(', ', array_map(function($c) { return "{$c['name']} (₹{$c['price']}/day, {$c['transmission']}, {$c['seating']}, {$c['fuel']})"; }, $dbCars)) . "\n";
                 $inventoryContext .= "Bikes: " . implode(', ', array_map(function($b) { return "{$b['name']} (₹{$b['price']}/day)"; }, $dbBikes)) . "\n";
-                $inventoryContext .= "Hotels: " . implode(', ', array_map(function($h) { return "{$h['name']} ({$h['stars']}★, ₹{$h['price']}/night in {$h['location']})"; }, $dbHotels)) . "\n";
+                $inventoryContext .= "Hotels: " . implode(', ', array_map(function($h) use ($wgHotelFrom) { return "{$h['name']} ({$h['stars']}★, rooms from ₹" . round($wgHotelFrom($h)) . "/night room only, in {$h['location']})"; }, $dbHotels)) . "\n";
                 $inventoryContext .= "Sightseeing & Activities: " . implode(', ', array_map(function($a) { return ($a['title'] ?? $a['name']) . " (₹{$a['price']}/person)"; }, $dbAddons)) . "\n";
+                $inventoryContext .= "Trip packages: " . implode(', ', array_map(function($p) { return "{$p['name']} ({$p['duration']}, ₹{$p['price']}/person)"; }, $dbPackages)) . "\n";
+                $inventoryContext .= "Tour guides: " . implode(', ', array_map(function($g) { return "{$g['display_name']} (₹{$g['price_hourly']}/hour, ₹{$g['price_full_day']} full day)"; }, $dbGuides)) . "\n";
 
-                $system_prompt = "You are Luzia, the expert AI travel assistant for WOW GOA / TripGalileo (Goa travel platform). Follow these CRITICAL INTEGRITY & SECURITY RULES:\n"
+                $system_prompt = "You are Luzia, the AI travel assistant for WOW GOA (Goa travel platform). Follow these CRITICAL INTEGRITY & SECURITY RULES:\n"
                     . "1. NEVER say or imply that a booking or reservation is confirmed, and NEVER generate, invent, or output a booking ID, reference number, or confirmation code. All bookings must be completed by the customer reviewing their Booking Summary card and clicking 'Confirm & Book'.\n"
                     . "2. Answer strictly the customer's current intent — do not proactively dump unrelated information.\n"
                     . "3. For simple greetings (Hi, Hello, Hey), reply with a short natural greeting ('Olá! 👋 How can I help you explore Goa today?').\n"
@@ -14598,13 +15243,16 @@ HTML;
                     . "   - When listing bikes or cars, group them by category with an emoji heading.\n"
                     . "   - Example bike listing format:\n"
                     . "     🛵 Scooter\n"
-                    . "       • Honda Activa 6G — ₹450/day · 110cc · All Goa\n"
+                    . "       • <bike name> — ₹<price>/day · <engine> · <location>\n"
                     . "     🏍️ Classic Cruiser\n"
-                    . "       • Royal Enfield Classic 350 — ₹800/day · 350cc · Calangute\n"
+                    . "       • <bike name> — ₹<price>/day · <engine> · <location>\n"
                     . "9. BOOKING FLOW RULES:\n"
                     . "   - When a customer says 'I want to book' or 'book now' after seeing a list of bikes/cars, DO NOT ask for their name or phone number.\n"
                     . "   - Instead, ask which specific bike/car they want and their dates, OR provide the direct booking page link: 👉 **[Browse & Book Bikes →](/bikes)** or 👉 **[Browse & Book Cars →](/cars)**.\n"
-                    . "   - After they name a specific bike/car, show its details and ask for dates to generate the Booking Summary card.\n\n" . $inventoryContext;
+                    . "   - After they name a specific bike/car, show its details and ask for dates to generate the Booking Summary card.\n"
+                    . "10. WOW GOA services: self-drive cars (/cars), bikes & scooters (/bikes), taxis & airport cabs with a driver (/cabs), hotels (/hotels), trip packages (/packages), sightseeing & activities (/activities), flights (/flights), local tour guides (/hire-guide), visa assistance (/visa), Craft My Trip (/craft), My Bookings (/customer).\n"
+                    . "11. Facts: listed prices are before tax. Cars & bikes add 18% GST + a Rs 250 delivery fee; hotels add 18% GST + a Rs 250 platform fee; activities add 5% GST. Driver add-on: Rs 400 for an airport pickup or drop, Rs 800 per day for a full-day driver. The advance amount depends on the vendor and is shown at checkout. Contact: +91 76765 73476, support@wowgoa.in.\n"
+                    . "12. Use ONLY the items and prices in the live inventory below. Never invent items, prices, inclusions or policies. If you don't know, say so and share the contact details.\n\n" . $inventoryContext;
 
                 $groqMessages = $messages;
                 array_unshift($groqMessages, ["role" => "system", "content" => $system_prompt]);
@@ -14635,7 +15283,7 @@ HTML;
             // High-Intelligence Dynamic Database-Backed Knowledge Engine Fallback
             if (!$reply) {
                 // Check for Math calculations first (e.g. '2 + 2', 'what is 10 * 5')
-                if (preg_match('/(?:what\s+is\s+)?(\d+)\s*([\+\-\*\/])\s*(\d+)\s*\??/i', $msgClean, $mathM)) {
+                if (preg_match('/^\s*(?:what\s+is\s+|calculate\s+)?(\d+)\s*([\+\-\*\/])\s*(\d+)\s*\??\s*$/i', $msgClean, $mathM)) {
                     $num1 = intval($mathM[1]);
                     $op = $mathM[2];
                     $num2 = intval($mathM[3]);
@@ -14660,35 +15308,18 @@ HTML;
                     $itemName = $activeItem['title'] ?? ($activeItem['name'] ?? 'Experience');
                     $itemPrice = number_format(floatval($activeItem['price']));
                     $itemEmoji = ($activeType === 'bike') ? '🏍️' : (($activeType === 'car') ? '🚗' : (($activeType === 'hotel') ? '🏨' : '🤿'));
-                    $ctxPage  = in_array($activeType, ['bike']) ? "/bikes?id={$activeItem['id']}&type=bike" : (in_array($activeType, ['car']) ? "/cars?id={$activeItem['id']}&type=car" : ($activeType === 'hotel' ? "/hotels?id={$activeItem['id']}&type=hotel" : "/activities?id={$activeItem['id']}&type=activity"));
+                    $ctxPage  = in_array($activeType, ['bike']) ? "/bikes?id={$activeItem['id']}&type=bike" : (in_array($activeType, ['car']) ? "/cars?id={$activeItem['id']}&type=car" : ($activeType === 'hotel' ? "/hotels?id={$activeItem['id']}&type=hotel" : ($activeType === 'package' ? "/packages?id={$activeItem['id']}" : "/activities?id={$activeItem['id']}&type=activity")));
                     $activeStage = 'ready_to_confirm';
                     $activeBookingIntent = true;
 
-                    if ($activeType === 'hotel') {
-                        $nights = $bookingPreview['days'] ?? 1;
-                        $reply = "Got it! I've prepared your reservation for **{$itemName}** ({$bookingPreview['travel_dates']}, {$nights} " . ($nights === 1 ? 'Night' : 'Nights') . "). 🏨✨\n\nI have generated your **Booking Summary** below with authoritative rates.\n\n👉 **[Confirm & Book {$itemName} →]({$ctxPage})**\n\nClick the button above to review details and finalize your booking.";
-                    } elseif ($activeType === 'activity' || $activeType === 'sightseeing') {
-                        $guests = $bookingPreview['guests'] ?? 1;
-                        $reply = "Got it! I've prepared your reservation for **{$itemName}** on {$bookingPreview['travel_dates']} for {$guests} " . ($guests === 1 ? 'Guest' : 'Guests') . ". 🤿✨\n\nI have generated your **Booking Summary** below.\n\n👉 **[Confirm & Book {$itemName} →]({$ctxPage})**\n\nClick the button above to review details and finalize your booking.";
-                    } else {
-                        $days = $bookingPreview['days'] ?? 1;
-                        $estTotal = isset($bookingPreview['estimated_total']) ? number_format($bookingPreview['estimated_total']) : $itemPrice;
-                        $pDate = date('d M', strtotime($bookingPreview['pickup_date']));
-                        $dDate = date('d M', strtotime($bookingPreview['drop_date']));
-                        $reply = "{$itemEmoji} **{$itemName}**\n"
-                            . "₹{$itemPrice}/day\n\n"
-                            . "📅 **{$pDate} → {$dDate}**\n"
-                            . "⏱️ **{$days} " . ($days === 1 ? 'rental day' : 'rental days') . "**\n\n"
-                            . "💰 **Total: ₹{$estTotal}**\n\n"
-                            . "👉 **[Confirm & Book →]({$ctxPage})**";
-                    }
+                    $reply = $wgPreviewText($bookingPreview, $activeType, $itemName, $ctxPage, $itemEmoji);
                 }
                 // Flow Step 2: Active item exists, user expresses booking intent without dates (or dates not yet valid)
                 elseif ($activeItem && $isBookingIntent && empty($bookingPreview)) {
                     $itemName = $activeItem['title'] ?? ($activeItem['name'] ?? 'Experience');
                     $itemPrice = number_format(floatval($activeItem['price']));
                     $itemEmoji = ($activeType === 'bike') ? '🏍️' : (($activeType === 'car') ? '🚗' : (($activeType === 'hotel') ? '🏨' : '🤿'));
-                    $ctxPage  = in_array($activeType, ['bike']) ? "/bikes?id={$activeItem['id']}&type=bike" : (in_array($activeType, ['car']) ? "/cars?id={$activeItem['id']}&type=car" : ($activeType === 'hotel' ? "/hotels?id={$activeItem['id']}&type=hotel" : "/activities?id={$activeItem['id']}&type=activity"));
+                    $ctxPage  = in_array($activeType, ['bike']) ? "/bikes?id={$activeItem['id']}&type=bike" : (in_array($activeType, ['car']) ? "/cars?id={$activeItem['id']}&type=car" : ($activeType === 'hotel' ? "/hotels?id={$activeItem['id']}&type=hotel" : ($activeType === 'package' ? "/packages?id={$activeItem['id']}" : "/activities?id={$activeItem['id']}&type=activity")));
                     $activeStage = 'item_selected';
 
                     if ($activeType === 'bike' || $activeType === 'car') {
@@ -14696,9 +15327,13 @@ HTML;
                             . "₹{$itemPrice} / day\n\n"
                             . "👉 **[Book {$itemName} →]({$ctxPage})**\n\n"
                             . "💬 **[Get Price for My Dates](#get-price)**";
+                    } elseif ($activeType === 'package') {
+                        $reply = $wgPackageDetail($activeItem) . "\n\n👉 **[Book {$itemName} →]({$ctxPage})**\nPick your travel date and number of travellers on the package page.";
                     } else {
                         $activeStage = 'awaiting_dates';
-                        $reply = "Great! I can help you reserve {$itemName} {$itemEmoji} (₹{$itemPrice}) right away!\n\nWhat travel date do you need it for? (For example: '25th September' or 'tomorrow')";
+                        $reply = "Great! Let's book **{$itemName}** {$itemEmoji}\n\n" . ($activeType === 'hotel'
+                            ? "Which dates would you like (check-in and check-out)? For example *{$wgSampleRange}*."
+                            : "Which date would you like, and for how many people? For example *{$wgSampleDate} for 2 people*.");
                     }
                 }
                 // Flow Step 3: Active item & dates exist, user confirms (or says "confirm and book")
@@ -14706,68 +15341,34 @@ HTML;
                     $itemName = $activeItem['title'] ?? ($activeItem['name'] ?? 'Experience');
                     $itemPrice = number_format(floatval($activeItem['price']));
                     $itemEmoji = ($activeType === 'bike') ? '🏍️' : (($activeType === 'car') ? '🚗' : (($activeType === 'hotel') ? '🏨' : '🤿'));
-                    $ctxPage  = in_array($activeType, ['bike']) ? "/bikes?id={$activeItem['id']}&type=bike" : (in_array($activeType, ['car']) ? "/cars?id={$activeItem['id']}&type=car" : ($activeType === 'hotel' ? "/hotels?id={$activeItem['id']}&type=hotel" : "/activities?id={$activeItem['id']}&type=activity"));
+                    $ctxPage  = in_array($activeType, ['bike']) ? "/bikes?id={$activeItem['id']}&type=bike" : (in_array($activeType, ['car']) ? "/cars?id={$activeItem['id']}&type=car" : ($activeType === 'hotel' ? "/hotels?id={$activeItem['id']}&type=hotel" : ($activeType === 'package' ? "/packages?id={$activeItem['id']}" : "/activities?id={$activeItem['id']}&type=activity")));
                     $activeStage = 'ready_to_confirm';
 
-                    if ($activeType === 'bike' || $activeType === 'car') {
-                        $days = isset($bookingPreview['days']) ? $bookingPreview['days'] : 1;
-                        $estTotal = isset($bookingPreview['estimated_total']) ? number_format($bookingPreview['estimated_total']) : $itemPrice;
-                        $reply = "Your reservation request for **{$itemName}** ({$activeDates}) is ready! {$itemEmoji}📋\n\n"
-                            . "• **Rental Duration:** {$days} " . ($days === 1 ? 'rental day' : 'rental days') . "\n"
-                            . "• **Total:** ₹{$estTotal}\n\n"
-                            . "👉 **[Confirm & Book →]({$ctxPage})**\n\n"
-                            . "Click above to view full photos and complete your booking with our official booking system!";
+                    if (!empty($bookingPreview)) {
+                        $reply = $wgPreviewText($bookingPreview, $activeType, $itemName, $ctxPage, $itemEmoji);
+                    } elseif ($activeType === 'package') {
+                        $reply = $wgPackageDetail($activeItem) . "\n\n👉 **[Book {$itemName} →]({$ctxPage})**";
                     } else {
-                        $reply = "Your reservation request for **{$itemName}** ({$activeDates}) is ready! {$itemEmoji}📋\n\n"
-                            . "👉 **[Confirm & Book {$itemName} →]({$ctxPage})**\n\n"
-                            . "Click above to view full details and complete your reservation with our official booking system!";
+                        $reply = "👉 **[Confirm & Book {$itemName} →]({$ctxPage})**\n\nOpen the booking page to choose your dates and complete the booking.";
                     }
                 }
-                // Flow Step 4: Direct query matching a specific inventory item (e.g. GT bike, Defender, Scuba)
+                // Flow Step 4: Direct question about one item (details from its real listing)
                 elseif ($directMatch) {
-                    if ($directMatch['type'] === 'car') {
-                        $carName = $directMatch['item']['name'];
-                        $price = number_format(floatval($directMatch['item']['price']));
-                        $trans = !empty($directMatch['item']['transmission']) ? $directMatch['item']['transmission'] : 'Automatic / Manual';
-                        $seating = !empty($directMatch['item']['seating']) ? $directMatch['item']['seating'] : '5 Seater';
-                        $fuel = !empty($directMatch['item']['fuel']) ? $directMatch['item']['fuel'] : 'Petrol / Diesel';
-                        $cat = !empty($directMatch['item']['category']) ? $directMatch['item']['category'] : 'Self-Drive Car';
-                        $activeStage = 'item_selected';
-
-                        $reply = "Yes! We have the {$carName} available for self-drive rent in Goa! 🚙✨\n\n📋 Vehicle Details:\n• Model: {$carName}\n• Category: {$cat}\n• Rental Price: ₹{$price} / day\n• Transmission: {$trans}\n• Seating Capacity: {$seating}\n• Fuel Type: {$fuel}\n• Air Conditioning: Yes (AC)\n\n✨ Rental Benefits & Inclusions:\n• Free Doorstep Delivery across North & South Goa\n• Airport Handover at Dabolim (GOI) & Mopa (GOX)\n• 24/7 On-Road Assistance & Sanitized Car\n• Just 25% Advance Token to reserve dates, balance on delivery\n\nWould you like to reserve the {$carName} for your trip dates?";
-                    } elseif ($directMatch['type'] === 'bike') {
-                        $bikeName = $directMatch['item']['name'];
-                        $price = number_format(floatval($directMatch['item']['price']));
-                        $cat = !empty($directMatch['item']['category']) ? $directMatch['item']['category'] : 'Scooter / Bike';
-                        $engine = !empty($directMatch['item']['engine']) ? $directMatch['item']['engine'] : 'Standard';
-                        $activeStage = 'item_selected';
-
-                        $reply = "Yes! We have the {$bikeName} available for rent in Goa! 🛵✨\n\n📋 Bike Details:\n• Model: {$bikeName}\n• Category: {$cat}\n• Rental Price: ₹{$price} / day\n• Engine / Specs: {$engine}\n\n✨ Inclusions:\n• 2 Sanitized Helmets included\n• Valid commercial road tax & permits\n• Delivery at airport or your hotel\n\nWould you like to book the {$bikeName}?";
-                    } elseif ($directMatch['type'] === 'hotel') {
-                        $hotelName = $directMatch['item']['name'];
-                        $price = number_format(floatval($directMatch['item']['price']));
-                        $stars = $directMatch['item']['stars'] ?? '4';
-                        $loc = $directMatch['item']['location'] ?? 'Goa Beachfront';
-                        $activeStage = 'item_selected';
-
-                        $reply = "Yes! We have {$hotelName} available for booking in Goa! 🏨✨\n\n⭐ Rating: {$stars}★ Luxury Resort / Stay\n📍 Location: {$loc}\n💵 Price: Starting from ₹{$price} / night\n🍽️ Inclusions: Daily Buffet Breakfast, Swimming Pool Access, Free High-Speed Wi-Fi\n\nWould you like to check room availability for your dates?";
-                    } elseif ($directMatch['type'] === 'package') {
-                        $pkgName = $directMatch['item']['name'];
-                        $price = number_format(floatval($directMatch['item']['price']));
-                        $dur = $directMatch['item']['duration'] ?? '3N / 4D';
-                        $dest = $directMatch['item']['destination'] ?? 'Goa';
-                        $activeStage = 'item_selected';
-
-                        $reply = "Yes! We offer the \"{$pkgName}\" holiday package! 🌴✨\n\n⏱️ Duration: {$dur}\n📍 Destination: {$dest}\n💵 Price: Starting from ₹{$price} / person\n✨ Inclusions: Hotel Stay with Breakfast, Private Transfer or Self-Drive Car, Airport Pickup/Drop, and Day-by-Day Sightseeing Activities.\n\nWould you like to customize this package for your travel dates?";
-                    } elseif ($directMatch['type'] === 'activity' || $directMatch['type'] === 'sightseeing') {
-                        $actName = $directMatch['item']['title'] ?? ($directMatch['item']['name'] ?? 'Experience');
-                        $price = number_format(floatval($directMatch['item']['price']));
-                        $loc = !empty($directMatch['item']['location']) ? $directMatch['item']['location'] : 'Goa';
-                        $dur = !empty($directMatch['item']['duration']) ? $directMatch['item']['duration'] : '3-4 Hours';
-                        $desc = !empty($directMatch['item']['description']) ? $directMatch['item']['description'] : '';
-                        $activeStage = 'item_selected';
-
-                        $reply = "Yes! We have the \"{$actName}\" available in Goa! 🤿✨\n\n📍 Location: {$loc}\n⏱️ Duration: {$dur}\n💵 Price: ₹{$price} per person\n\n{$desc}\n\nWhat date would you like to reserve this experience for?";
+                    $dmItem = $directMatch['item'];
+                    $dmType = $directMatch['type'];
+                    $activeStage = 'item_selected';
+                    $cards = [$wgCard($dmItem, $dmType)];
+                    if ($dmType === 'car') {
+                        $reply = ($sophiaDriverIntent ? "🧑‍✈️ Yes, you can book it with a driver: ₹800 per day for a full-day driver, or ₹400 for an airport pickup or drop.\n\n" : '')
+                            . $wgCarDetail($dmItem) . "\n\nWould you like to book it? Tell me your dates (for example *{$wgSampleRange}*).";
+                    } elseif ($dmType === 'bike') {
+                        $reply = $wgBikeDetail($dmItem) . "\n\nWould you like to book it? Tell me your dates (for example *{$wgSampleRange}*).";
+                    } elseif ($dmType === 'hotel') {
+                        $reply = $wgHotelDetail($dmItem) . "\n\nTell me your check-in and check-out dates (for example *{$wgSampleRange}*) and I'll work out the total.";
+                    } elseif ($dmType === 'package') {
+                        $reply = $wgPackageDetail($dmItem) . "\n\n👉 **[View & Book →](/packages?id={$dmItem['id']})**";
+                    } else {
+                        $reply = $wgActivityDetail($dmItem) . "\n\nWhat date would you like, and for how many people? (for example *{$wgSampleDate} for 2 people*)";
                     }
                 } elseif (preg_match('/\b[6-9]\d{9}\b/', $latestUserMsg, $phoneMatches)) {
                     $capturedPhone = $phoneMatches[0];
@@ -14788,7 +15389,7 @@ HTML;
                         createAuthoritativeNotification($pdo, 'admin', 'admin', 'lead', "New AI Lead: " . $capturedPhone, "Customer shared contact ($capturedPhone): $latestUserMsg", 'lead', $capLeadId);
                     } catch (\Throwable $e) {}
 
-                    $reply = "🎉 Thank you! I have saved your contact (" . $capturedPhone . "). Our dedicated TripGalileo holiday specialist will reach out shortly to customize your dream Goa itinerary and apply exclusive discount rates! 🌴✨";
+                    $reply = "🎉 Thank you! I have saved your number (" . $capturedPhone . "). A WOW GOA travel specialist will call you shortly to help plan your trip. 🌴";
 
                 // Flow Step 5: Casual conversation & closing (Thanks, Okay, Great, Nice, Bye)
                 } elseif (preg_match('/\b(thanks|thank\s+you|thx|tq|ty|appreciate\s+it)\b/i', $msgClean)) {
@@ -14808,89 +15409,101 @@ HTML;
 
                 // Flow Step 7: Sophia Capabilities & Services (What can you do / How can you help / Services)
                 } elseif (preg_match('/\b(what\s+can\s+you\s+do|what\s+are\s+your\s+capabilities|how\s+can\s+you\s+help(\s+me)?|how\s+do\s+you\s+work)\b/i', $msgClean)) {
-                    $reply = "As WOW GOA's AI Travel Expert, I can help you with:\n• 🚗 **Car & Bike Rentals:** Check real-time vehicle availability, specs, and daily rates\n• 🏨 **Hotels & Stays:** Explore handpicked beach resorts and luxury stays across Goa\n• 🤿 **Sightseeing & Activities:** Scuba diving, watersports combos, cruises, and waterfall tours\n• 🌴 **Goa Trip Advice:** Beach recommendations, weather, best times to visit, and local tips\n• 📋 **Direct Booking Assistance:** Reserve your vehicle, hotel, or activity step-by-step\n\nWhat would you like assistance with for your Goa trip?";
+                    $reply = $wgCapText;
+                    $chips = $wgServiceChips;
                 } elseif (preg_match('/\b(what\s+(services?|options?|do\s+you\s+(offer|provide|have))|services?\s+(offered|provided|available)|tell\s+me\s+about\s+your\s+services)\b/i', $msgClean)) {
-                    $reply = "We provide complete Goa travel solutions:\n• 🚗 Self-Drive Cars & SUVs\n• 🛵 Bike & Scooter Rentals\n• 🏨 Handpicked Hotels & Luxury Resorts\n• 🏖️ Custom Holiday Packages\n• 🤿 Sightseeing, Watersports & Cruises\n\nWhich service would you like to explore?";
+                    $reply = $wgServicesText;
+                    $chips = $wgServiceChips;
 
-                // Flow Step 8: Specific questions — Sightseeing & Activities only
-                } elseif ($genericCategorySwitch === 'activity' || strpos($msgClean, 'sightseeing') !== false || strpos($msgClean, 'watersport') !== false || strpos($msgClean, 'scuba') !== false || strpos($msgClean, 'activit') !== false || strpos($msgClean, 'cruise') !== false || strpos($msgClean, 'dudhsagar') !== false) {
-                    $actItems = [];
-                    foreach ($dbAddons as $a) {
-                        $aTitle = $a['title'] ?? ($a['name'] ?? 'Experience');
-                        $actItems[] = "• " . $aTitle . " — ₹" . number_format($a['price']) . " (" . ($a['location'] ?? 'Goa') . ")";
+                // Flow Step 8: Sightseeing & activities (real list; says so when something is not offered)
+                } elseif ($genericCategorySwitch === 'activity' || preg_match('/\b(sightseeing|water\s*sports?|watersports?|scuba|activit\w*|cruises?|dudhsagar|excursions?|parasail\w*|snorkel\w*|kayak\w*|dolphins?|jet\s*ski\w*|island\s+trips?|adventure\s+sports?)\b/i', $msgClean)) {
+                    if (empty($dbAddons)) {
+                        $reply = "🤿 See all our sightseeing tours and activities here: 👉 **[Browse Activities →](/activities)**";
+                    } else {
+                        [$wgRows, $wgNote] = $wgFilterActivities($msgClean);
+                        $wgMiss = $wgMissingActivity($msgClean);
+                        $wgShow = $wgMiss ? $dbAddons : $wgRows;
+                        $cards = $wgCardsFor($wgShow, 'activity');
+                        $cardsMore = $wgMore2('activity');
+                        $reply = ($wgMiss ? "We don't have a **{$wgMiss}** on WOW GOA right now. Here's what you can book 👇" : "🤿 **" . count($wgShow) . " sightseeing tours & activities in Goa{$wgNote}** 👇")
+                            . "\n\nPrices are per person (+5% GST). Tap one to see its photos, or tell me its name and your date.";
+                        $chips = $wgNamesFor($wgShow, 'title');
                     }
-                    $actListText = !empty($actItems) ? implode("\n", $actItems) : "• Scuba Diving Experience — ₹2,999\n• Dudhsagar Waterfall & Spice Plantation Safari — ₹1,800\n• Mandovi River Sunset Dinner Cruise — ₹1,499\n• North Goa Highlights Private Tour — ₹2,499";
 
-                    $reply = "🤿 Top Goa Sightseeing & Activities with TripGalileo:\n\n{$actListText}\n\nWould you like me to reserve any of these for your trip dates?";
+                // Flow Step 8b: Vehicles in general (cars + bikes from the real fleet)
+                } elseif ($genericCategorySwitch === 'vehicle' || (preg_match('/\b(vehicles?|automobiles?|transports?|rides?)\b/i', $msgClean) && !preg_match('/\b(cars?|thars?|suvs?|bikes?|scooters?)\b/i', $msgClean))) {
+                    $wgCheapCars = array_values(array_filter($dbCars, function ($c) { return floatval($c['price'] ?? 0) >= 500; }));
+                    usort($wgCheapCars, function ($a, $b) { return floatval($a['price'] ?? 0) <=> floatval($b['price'] ?? 0); });
+                    $wgCheapBikes = array_values(array_filter($dbBikes, function ($b) { return floatval($b['price'] ?? 0) >= 200; }));
+                    usort($wgCheapBikes, function ($a, $b) { return floatval($a['price'] ?? 0) <=> floatval($b['price'] ?? 0); });
+                    $cards = array_merge($wgCardsFor(array_slice($wgCheapCars, 0, 4), 'car'), $wgCardsFor(array_slice($wgCheapBikes, 0, 3), 'bike'));
+                    $cardsMore = $wgMore2('car');
+                    $reply = "🚗 **Vehicles for rent in Goa** (lowest prices first) 👇\n\n"
+                        . "Prices are per day, before 18% GST and the ₹250 delivery fee.\nWant someone else to drive? 👉 **[Book a Taxi →](/cabs)**\n\nWould you like a **self-drive car** or a **bike / scooter**?";
+                    $chips = ['🚗 Self-drive cars', '🛵 Rent a bike', '🚕 Book a taxi'];
 
-                // Flow Step 8b: Umbrella Vehicle inquiry (Cars & Bikes overview)
-                } elseif ($genericCategorySwitch === 'vehicle' || (preg_match('/\b(vehicles?|automobiles?|transports?|cabs?|taxis?|rides?)\b/i', $msgClean) && !preg_match('/\b(cars?|thars?|suvs?|bikes?|scooters?)\b/i', $msgClean))) {
-                    $reply = "🚗 **Looking to rent a vehicle in Goa?**\n\n"
-                        . "We offer top-condition **Self-Drive Cars** and **Bikes / Scooters** with **free doorstep delivery** anywhere in North & South Goa, plus airport handovers at Dabolim (GOI) and Mopa (GOX)!\n\n"
-                        . "🚘 **Popular Self-Drive Cars:**\n"
-                        . "• Mahindra Thar 4x4 — ₹3,200/day\n"
-                        . "• Maruti Ertiga 7-Seater — ₹2,800/day\n"
-                        . "• Maruti Swift / Baleno — ₹1,800/day\n"
-                        . "• Land Rover Defender Luxury — ₹10,000/day\n\n"
-                        . "🛵 **Popular Bikes & Scooters:**\n"
-                        . "• Honda Activa 6G — ₹450/day\n"
-                        . "• Royal Enfield Classic 350 — ₹1,000/day\n\n"
-                        . "Which type of vehicle would you prefer — a **Self-Drive Car** or a **Bike/Scooter**?";
-
-                // Flow Step 9: Specific questions — Self-drive cars only
-                } elseif ($genericCategorySwitch === 'car' || preg_match('/\b(cars?|thars?|suvs?|ertiga|creta|swift|sedans?|self\s*drive)\b/i', $msgClean)) {
-                    $carItems = [];
-                    foreach ($dbCars as $c) {
-                        $carItems[] = "• " . $c['name'] . " — ₹" . number_format($c['price']) . "/day (" . ($c['transmission'] ?? 'Automatic') . ", " . ($c['seating'] ?? '5 Seater') . ")";
+                // Flow Step 9: Self-drive cars (real list + filters: "7 seater", "automatic", "SUV", "cheapest"…)
+                } elseif ($genericCategorySwitch === 'car' || preg_match('/\b(cars?|thars?|suvs?|ertiga|creta|swift|sedans?|self\s*drive|hatchbacks?|jeeps?)\b/i', $msgClean)) {
+                    if (empty($dbCars)) {
+                        $reply = "🚘 See all our self-drive cars here: 👉 **[Browse Cars →](/cars)**";
+                    } else {
+                        [$wgRows, $wgNote] = $wgFilterCars($msgClean);
+                        $wgCarOpts = $wgMostCommon($dbCars, 'delivery_options');
+                        $wgAirportLine = (preg_match('/\b(airport|mopa|dabolim)\b/i', $msgClean) && stripos($wgCarOpts, 'airport') !== false)
+                            ? "✈️ Yes, our cars can be handed over at the airport: " . $wgClean($wgCarOpts, 120) . ".\n\n" : '';
+                        $cards = $wgCardsFor($wgRows, 'car');
+                        $cardsMore = $wgMore2('car');
+                        $reply = $wgAirportLine . "🚘 **" . count($wgRows) . " self-drive cars in Goa{$wgNote}** 👇\n\n" . $wgCarFacts() . "\n\nTap a car to see its photos, or tell me its name and your dates.";
+                        $chips = $wgNamesFor($wgRows);
                     }
-                    $carListText = !empty($carItems) ? implode("\n", $carItems) : "• Land Rover Defender — ₹10,000/day\n• Maruti Swift — ₹2,000/day\n• Mahindra Thar 4x4 — ₹3,200/day";
 
-                    $reply = "🚘 Here are our Self-Drive Cars available for rent in Goa:\n\n{$carListText}\n\n📍 Free doorstep delivery in North & South Goa and Airport handovers. Which car would you like to rent?";
-
-                // Flow Step 10: Specific questions — Bikes & Scooters only
+                // Flow Step 10: Bikes & scooters
                 } elseif ($genericCategorySwitch === 'bike' || preg_match('/\b(bikes?|scooters?|activa|two\s*wheelers?|bullet|royal\s*enfield)\b/i', $msgClean)) {
-                    $bikeItems = [];
-                    foreach ($dbBikes as $b) {
-                        $bikeItems[] = "• " . $b['name'] . " — ₹" . number_format($b['price']) . "/day";
+                    if (empty($dbBikes)) {
+                        $reply = "🛵 See all our bikes and scooters here: 👉 **[Browse Bikes →](/bikes)**";
+                    } else {
+                        [$wgRows, $wgNote] = $wgFilterBikes($msgClean);
+                        $cards = $wgCardsFor($wgRows, 'bike');
+                        $cardsMore = $wgMore2('bike');
+                        $reply = "🛵 **" . count($wgRows) . " bikes & scooters for rent in Goa{$wgNote}** 👇\n\n" . $wgBikeFacts() . "\n\nTap one to see its photos, or tell me its name and your dates.";
+                        $chips = $wgNamesFor($wgRows);
                     }
-                    $bikeListText = !empty($bikeItems) ? implode("\n", $bikeItems) : "• Honda Activa 6G — ₹450/day\n• Royal Enfield Classic 350 — ₹1,000/day\n• Yamaha R15 / KTM Duke — ₹1,400/day";
 
-                    $reply = "🛵 Here are our Bikes & Scooters available for rent in Goa:\n\n{$bikeListText}\n\n🛡️ All rentals include 2 sanitized helmets & commercial road permits. What dates do you need it for?";
-
-                // Flow Step 11: Specific questions — Hotels, Stays & Rooms
+                // Flow Step 11: Hotels (cheapest room price; filters for stars / place / budget)
                 } elseif ($genericCategorySwitch === 'hotel' || preg_match('/\b(hotels?|resorts?|stays?|villas?|rooms?|rooom|cottages?|accommodations?|homestays?|guest\s*houses?)\b/i', $msgClean)) {
-                    $hotelItems = [];
-                    foreach ($dbHotels as $h) {
-                        $stars = $h['stars'] ?? '4';
-                        $loc = !empty($h['area']) ? $h['area'] : (!empty($h['location']) ? $h['location'] : 'Goa');
-                        $hotelItems[] = "• " . $h['name'] . " (" . $stars . "★, " . $loc . ") — Starting from ₹" . number_format($h['price']) . " / night";
+                    if (empty($dbHotels)) {
+                        $reply = "🏨 See all our hotels here: 👉 **[Browse Hotels →](/hotels)**";
+                    } else {
+                        [$wgRows, $wgNote] = $wgFilterHotels($msgClean);
+                        $cards = $wgCardsFor($wgRows, 'hotel');
+                        $cardsMore = $wgMore2('hotel');
+                        $reply = "🏨 **" . count($wgRows) . " hotels & resorts in Goa{$wgNote}** 👇\n\nPrices are per night for the cheapest room (room only), before 18% GST and the ₹250 platform fee. Meal plans such as breakfast are chosen on the hotel page.\n\nTap a hotel to see its photos and rooms, or tell me its name and your dates.";
+                        $chips = $wgNamesFor($wgRows);
                     }
-                    $hotelListText = !empty($hotelItems) ? implode("\n", $hotelItems) : "• Casa Baga Boutique Resort (3★) — ₹3,499/night\n• Goa Luxury Beach Resort (4★) — ₹5,000/night\n• The Grand Candolim Beachfront Resort (4★) — ₹7,999/night\n• Taj Exotica Resort & Spa Goa (5★) — ₹17,500/night";
 
-                    $reply = "🏖️ Featured Luxury Stays & Beach Resorts in Goa:\n\n{$hotelListText}\n\n🍽️ All stays include complimentary buffet breakfast and swimming pool access. Which beach location or resort do you prefer?";
-
-                // Flow Step 12: Specific questions — Packages only
-                } elseif ($genericCategorySwitch === 'package' || strpos($msgClean, 'package') !== false || strpos($msgClean, 'packages') !== false || strpos($msgClean, 'tour') !== false || strpos($msgClean, 'itinerary') !== false || strpos($msgClean, 'holiday') !== false) {
-                    $pkgItems = [];
-                    foreach ($dbPackages as $p) {
-                        $dur = !empty($p['duration']) ? $p['duration'] : '4D/3N';
-                        $pkgItems[] = "• " . $p['name'] . " (" . $dur . ") — ₹" . number_format($p['price']) . " / person";
+                // Flow Step 12: Trip packages (each package's own inclusions)
+                } elseif ($genericCategorySwitch === 'package' || preg_match('/\b(packages?|tours?|itinerar\w*|holidays?|honeymoon)\b/i', $msgClean)) {
+                    if (empty($dbPackages)) {
+                        $reply = "🌴 See all our trip packages here: 👉 **[Browse Packages →](/packages)**";
+                    } else {
+                        [$wgRows, $wgNote] = $wgFilterPackages($msgClean);
+                        $cards = $wgCardsFor($wgRows, 'package');
+                        $cardsMore = $wgMore2('package');
+                        $reply = "🌴 **" . count($wgRows) . " trip packages{$wgNote}** 👇\n\nPrices are per person. Tap a package to see its photos and full plan, or tell me its name to see what's included.";
+                        $chips = $wgNamesFor($wgRows);
                     }
-                    $pkgListText = !empty($pkgItems) ? implode("\n", $pkgItems) : "• Coastal Goa Explorer Pack (4D/3N) — ₹14,999/person\n• Romantic Sunset Escape (3D/2N) — ₹29,999/person";
-
-                    $reply = "🌴 Featured TripGalileo Holiday Packages:\n\n{$pkgListText}\n\n✨ All packages include Resort Stays + Transfers/Self-Drive Car + Daily Breakfast + Sightseeing!\n\nWould you like to customize one of these packages for your travel dates?";
 
                 // Flow Step 13: Specific questions — Beaches & Destinations only
                 } elseif (strpos($msgClean, 'beach') !== false || strpos($msgClean, 'north goa') !== false || strpos($msgClean, 'south goa') !== false || strpos($msgClean, 'baga') !== false || strpos($msgClean, 'calangute') !== false || strpos($msgClean, 'anjuna') !== false) {
                     $reply = "🌊 Here are Goa's top beach highlights:\n\n🔥 North Goa (Vibrant & Nightlife):\n• Baga & Calangute: Watersports, beach shacks, night markets\n• Anjuna & Vagator: Sunset views, cliff cafes, techno parties, Curlies, Thalassa\n• Morjim & Ashwem: Peaceful white sands & beach clubs\n\n🌴 South Goa (Serene & Scenic):\n• Palolem & Butterfly Beach: Scenic crescent bays & kayaking\n• Colva & Benaulim: Pristine beaches & authentic Goan seafood";
 
-                // Flow Step 14: Specific questions — Documents & Requirements only
-                } elseif (strpos($msgClean, 'document') !== false || strpos($msgClean, 'license') !== false || strpos($msgClean, 'dl') !== false || strpos($msgClean, 'require') !== false || strpos($msgClean, 'id') !== false) {
-                    $reply = "📄 Requirements for Self-Drive Rental:\n\n1. Original Valid Driving License (Indian DL or International Driving Permit)\n2. Original Govt Photo ID (Aadhaar Card, Passport, or Voter ID)\n3. Minimum age 21 years for cars, 18 years for two-wheelers\n\nVerification takes just 2 minutes at vehicle handover!";
+                // Flow Step 14: Documents (whole words only, so "provide" / "guide" no longer trigger it)
+                } elseif (preg_match('/\b(documents?|licen[cs]es?|dl|id\s*proofs?|aadha?ar|requirements?)\b/i', $msgClean)) {
+                    $reply = $wgDocsText;
 
-                // Flow Step 15: Specific questions — Pricing & Advance policy only
-                } elseif (strpos($msgClean, 'price') !== false || strpos($msgClean, 'cost') !== false || strpos($msgClean, 'pay') !== false || strpos($msgClean, 'advance') !== false || strpos($msgClean, 'token') !== false) {
-                    $reply = "💳 Flexible Booking at TripGalileo:\n\n• Pay just 25% Advance Token to lock your package, vehicle, or hotel reservation.\n• Pay remaining 75% on arrival during check-in or vehicle handover.\n• 100% transparent pricing with zero surprise charges.\n\nShare your travel dates and I will get you the best available quote!";
+                // Flow Step 15: Prices & payment in general
+                } elseif (preg_match('/\b(price|prices|pricing|cost|costs|rates?|tariff|how\s+much|payment|pay|advance|token)\b/i', $msgClean)) {
+                    $reply = "💰 Tell me what you'd like (a car, bike, hotel, activity or package) and your dates, and I'll work out the exact total.\n\n" . $wgFeesText;
 
                 // Flow Step 16: Flights (guided navigation to existing official page)
                 } elseif (preg_match('/\b(flights?|airlines?|plane\s*tickets?|air\s*fare)\b/i', $msgClean)) {
@@ -14906,7 +15519,8 @@ HTML;
 
                 // Default Fallback: Short, conversational, helpful — NO service dump
                 } else {
-                    $reply = "I'm here to help with your Goa trip! What can I assist you with today?";
+                    $reply = "I'm not sure I understood that 🙂 I can help with self-drive cars, bikes, taxis, hotels, trip packages, activities, flights, tour guides and visas.\n\nTry *\"hotels in North Goa\"* or *\"Thar from {$wgSampleDate} for 3 days\"*, or talk to our team: 📞 +91 76765 73476 · ✉️ support@wowgoa.in";
+                    $chips = $wgServiceChips;
                 }
             }
 
@@ -15066,6 +15680,9 @@ HTML;
                 "reply" => $reply,
                 "context" => $contextResponse,
                 "craft_proposal" => $craftProposal,
+                "suggestions" => array_values(array_unique(array_filter(array_map('strval', is_array($chips) ? $chips : [])))),
+                "cards" => array_values(array_slice(is_array($cards) ? $cards : [], 0, 20)),
+                "cards_more" => $cardsMore,
                 "lead_id" => $activeLeadId,
                 "ai_lead_id" => $activeAiLeadId
             ]);

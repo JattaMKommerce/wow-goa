@@ -70,6 +70,11 @@ const VendorLoginPage = lazyPage(() => import('./pages/vendor/VendorLoginPage'))
 const HotelVendorPortalPage = lazyPage(() => import('./pages/vendor/HotelVendorPortalPage'));
 const FlightVendorPortalPage = lazyPage(() => import('./pages/vendor/FlightVendorPortalPage'));
 const ActivityVendorPortalPage = lazyPage(() => import('./pages/vendor/ActivityVendorPortalPage'));
+const GuideRegisterPage = lazyPage(() => import('./pages/guide/GuideRegisterPage'));
+const GuidePortalPage = lazyPage(() => import('./pages/guide/GuidePortalPage'));
+const HireGuidePage = lazyPage(() => import('./pages/guide/HireGuidePage'));
+const MyGuideBookingsPage = lazyPage(() => import('./pages/guide/MyGuideBookingsPage'));
+const TribePage = lazyPage(() => import('./pages/tribe/TribePage'));
 const TaxiVendorPortalPage = lazyPage(() => import('./pages/vendor/TaxiVendorPortalPage'));
 const B2BPortalPage = lazyPage(() => import('./pages/b2b/B2BPortalPage'));
 const DriverPortalPage = lazyPage(() => import('./pages/driver/DriverPortalPage'));
@@ -133,7 +138,7 @@ export default function App() {
       if (p.startsWith('/visa')) return 'visa';
       if ((p === '/vehicle' || p === '/vehicles' || p.startsWith('/vehicle/') || p.startsWith('/vehicles/')) && p !== '/vehicle/login') return 'selfdrive';
       if (p === '/chauffeur' || p === '/chauffer' || p === '/taxi-chauffeur') return 'chauffeur';
-      if (p.startsWith('/admin') || p === '/portal' || p.startsWith('/sub-admin') || p.startsWith('/subadmin') || p.startsWith('/superadmin') || p.startsWith('/super-admin') || p === '/vendor' || p === '/hotel-vendor' || p === '/flight-vendor' || p === '/activity-vendor' || p === '/taxi-vendor' || p.startsWith('/taxi-vendor') || p === '/vehicle/login' || p === '/hotel/login' || p === '/flight/login' || p === '/activity/login' || p === '/taxi/login') return 'portal';
+      if (p.startsWith('/admin') || p === '/portal' || p.startsWith('/sub-admin') || p.startsWith('/subadmin') || p.startsWith('/superadmin') || p.startsWith('/super-admin') || p === '/vendor' || p === '/hotel-vendor' || p === '/flight-vendor' || p === '/activity-vendor' || p === '/taxi-vendor' || p.startsWith('/taxi-vendor') || p === '/vehicle/login' || p === '/hotel/login' || p === '/flight/login' || p === '/activity/login' || p === '/taxi/login' || p === '/guide-portal' || p === '/guide/login' || p === '/guide/register') return 'portal';
       if (p.startsWith('/b2b') || p === '/register' || p.startsWith('/vendor/register')) return 'b2b';
       if (p.startsWith('/driver')) return 'driver';
       if (p.startsWith('/customer')) return 'customer';
@@ -808,7 +813,7 @@ export default function App() {
       else if (cleanPath === 'craft' || cleanPath === 'craftmytrip') newTab = 'craftmytrip';
       else if (cleanPath === 'custom-trip') newTab = 'custom-trip';
       else if (cleanPath === 'chauffeur' || cleanPath === 'chauffer' || cleanPath === 'taxi-chauffeur') newTab = 'chauffeur';
-      else if (cleanPath === 'admin' || cleanPath === 'portal' || cleanPath === 'superadmin' || cleanPath === 'vendor' || cleanPath === 'hotel-vendor' || cleanPath === 'hotel-pms' || cleanPath === 'flight-vendor' || cleanPath === 'activity-vendor' || cleanPath === 'sub-admin' || cleanPath === 'subadmin' || p === '/vehicle/login' || p === '/hotel/login' || p === '/flight/login' || p === '/activity/login' || p === '/taxi/login' || cleanPath === 'taxi-portal' || cleanPath === 'taxi-dispatch' || cleanPath === 'taxi-fleet') newTab = 'portal';
+      else if (cleanPath === 'admin' || cleanPath === 'portal' || cleanPath === 'superadmin' || cleanPath === 'vendor' || cleanPath === 'hotel-vendor' || cleanPath === 'hotel-pms' || cleanPath === 'flight-vendor' || cleanPath === 'activity-vendor' || cleanPath === 'sub-admin' || cleanPath === 'subadmin' || p === '/vehicle/login' || p === '/hotel/login' || p === '/flight/login' || p === '/activity/login' || p === '/taxi/login' || cleanPath === 'taxi-portal' || cleanPath === 'taxi-dispatch' || cleanPath === 'taxi-fleet' || cleanPath === 'guide-portal' || p === '/guide/login' || p === '/guide/register') newTab = 'portal';
       else if (cleanPath === 'dashboard') newTab = 'dashboard';
       else if (cleanPath === 'b2b' || cleanPath.startsWith('b2b') || p === '/register' || p.startsWith('/vendor/register')) newTab = 'b2b';
       else if (cleanPath === 'driver') newTab = 'driver';
@@ -861,7 +866,7 @@ export default function App() {
       'customer': '/customer',
       'b2b': '/b2b',
       'visa': '/visa',
-      'portal': currentUser?.role === 'taxi_vendor' ? '/taxi-vendor' : (currentUser?.role === 'chauffeur' || currentUser?.role === 'chauffer' ? '/chauffeur' : (currentUser?.role === 'hotel_vendor' ? '/hotel-vendor' : (currentUser?.role === 'flight_vendor' ? '/flight-vendor' : currentUser?.role === 'activity_vendor' ? '/activity-vendor' : (currentUser?.role === 'vendor' ? '/vendor' : (currentUser?.role === 'superadmin' ? '/superadmin' : '/admin'))))),
+      'portal': currentUser?.role === 'guide' ? '/guide-portal' : currentUser?.role === 'taxi_vendor' ? '/taxi-vendor' : (currentUser?.role === 'chauffeur' || currentUser?.role === 'chauffer' ? '/chauffeur' : (currentUser?.role === 'hotel_vendor' ? '/hotel-vendor' : (currentUser?.role === 'flight_vendor' ? '/flight-vendor' : currentUser?.role === 'activity_vendor' ? '/activity-vendor' : (currentUser?.role === 'vendor' ? '/vendor' : (currentUser?.role === 'superadmin' ? '/superadmin' : '/admin'))))),
       'dashboard': '/dashboard'
     };
     const targetPath = pathMap[normalizedTab] || `/${normalizedTab}`;
@@ -1246,6 +1251,9 @@ export default function App() {
     } else if (user.role === 'activity_vendor') {
       targetTab = 'portal';
       targetPath = '/activity-vendor';
+    } else if (user.role === 'guide') {
+      targetTab = 'portal';
+      targetPath = '/guide-portal';
     } else if (user.role === 'vendor') {
       targetTab = 'portal';
       targetPath = '/vendor';
@@ -1995,6 +2003,51 @@ export default function App() {
     );
   }
 
+  // ─── TOUR GUIDES for customers: optional, separately charged service ──────────
+  // ─── WOWGOA TRIBE "Stranger Trips" (separate module, PDF handover §5): /stranger-trips, /stranger-trips/{slug},
+  //     /account/my-trips. Old /tribe links are redirected by TribePage. ───
+  if (path === '/stranger-trips' || path.startsWith('/stranger-trips/') || path === '/account/my-trips' || path === '/tribe' || path.startsWith('/tribe/')) {
+    return <TribePage path={path} />;
+  }
+
+  if (path === '/hire-guide' || path === '/hire-a-guide' || path === '/guides') {
+    return <HireGuidePage onNavigateHome={() => { window.location.href = '/'; }} />;
+  }
+  if (path === '/my-guide-bookings') {
+    return <MyGuideBookingsPage onNavigateHome={() => { window.location.href = '/'; }} />;
+  }
+
+  // ─── TOUR GUIDES (separate module): register, sign in, guide portal ──────────
+  if (path === '/guide/register' || path === '/guide/login' || path === '/guide-portal' || (currentUser?.role === 'guide' && path === '/portal')) {
+    const goGuideLogin = () => { window.history.pushState(null, '', '/guide/login'); setCurrentPath('/guide/login'); };
+    const goGuideRegister = () => { window.history.pushState(null, '', '/guide/register'); setCurrentPath('/guide/register'); };
+    if (path === '/guide/register' && currentUser?.role !== 'guide') {
+      return <GuideRegisterPage onNavigateLogin={goGuideLogin} onNavigateHome={() => handleTabChange('selfdrive')} />;
+    }
+    if (!currentUser || (path === '/guide/login' && currentUser.role !== 'guide')) {
+      return (
+        <VendorLoginPage
+          vendorType="guide"
+          onLoginSuccess={(u) => handleVendorLoginSuccess(u, '/guide-portal')}
+          onNavigateHome={() => handleTabChange('selfdrive')}
+          onNavigateRegister={goGuideRegister}
+        />
+      );
+    }
+    if (currentUser.role !== 'guide') {
+      return (
+        <RoleAccessDeniedModal
+          currentUser={currentUser}
+          expectedRole="Tour Guide"
+          onLogout={handleLogout}
+          onNavigateHome={() => handleTabChange('selfdrive')}
+        />
+      );
+    }
+    if (path !== '/guide-portal') { window.history.replaceState(null, '', '/guide-portal'); }
+    return <GuidePortalPage currentUser={currentUser} onLogout={handleLogout} onNavigateHome={() => handleTabChange('selfdrive')} />;
+  }
+
   // ─── ADMIN / SUPERADMIN / VENDOR / SUBADMIN PORTALS ───────────────────────
   if (activeTab === 'portal' || path.startsWith('/admin') || path === '/portal' || path.startsWith('/sub-admin') || path.startsWith('/subadmin') || path.startsWith('/superadmin') || path.startsWith('/super-admin') || path === '/vendor' || path === '/hotel-vendor' || path === '/flight-vendor' || path === '/activity-vendor' || path === '/vehicle/login' || path === '/hotel/login' || path === '/flight/login' || path === '/activity/login' || path === '/taxi/login' || path === '/taxi-portal' || path === '/taxi-dispatch' || path === '/taxi-chauffeur' || path === '/taxi-fleet' || ((currentUser?.role === 'subadmin' || currentUser?.role === 'sub_admin') && (path === '/portal' || activeTab === 'portal'))) {
     // ── Dedicated Vendor Login Routes ─────────────────────────────────────────
@@ -2473,6 +2526,7 @@ export default function App() {
           triggerOpenLogin={() => setShowLoginModal(true)}
           onOpenLogin={() => setShowLoginModal(true)}
           onLogout={handleLogout}
+          isOverHero={false}
         />
         <CustomerDashboard
           currentUser={currentUser}
@@ -2485,7 +2539,7 @@ export default function App() {
   }
 
   // ─── CRAFT MY TRIP STANDALONE VIEW ───────────────────────────────────────
-  if (path.startsWith('/craft') || activeTab === 'craftmytrip') {
+  if (path.startsWith('/craft') || activeTab === 'craftmytrip' || activeTab === 'craft') {
     return (
       <div className="d-flex flex-column min-vh-100 bg-white">
         <Navbar
@@ -2495,6 +2549,7 @@ export default function App() {
           triggerOpenLogin={() => setShowLoginModal(true)}
           onOpenLogin={() => setShowLoginModal(true)}
           onLogout={handleLogout}
+          isOverHero={false}
         />
         <CraftMyTripPage
           allCars={cars}

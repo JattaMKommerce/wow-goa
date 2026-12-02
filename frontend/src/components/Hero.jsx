@@ -4,7 +4,7 @@ import {
   Users, Search, ChevronRight, X, Sparkles, Navigation, 
   Compass, Car, Hotel, Check, Info, Clock, ArrowRight, ShieldCheck
 } from 'lucide-react';
-import { getTodayDateStr, getNextDayDateStr } from '../utils/dateUtils';
+import { getTodayDateStr, getNextDayDateStr, addDays } from '../utils/dateUtils';
 import { useIntroDone } from '../utils/introGate';
 import { GOA_DESTINATIONS, TYPEWRITER_WORDS } from '../data/goaDestinations';
 
@@ -115,6 +115,17 @@ export default function Hero({
   const [localDestination, setLocalDestination] = useState('Calangute & Baga Beach');
   const [localCheckIn, setLocalCheckIn] = useState(() => pickupDate || getTodayDateStr());
   const [localCheckOut, setLocalCheckOut] = useState(() => dropDate || getNextDayDateStr(3));
+  // Dates: the calendar never offers past days; drop-off / check-out is at least 1 day after the start.
+  // (Typed dates are corrected when the field loses focus, so typing a year is not interrupted.)
+  const todayStr = getTodayDateStr();
+  const startOk = (v) => (v && v >= todayStr ? v : todayStr);
+  const endMin = addDays(startOk(localCheckIn), 1);
+  const changeStart = (v) => {
+    setLocalCheckIn(v);
+    if (v && v >= todayStr && localCheckOut && localCheckOut <= v) setLocalCheckOut(addDays(v, 1));
+  };
+  const fixStart = () => { if (startOk(localCheckIn) !== localCheckIn) changeStart(todayStr); };
+  const fixEnd = () => { if (!localCheckOut || localCheckOut < endMin) setLocalCheckOut(endMin); };
   const [localGuests, setLocalGuests] = useState(hotelAdults || 2);
   const [transferPickup, setTransferPickup] = useState(pickupLoc || 'Manohar Intl Airport, Mopa (GOX)');
   const [transferDropoff, setTransferDropoff] = useState(dropLoc || 'Candolim & Calangute Beach');
@@ -216,18 +227,23 @@ export default function Hero({
 
   const handleSearchClick = (e) => {
     if (e) e.preventDefault();
+    // never search with a past date (e.g. an old date kept from an earlier visit): use corrected dates below
+    const checkIn = startOk(localCheckIn);
+    const checkOut = localCheckOut && localCheckOut > checkIn ? localCheckOut : addDays(checkIn, 1);
+    if (checkIn !== localCheckIn) setLocalCheckIn(checkIn);
+    if (checkOut !== localCheckOut) setLocalCheckOut(checkOut);
 
     if (searchTab === 'cabs') {
       if (setPickupLoc && transferPickup) setPickupLoc(transferPickup);
       if (setDropLoc && transferDropoff) setDropLoc(transferDropoff);
-      if (setPickupDate && localCheckIn) setPickupDate(localCheckIn);
+      if (setPickupDate && checkIn) setPickupDate(checkIn);
       if (setSearchTriggered) setSearchTriggered(true);
       if (onNavigateTab) onNavigateTab('cabs');
       return;
     }
 
     if (searchTab === 'packages') {
-      if (setPickupDate && localCheckIn) setPickupDate(localCheckIn);
+      if (setPickupDate && checkIn) setPickupDate(checkIn);
       if (setSearchQuery && localDestination) setSearchQuery(localDestination);
       if (setSearchTriggered) setSearchTriggered(true);
       if (onNavigateTab) onNavigateTab('packages');
@@ -239,8 +255,8 @@ export default function Hero({
     if (searchTab === 'hotels') {
       if (setPickupLoc && localDestination) setPickupLoc(localDestination);
       if (setSearchQuery && localDestination) setSearchQuery(localDestination);
-      if (setPickupDate && localCheckIn) setPickupDate(localCheckIn);
-      if (setDropDate && localCheckOut) setDropDate(localCheckOut);
+      if (setPickupDate && checkIn) setPickupDate(checkIn);
+      if (setDropDate && checkOut) setDropDate(checkOut);
       if (setSearchTriggered) setSearchTriggered(true);
       if (onNavigateTab) onNavigateTab('hotels');
       if (handleSearchSubmit) handleSearchSubmit('hotels');
@@ -250,7 +266,7 @@ export default function Hero({
 
     if (searchTab === 'activities') {
       if (setSearchQuery && activityType) setSearchQuery(activityType);
-      if (setPickupDate && localCheckIn) setPickupDate(localCheckIn);
+      if (setPickupDate && checkIn) setPickupDate(checkIn);
       if (setSearchTriggered) setSearchTriggered(true);
       if (onNavigateTab) onNavigateTab('activities');
       if (handleSearchSubmit) handleSearchSubmit('activities');
@@ -259,8 +275,8 @@ export default function Hero({
     }
 
     // Default: Self Drive
-    if (setPickupDate && localCheckIn) setPickupDate(localCheckIn);
-    if (setDropDate && localCheckOut) setDropDate(localCheckOut);
+    if (setPickupDate && checkIn) setPickupDate(checkIn);
+    if (setDropDate && checkOut) setDropDate(checkOut);
     if (setPickupLoc && localDestination) setPickupLoc(localDestination);
     if (setDropLoc) setDropLoc('');
     if (setSearchTriggered) setSearchTriggered(true);
@@ -1083,6 +1099,19 @@ export default function Hero({
                 <MapPin size={14} />
                 <span>Sightseeing &amp; Activities</span>
               </button>
+
+              {/* Opens the Craft My Trip builder (its own page, no search fields here) */}
+              <button
+                type="button"
+                className="hero-tab-btn"
+                onClick={() => {
+                  if (onNavigateTab) onNavigateTab('craftmytrip');
+                  scrollToResultsSection();
+                }}
+              >
+                <Sparkles size={14} />
+                <span>Design Your Own Package</span>
+              </button>
             </div>
 
             {/* Dynamic Search Fields based on Selected Tab */}
@@ -1113,7 +1142,9 @@ export default function Hero({
                         type="date"
                         className="search-field-input"
                         value={localCheckIn}
-                        onChange={(e) => setLocalCheckIn(e.target.value)}
+                        min={todayStr}
+                        onChange={(e) => changeStart(e.target.value)}
+                        onBlur={fixStart}
                       />
                     </div>
                   </div>
@@ -1126,7 +1157,9 @@ export default function Hero({
                         type="date"
                         className="search-field-input"
                         value={localCheckOut}
+                        min={endMin}
                         onChange={(e) => setLocalCheckOut(e.target.value)}
+                        onBlur={fixEnd}
                       />
                     </div>
                   </div>
@@ -1179,7 +1212,9 @@ export default function Hero({
                         type="date"
                         className="search-field-input"
                         value={localCheckIn}
-                        onChange={(e) => setLocalCheckIn(e.target.value)}
+                        min={todayStr}
+                        onChange={(e) => changeStart(e.target.value)}
+                        onBlur={fixStart}
                       />
                     </div>
                   </div>
@@ -1228,7 +1263,9 @@ export default function Hero({
                         type="date"
                         className="search-field-input"
                         value={localCheckIn}
-                        onChange={(e) => setLocalCheckIn(e.target.value)}
+                        min={todayStr}
+                        onChange={(e) => changeStart(e.target.value)}
+                        onBlur={fixStart}
                       />
                     </div>
                   </div>
@@ -1277,7 +1314,9 @@ export default function Hero({
                         type="date"
                         className="search-field-input"
                         value={localCheckIn}
-                        onChange={(e) => setLocalCheckIn(e.target.value)}
+                        min={todayStr}
+                        onChange={(e) => changeStart(e.target.value)}
+                        onBlur={fixStart}
                       />
                     </div>
                   </div>
@@ -1290,7 +1329,9 @@ export default function Hero({
                         type="date"
                         className="search-field-input"
                         value={localCheckOut}
+                        min={endMin}
                         onChange={(e) => setLocalCheckOut(e.target.value)}
+                        onBlur={fixEnd}
                       />
                     </div>
                   </div>
@@ -1339,7 +1380,9 @@ export default function Hero({
                         type="date"
                         className="search-field-input"
                         value={localCheckIn}
-                        onChange={(e) => setLocalCheckIn(e.target.value)}
+                        min={todayStr}
+                        onChange={(e) => changeStart(e.target.value)}
+                        onBlur={fixStart}
                       />
                     </div>
                   </div>

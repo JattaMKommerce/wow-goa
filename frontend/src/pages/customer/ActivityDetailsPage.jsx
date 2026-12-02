@@ -422,6 +422,11 @@ export default function ActivityDetailsPage({
                 Secure booking
               </div>
 
+              {/* Optional, separately charged: a guide is never included in the activity price */}
+              <a href="/hire-guide" className="d-block mt-3 p-2 rounded-3 border text-decoration-none text-xs text-dark" style={{ background: '#F8FAFC' }}>
+                <span className="fw-bold">Want a local guide?</span> Hire a verified WOW GOA tour guide separately <ChevronRight size={12} />
+              </a>
+
             </div>
           </div>
 

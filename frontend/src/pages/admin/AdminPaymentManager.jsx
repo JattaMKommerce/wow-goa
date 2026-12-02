@@ -376,7 +376,8 @@ export default function AdminPaymentManager({
                       )}
                       {(b.payment_screenshot || b.payment_proof) && (
                         <a
-                          href={b.payment_screenshot || b.payment_proof}
+                          href={api.isPrivateFileRef(b.payment_screenshot || b.payment_proof) ? '#' : (b.payment_screenshot || b.payment_proof)}
+                          onClick={(e) => { e.preventDefault(); api.openPaymentProof(b.payment_screenshot || b.payment_proof); }}
                           target="_blank"
                           rel="noreferrer"
                           className="btn btn-sm btn-link p-0 text-xxs d-block text-start text-decoration-none mt-0.5"

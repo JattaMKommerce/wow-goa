@@ -832,15 +832,17 @@ export default function B2BSelfDriveFlow({ partner, activeMode, onBookingSuccess
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header */}
-            <div className="p-3.5 text-white d-flex align-items-center justify-content-between" style={{ background: '#0D1B2E' }}>
-              <div>
-                <span className="badge bg-warning text-dark text-xxs fw-bold px-2 py-0.5 rounded-pill mb-1">
+            <div className="text-white d-flex align-items-center justify-content-between gap-3" style={{ background: '#0D1B2E', padding: '16px 20px' }}>
+              <div style={{ minWidth: 0 }}>
+                <span className="badge bg-warning text-dark text-xxs fw-bold px-2 py-1 rounded-pill mb-2 d-inline-block">
                   B2B VEHICLE BOOKING CONFIRMATION
                 </span>
-                <h5 className="fw-bold mb-0 text-white font-heading">{selectedVehicle.name}</h5>
+                <h5 className="fw-bold mb-0 text-white font-heading text-break">{selectedVehicle.name}</h5>
               </div>
-              <button 
-                className="btn btn-link text-white-50 p-0 border-0" 
+              <button
+                type="button"
+                aria-label="Close"
+                className="btn btn-link text-white-50 p-0 border-0 flex-shrink-0"
                 onClick={() => {
                   setIsBookingModalOpen(false);
                   setBookingSuccessData(null);
@@ -854,7 +856,7 @@ export default function B2BSelfDriveFlow({ partner, activeMode, onBookingSuccess
             <div className="p-4 overflow-y-auto flex-grow-1" style={{ background: '#F8F9FA' }}>
               {bookingSuccessData ? (
                 <div className="text-center py-4">
-                  <div className="rounded-circle p-3 bg-success bg-opacity-20 text-success d-inline-flex mb-3">
+                  <div className="rounded-circle d-inline-flex align-items-center justify-content-center mb-3" style={{ width: '76px', height: '76px', background: '#D1F2E0', color: '#198754' }}>
                     <CheckCircle2 size={42} />
                   </div>
                   <h4 className="fw-bold text-dark font-heading mb-1">
@@ -873,7 +875,7 @@ export default function B2BSelfDriveFlow({ partner, activeMode, onBookingSuccess
                     </div>
                     <div className="d-flex justify-content-between text-xs py-1 border-bottom">
                       <span className="text-muted">Rental Schedule:</span>
-                      <span className="fw-bold text-dark">{pickupDate} to {dropDate} ({daysCount} Days)</span>
+                      <span className="fw-bold text-dark">{pickupDate} to {dropDate} ({daysCount} {Number(daysCount) === 1 ? 'Day' : 'Days'})</span>
                     </div>
                     <div className="d-flex justify-content-between text-xs py-1 border-bottom">
                       <span className="text-muted">Pickup Location:</span>

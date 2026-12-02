@@ -1828,7 +1828,7 @@ export default function SearchWidget({
                       <span className="fw-bold text-dark small"><Wand2 size={14} className="text-warning me-1" /> Custom Goa Getaway</span>
                       <button type="button" className="btn btn-sm btn-link p-0 text-muted" onClick={() => setActiveDropdown(null)}><X size={16} /></button>
                     </div>
-                    <p className="text-muted small mb-2">Craft My Trip customizes your complete itinerary covering rental rides, boutique hotels, scenic sightseeing, and flights.</p>
+                    <p className="text-muted small mb-2">Craft My Trip customizes your complete itinerary covering self-drive rides, chauffeur taxis, boutique hotels, scenic sightseeing, and flights.</p>
                     <div className="d-flex flex-column gap-1">
                       <div className="p-2 rounded bg-light small fw-bold text-dark d-flex align-items-center gap-2">
                         <span>🏖️</span> North Goa: Calangute, Baga, Anjuna

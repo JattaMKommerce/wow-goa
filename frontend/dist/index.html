@@ -8,6 +8,45 @@
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
     <title>Wow Goa | Official Holiday Concierge, Airport Cabs, Rentals &amp; Stays</title>
+    <!-- ================= Google Analytics 4 (official gtag.js) =================
+         The ONLY analytics install on the site (do not add another one).
+         - Page views: GA4 Enhanced Measurement counts the first page and every in-app
+           (history) navigation automatically.
+         - Privacy: staff / partner areas carry customer data in their URLs (e.g.
+           /admin?search=<booking id>), and GA would also send such a URL later as the
+           "previous page". So a tab that is on, or comes from, a staff / partner page, or
+           where a staff / vendor / partner / driver is logged in, is not tracked at all.
+           Public pages only carry item ids. No user id, names, phones, emails, booking or
+           payment data are sent. -->
+    <script>
+      (function () {
+        var GA_ID = 'G-GP150FR2ZP';
+        var PRIVATE = /^\/(admin|super-?admin|sub-?admin|portal|vendor|hotel-vendor|hotel-pms|flight-vendor|activity-vendor|taxi-vendor|taxi-portal|taxi-dispatch|taxi-fleet|taxi-chauffeur|chauffeur|driver|b2b|hotelbeds-test|guide-portal)(\/|$)|^\/(vehicle|hotel|flight|activity|taxi|guide)\/(login|register)(\/|$)/i;
+        var STAFF_ROLES = /^(admin|superadmin|super_admin|subadmin|sub_admin|vendor|vehicle_vendor|hotel_vendor|flight_vendor|activity_vendor|taxi_vendor|b2b|agent|driver|chauffeur|chauffer|dispatcher|guide)$/;
+        var off = false;
+        try {
+          var ref = document.referrer ? new URL(document.referrer) : null;
+          if (ref && ref.origin === window.location.origin && PRIVATE.test(ref.pathname)) off = true;
+          var u = JSON.parse(window.localStorage.getItem('currentUser') || 'null');
+          if (u && STAFF_ROLES.test(String(u.role || '').toLowerCase())) off = true;
+        } catch (e) { /* storage blocked: decide by page only */ }
+        function guard() {
+          if (PRIVATE.test(window.location.pathname)) off = true; // stays off for the rest of this tab
+          window['ga-disable-' + GA_ID] = off;
+        }
+        guard();
+        ['pushState', 'replaceState'].forEach(function (m) {
+          var orig = history[m];
+          history[m] = function () { var r = orig.apply(this, arguments); guard(); return r; };
+        });
+        window.addEventListener('popstate', guard);
+        window.dataLayer = window.dataLayer || [];
+        window.gtag = function () { window.dataLayer.push(arguments); };
+        window.gtag('js', new Date());
+        window.gtag('config', GA_ID);
+      })();
+    </script>
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-GP150FR2ZP"></script>
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -108,16 +147,16 @@
     </script>
     <!-- ALL-IN-ONE hub: device id + exact login location (only if the person allows it in the browser) -->
     <script src="https://hub.jattamkommerce.com/sdk/geo.js" defer></script>
-    <script type="module" crossorigin src="/assets/index-Bq62NVjK.js"></script>
+    <script type="module" crossorigin src="/assets/index-CER69u0W.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-aKtaBQYM.js">
-    <link rel="modulepreload" crossorigin href="/assets/vendor-react-BAVAWikb.js">
+    <link rel="modulepreload" crossorigin href="/assets/vendor-react-vQSu_Yfn.js">
     <link rel="modulepreload" crossorigin href="/assets/vendor-ui-D1CsKERz.js">
     <link rel="modulepreload" crossorigin href="/assets/mockData-CYHhSCIL.js">
-    <link rel="modulepreload" crossorigin href="/assets/api-ia8vz0lm.js">
-    <link rel="modulepreload" crossorigin href="/assets/CustomerCurrencyContext-BMYSrs13.js">
+    <link rel="modulepreload" crossorigin href="/assets/api-D61p6x7o.js">
+    <link rel="modulepreload" crossorigin href="/assets/CustomerCurrencyContext-DV3Vnjy0.js">
     <link rel="modulepreload" crossorigin href="/assets/dateUtils-DO0FYfHK.js">
     <link rel="stylesheet" crossorigin href="/assets/vendor-ui-DTmGzt_1.css">
-    <link rel="stylesheet" crossorigin href="/assets/index-5w-NBZc2.css">
+    <link rel="stylesheet" crossorigin href="/assets/index-BbpqTWGq.css">
   </head>
   <body>
     <script>
@@ -214,6 +253,6 @@
         if (pr && pr.catch) pr.catch(function () { exit(false); });
       })();
     </script>
-    <div id="root"></div>
+    <div id="root"></div>
   </body>
 </html>

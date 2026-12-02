@@ -3,7 +3,7 @@ import {
   CreditCard, CheckCircle, Clock, AlertTriangle, X, Upload,
   Star, Zap, RefreshCw, Calendar, ChevronRight
 } from 'lucide-react';
-import { apiFetch, API_BASE } from '../../services/api';
+import { apiFetch, API_BASE, uploadPaymentProof } from '../../services/api';
 
 const COLORS = { primary: '#FF6333', dark: '#0D1B2E' };
 
@@ -83,12 +83,8 @@ export default function AdminSubscriptionPanel({ currentUser }) {
       // Upload proof first if manual payment
       let proofUrl = '';
       if (proofFile) {
-        const fd = new FormData();
-        fd.append('action', 'upload_image');
-        fd.append('image', proofFile);
-        const upRes = await apiFetch(`${API_BASE}?action=upload_image`, { method: 'POST', body: fd });
-        const upData = await upRes.json();
-        proofUrl = upData.url || '';
+        // Private storage: only WOW GOA admins can open it
+        proofUrl = await uploadPaymentProof(proofFile, 'subscription');
       }
 
       const res = await apiFetch(API_BASE, {
@@ -287,7 +283,7 @@ export default function AdminSubscriptionPanel({ currentUser }) {
                   <h6 className="fw-bold mb-3" style={{ color: COLORS.dark }}>Upload Payment Proof</h6>
                   <div className="mb-3">
                     <label className="form-label" style={{ fontSize: '0.78rem', color: '#475569' }}>Payment Screenshot / Receipt *</label>
-                    <input type="file" className="form-control" accept="image/*" onChange={handleFileChange} />
+                    <input type="file" className="form-control" accept="image/jpeg,image/png,image/webp,image/avif" onChange={handleFileChange} />
                     {proofPreview && <img src={proofPreview} alt="proof" className="mt-2 rounded-2" style={{ maxHeight: '120px', objectFit: 'cover' }} />}
                   </div>
                   <div className="row g-2">

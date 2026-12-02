@@ -1682,7 +1682,10 @@ export async function chatWithAI(messages, context = null, leadMeta = {}) {
     context: data.context || null,
     craft_proposal: data.craft_proposal || null,
     lead_id: data.lead_id || null,
-    ai_lead_id: data.ai_lead_id || null
+    ai_lead_id: data.ai_lead_id || null,
+    suggestions: Array.isArray(data.suggestions) ? data.suggestions : null,
+    cards: Array.isArray(data.cards) ? data.cards : null,
+    cards_more: data.cards_more && data.cards_more.url ? data.cards_more : null
   };
 }
 
@@ -2992,6 +2995,228 @@ export const activityVendorSave = (data) => activityVendorCall('activity_vendor_
 export const activityVendorToggle = (id, isActive) => activityVendorCall('activity_vendor_save', { id, is_active: isActive ? 1 : 0, only_toggle_active: 1 });
 export const activityVendorDelete = (id) => activityVendorCall('activity_vendor_delete', { id });
 export const activityAdminReview = (id, decision, reason = '') => activityVendorCall('activity_admin_review', { id, decision, reason });
+
+// ─── Tour guides (separate module, role "guide") ──────────────────────────
+// Form uploads (registration, documents) go as multipart; files are stored privately on the server.
+async function guideMultipart(action, formData) {
+  try {
+    formData.set('action', action);
+    const res = await apiFetch(`${API_BASE}?action=${action}`, { method: 'POST', body: formData });
+    const data = await res.json().catch(() => null);
+    if (data && typeof data === 'object') return data;
+    return { success: false, error: `Server error (HTTP ${res.status}).` };
+  } catch (err) {
+    return { success: false, error: 'Cannot reach the server. Please try again.' };
+  }
+}
+// Private files (ID proofs, photo) come back as a blob URL for this browser tab only.
+async function guideBlob(action, params) {
+  try {
+    const res = await apiFetch(API_BASE, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...params }) });
+    const type = res.headers.get('Content-Type') || '';
+    if (!res.ok || type.includes('application/json')) {
+      const data = await res.json().catch(() => null);
+      return { success: false, error: data?.error || 'File not available.' };
+    }
+    const blob = await res.blob();
+    return { success: true, url: URL.createObjectURL(blob), type };
+  } catch (err) {
+    return { success: false, error: 'Cannot reach the server. Please try again.' };
+  }
+}
+// ─── Private payment proofs (wallet recharge / booking / subscription screenshots) ───
+// Stored privately on the server; the saved value is a reference like "private:payment_proofs/...".
+export const isPrivateFileRef = (v) => typeof v === 'string' && v.startsWith('private:');
+export async function uploadPaymentProof(file, purpose = 'payment') {
+  const fd = new FormData();
+  fd.set('file', file);
+  fd.set('purpose', purpose);
+  const r = await guideMultipart('upload_payment_proof', fd);
+  if (!r?.success || !r.ref) throw new Error(r?.error || 'Could not upload the payment proof.');
+  return r.ref;
+}
+// Returns a URL the browser can show: a blob URL for private files, the same URL for older public ones.
+export async function resolvePaymentProofUrl(ref) {
+  if (!isPrivateFileRef(ref)) return ref;
+  const r = await guideBlob('view_private_file', { ref });
+  if (!r?.success) throw new Error(r?.error || 'Proof not available.');
+  return r.url;
+}
+export async function openPaymentProof(ref) {
+  if (!isPrivateFileRef(ref)) { window.open(ref, '_blank', 'noopener,noreferrer'); return; }
+  const w = window.open('', '_blank');
+  try {
+    const url = await resolvePaymentProofUrl(ref);
+    if (w) w.location.href = url; else window.location.href = url;
+  } catch (e) {
+    if (w) w.close();
+    alert(e.message || 'Proof not available.');
+  }
+}
+
+// WOWGOA Tribe - Module 1: departures and hotel room blocks (Admin / Super Admin only; checked on the server)
+export const tribeAdminOptions = () => activityVendorCall('tribe_admin_options');
+export const tribeAdminListDepartures = (status = '') => activityVendorCall('tribe_admin_list_departures', status ? { status } : {});
+export const tribeAdminGetDeparture = (id) => activityVendorCall('tribe_admin_get_departure', { id });
+export const tribeAdminSaveDeparture = (fields) => activityVendorCall('tribe_admin_save_departure', fields);
+export const tribeAdminSetStatus = (id, status, reason = '') => activityVendorCall('tribe_admin_set_status', { id, status, reason });
+export const tribeAdminDeleteDeparture = (id) => activityVendorCall('tribe_admin_delete_departure', { id });
+export const tribeAdminSaveBlock = (fields) => activityVendorCall('tribe_admin_save_block', fields);
+export const tribeAdminReleaseBlock = (blockId, rooms) => activityVendorCall('tribe_admin_release_block', { block_id: blockId, rooms });
+export const tribeAdminPackageContent = (packageId) => activityVendorCall('tribe_admin_package_content', { package_id: packageId });
+export const tribeAdminAllBookings = (filter = '', q = '') => activityVendorCall('tribe_admin_all_bookings', { filter, q });
+export const tribeAdminInfluencers = (status = '') => activityVendorCall('tribe_admin_influencers', { status });
+export const tribeAdminInfluencerDecision = (influencerId, decision, note = '') => activityVendorCall('tribe_admin_influencer_decision', { influencer_id: influencerId, decision, note });
+export const tribeAdminInfluencerCommission = (influencerId, amount) => activityVendorCall('tribe_admin_influencer_commission', { influencer_id: influencerId, amount });
+export const tribeAdminInfluencerMarkPaid = (influencerId, reference) => activityVendorCall('tribe_admin_influencer_mark_paid', { influencer_id: influencerId, reference });
+
+// WOWGOA Tribe influencers: their own sign-in, kept apart from customer / staff sessions
+const TRIBE_INF_KEY = 'tribe_influencer_token';
+export const getInfluencerToken = () => { try { return localStorage.getItem(TRIBE_INF_KEY) || ''; } catch (e) { return ''; } };
+export const setInfluencerToken = (t) => { try { if (t) localStorage.setItem(TRIBE_INF_KEY, t); else localStorage.removeItem(TRIBE_INF_KEY); } catch (e) { /* storage blocked */ } };
+async function tribeInfluencerCall(action, params = {}, withLogin = true) {
+  try {
+    const res = await apiFetch(API_BASE, {
+      method: 'POST',
+      token: withLogin ? getInfluencerToken() : '',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, ...params }),
+    });
+    const data = await res.json().catch(() => null);
+    if (data && typeof data === 'object') return { ...data, httpStatus: res.status };
+    return { success: false, error: `Server error (HTTP ${res.status}).`, httpStatus: res.status };
+  } catch (err) {
+    return { success: false, error: 'Cannot reach the server. Please try again.' };
+  }
+}
+export const tribeInfluencerApply = (fields) => tribeInfluencerCall('tribe_influencer_apply', fields, false);
+export const tribeInfluencerLogin = (email, password) => tribeInfluencerCall('tribe_influencer_login', { email, password }, false);
+export const tribeInfluencerMe = () => tribeInfluencerCall('tribe_influencer_me');
+export const tribeInfluencerSavePayout = (fields) => tribeInfluencerCall('tribe_influencer_save_payout', fields);
+export const tribeRefClick = (refCode, departureId) => tribeInfluencerCall('tribe_ref_click', { ref_code: refCode, departure_id: departureId }, false);
+
+// WOWGOA Tribe - Module 2: Family Booking
+export const tribeAdminConfirmBlockPrice = (blockId, confirmed) => activityVendorCall('tribe_admin_confirm_block_price', { block_id: blockId, confirmed: confirmed ? 1 : 0 });
+export const tribeAdminBookingDecision = (bookingId, decision, reason = '') => activityVendorCall('tribe_admin_booking_decision', { booking_id: bookingId, decision, reason });
+export const tribeAdminSetRoomNo = (allocationId, roomNo) => activityVendorCall('tribe_admin_set_room_no', { allocation_id: allocationId, room_no: roomNo });
+export const tribeAdminCancelBooking = (bookingId, reason) => activityVendorCall('tribe_admin_cancel_booking', { booking_id: bookingId, reason });
+
+/** Public / customer Tribe calls always use the CUSTOMER's own sign-in (never an admin token in the same browser). */
+async function tribeCustomerCall(action, params = {}, withLogin = true) {
+  try {
+    const res = await apiFetch(API_BASE, {
+      method: 'POST',
+      token: withLogin ? (getCustomerToken() || '') : '',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, ...params }),
+    });
+    const data = await res.json().catch(() => null);
+    if (data && typeof data === 'object') return { ...data, httpStatus: res.status };
+    return { success: false, error: `Server error (HTTP ${res.status}).`, httpStatus: res.status };
+  } catch (err) {
+    return { success: false, error: 'Cannot reach the server. Please try again.' };
+  }
+}
+export const tribePublicList = () => tribeCustomerCall('tribe_public_list', {}, false);
+export const tribePublicGet = (code) => tribeCustomerCall('tribe_public_get', { code }, false);
+export const tribeFamilyQuote = (fields) => tribeCustomerCall('tribe_family_quote', fields, false);
+export const tribeFamilyBook = (fields) => tribeCustomerCall('tribe_family_book', fields);
+export const tribeMyBookings = () => tribeCustomerCall('tribe_my_bookings');
+export const tribeSubmitPayment = (bookingId, utr) => tribeCustomerCall('tribe_submit_payment', { booking_id: bookingId, utr });
+export const tribeCancelMyBooking = (bookingId) => tribeCustomerCall('tribe_cancel_my_booking', { booking_id: bookingId });
+export const tribePaymentDetails = () => tribeCustomerCall('tribe_payment_details', {}, false);
+export const tribeVoucherData = (bookingId) => tribeCustomerCall('tribe_voucher_data', { booking_id: bookingId });
+// Stranger Trips voucher PDF (same design as other services). Returns { success, blob } or { success: false, error }.
+export async function tribeVoucherPdf(bookingId) {
+  try {
+    const res = await apiFetch(API_BASE, { method: 'POST', token: getCustomerToken() || '', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'tribe_voucher_pdf', booking_id: bookingId }) });
+    const type = res.headers.get('Content-Type') || '';
+    if (!res.ok || !type.includes('application/pdf')) { const data = await res.json().catch(() => null); return { success: false, error: (data && data.error) || `Server error (HTTP ${res.status}).` }; }
+    return { success: true, blob: await res.blob() };
+  } catch (err) {
+    return { success: false, error: 'Cannot reach the server. Please try again.' };
+  }
+}
+
+// WOWGOA Tribe - Module 3: Stranger (solo) Booking, private room + Tribe business-rule settings
+export const tribeStrangerQuote = (fields) => tribeCustomerCall('tribe_stranger_quote', fields, false);
+export const tribeStrangerBook = (fields) => tribeCustomerCall('tribe_stranger_book', fields);
+export const tribeAdminSettingsGet = () => activityVendorCall('tribe_admin_settings_get');
+export const tribeAdminSettingsSave = (settings) => activityVendorCall('tribe_admin_settings_save', { settings });
+
+export const guideFormOptions = () => activityVendorCall('guide_form_options');
+export const guideRegister = (formData) => guideMultipart('guide_register', formData);
+export const guideMe = () => activityVendorCall('guide_me');
+export const guideProfileUpdate = (fields) => activityVendorCall('guide_profile_update', fields);
+export const guideDocumentUpload = (docType, file) => {
+  const fd = new FormData();
+  fd.set('doc_type', docType);
+  fd.set('file', file);
+  return guideMultipart('guide_document_upload', fd);
+};
+export const guideDocumentView = (documentId) => guideBlob('guide_document_view', { document_id: documentId });
+export const guidePhotoView = (guideId) => guideBlob('guide_photo_view', { guide_id: guideId });
+export const guideGalleryPhoto = (guideId, photoId) => guideBlob('guide_gallery_photo', { guide_id: guideId, photo_id: photoId });
+export const guideDocumentRemove = (documentId) => activityVendorCall('guide_document_remove', { document_id: documentId });
+export const guideResubmit = (note = '') => activityVendorCall('guide_resubmit', { note });
+// Guide bookings, availability, GPS, reports (one server action per call).
+// asCustomer = send the customer's OTP-login token (customers may also have a staff session in the same browser).
+export async function guideAction(action, params = {}, asCustomer = false) {
+  try {
+    const opts = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...params }) };
+    if (asCustomer) opts.token = getCustomerToken();
+    const res = await apiFetch(`${API_BASE}?action=${action}`, opts);
+    const data = await res.json().catch(() => null);
+    if (data && typeof data === 'object') return { ...data, httpStatus: res.status };
+    return { success: false, error: `Server error (HTTP ${res.status}).`, httpStatus: res.status };
+  } catch (err) {
+    return { success: false, error: 'Cannot reach the server. Please check your connection.' };
+  }
+}
+// Customer "I have paid": UTR + optional screenshot (multipart, customer token).
+export async function guidePaymentSubmit(bookingId, utr, file = null) {
+  try {
+    const fd = new FormData();
+    fd.set('action', 'guide_payment_submit'); fd.set('booking_id', bookingId); fd.set('utr', utr);
+    if (file) fd.set('proof', file);
+    const res = await apiFetch(`${API_BASE}?action=guide_payment_submit`, { method: 'POST', body: fd, token: getCustomerToken() });
+    const data = await res.json().catch(() => null);
+    if (data && typeof data === 'object') return { ...data, httpStatus: res.status };
+    return { success: false, error: `Server error (HTTP ${res.status}).` };
+  } catch (err) {
+    return { success: false, error: 'Cannot reach the server. Please try again.' };
+  }
+}
+// Opens the customer's payment screenshot (customer who uploaded it, or WOW GOA staff) in a new tab.
+export async function openGuidePaymentProof(bookingId, asCustomer = false) {
+  const w = window.open('', '_blank');
+  try {
+    const opts = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'guide_payment_proof', booking_id: bookingId }) };
+    if (asCustomer) opts.token = getCustomerToken();
+    const res = await apiFetch(API_BASE, opts);
+    const type = res.headers.get('Content-Type') || '';
+    if (!res.ok || type.includes('application/json')) { const d = await res.json().catch(() => null); throw new Error(d?.error || 'Screenshot not available.'); }
+    const url = URL.createObjectURL(await res.blob());
+    if (w) w.location.href = url; else window.location.href = url;
+  } catch (e) {
+    if (w) w.close();
+    alert(e.message || 'Screenshot not available.');
+  }
+}
+export function getSignedInCustomer() {
+  try {
+    const c = JSON.parse(localStorage.getItem('customerUser') || 'null');
+    return c && isSignedToken(c.token) ? c : null;
+  } catch (e) { return null; }
+}
+// Admin / Super Admin: guide applications
+export const guideAdminList = (status = 'ACTION', search = '') => activityVendorCall('guide_admin_list', { status, search });
+export const guideAdminDetail = (guideId) => activityVendorCall('guide_admin_detail', { guide_id: guideId });
+export const guideDocumentReview = (documentId, decision, note = '') => activityVendorCall('guide_document_review', { document_id: documentId, decision, note });
+export const guideAdminReview = (guideId, decision, reason = '') => activityVendorCall('guide_admin_review', { guide_id: guideId, decision, reason });
+export const guideSuperAdminDecide = (guideId, decision, reason = '') => activityVendorCall('guide_superadmin_decide', { guide_id: guideId, decision, reason });
+export const guideSuspend = (guideId, reason) => activityVendorCall('guide_suspend', { guide_id: guideId, reason });
+export const guideReactivate = (guideId, reason) => activityVendorCall('guide_reactivate', { guide_id: guideId, reason });
 
 // ─── Hotel Booking Settings API ──────────────────────────────────────────
 export async function fetchHotelBookingSettings() {

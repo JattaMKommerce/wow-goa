@@ -21,8 +21,8 @@
     <script>
       (function () {
         var GA_ID = 'G-GP150FR2ZP';
-        var PRIVATE = /^\/(admin|super-?admin|sub-?admin|portal|vendor|hotel-vendor|hotel-pms|flight-vendor|activity-vendor|taxi-vendor|taxi-portal|taxi-dispatch|taxi-fleet|taxi-chauffeur|chauffeur|driver|b2b|hotelbeds-test)(\/|$)|^\/(vehicle|hotel|flight|activity|taxi)\/login(\/|$)/i;
-        var STAFF_ROLES = /^(admin|superadmin|super_admin|subadmin|sub_admin|vendor|vehicle_vendor|hotel_vendor|flight_vendor|activity_vendor|taxi_vendor|b2b|agent|driver|chauffeur|chauffer|dispatcher)$/;
+        var PRIVATE = /^\/(admin|super-?admin|sub-?admin|portal|vendor|hotel-vendor|hotel-pms|flight-vendor|activity-vendor|taxi-vendor|taxi-portal|taxi-dispatch|taxi-fleet|taxi-chauffeur|chauffeur|driver|b2b|hotelbeds-test|guide-portal)(\/|$)|^\/(vehicle|hotel|flight|activity|taxi|guide)\/(login|register)(\/|$)/i;
+        var STAFF_ROLES = /^(admin|superadmin|super_admin|subadmin|sub_admin|vendor|vehicle_vendor|hotel_vendor|flight_vendor|activity_vendor|taxi_vendor|b2b|agent|driver|chauffeur|chauffer|dispatcher|guide)$/;
         var off = false;
         try {
           var ref = document.referrer ? new URL(document.referrer) : null;

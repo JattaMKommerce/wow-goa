@@ -1000,6 +1000,9 @@ class BookingService {
                         } elseif ($serviceType === 'activity' || $serviceType === 'sightseeing') {
                             $vendorRole = 'activity_vendor';
                             $notifType = 'activity_booking';
+                        } elseif ($serviceType === 'taxi' || $serviceType === 'cab') {
+                            $vendorRole = 'taxi_vendor';
+                            $notifType = 'taxi_booking';
                         }
                         
                         createAuthoritativeNotification(
@@ -1080,6 +1083,60 @@ class BookingService {
                     );
                 }
             } catch (Exception $ne) {}
+
+            // 13b. Sync linked taxi_dispatches record for Craft My Trip or direct Taxi bookings
+            try {
+                $customsParsed = is_array($payload['customizations'] ?? null)
+                    ? $payload['customizations']
+                    : (is_string($payload['customizations'] ?? null) ? json_decode($payload['customizations'], true) : []);
+                $craftTaxi = is_array($customsParsed) ? ($customsParsed['taxi'] ?? null) : null;
+                if ($serviceType === 'taxi' || $serviceType === 'cab' || is_array($craftTaxi)) {
+                    $tblCheck = $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='taxi_dispatches'")->fetchColumn();
+                    if ($tblCheck) {
+                        $tDispId = 'WG-TX-' . rand(100000, 999000);
+                        $tPickup = trim((string)($craftTaxi['pickupLocation'] ?? ($payload['pickup_loc'] ?? ($payload['pickup_location'] ?? 'Goa Airport'))));
+                        $tDrop = trim((string)($craftTaxi['dropoffLocation'] ?? ($payload['drop_loc'] ?? ($payload['drop_location'] ?? 'All Goa Sightseeing'))));
+                        $tTime = trim((string)($craftTaxi['pickupTime'] ?? ($payload['pickup_time'] ?? '10:00 AM')));
+                        $tTier = trim((string)($craftTaxi['name'] ?? ($payload['vehicle_name'] ?? 'Chauffeur Taxi')));
+                        $tFare = floatval($craftTaxi['price'] ?? $totalAmount);
+                        $tService = (!empty($craftTaxi['serviceMode']) && $craftTaxi['serviceMode'] === 'transfer') ? 'Airport / Point Transfer' : 'Craft My Trip Chauffeur';
+                        $tOtp = (string)rand(1000, 9990);
+                        $tNow = date('Y-m-d H:i:s');
+
+                        $stmtTd = $pdo->prepare("
+                            INSERT INTO taxi_dispatches (
+                                id, booking_id, vendor_id, customer_name, customer_phone, service_type,
+                                pickup_location, dropoff_location, pickup_time, vehicle_tier,
+                                status, otp, fare_amount, payment_status, current_lat, current_lng,
+                                created_at, updated_at
+                            ) VALUES (
+                                ?, ?, 'taxi_vendor_goa', ?, ?, ?,
+                                ?, ?, ?, ?,
+                                'PENDING_ALLOCATION', ?, ?, ?, 15.4989, 73.8278,
+                                ?, ?
+                            )
+                        ");
+                        $stmtTd->execute([
+                            $tDispId, $bookingId, $custName, $rawPhone, $tService,
+                            $tPickup, $tDrop, trim($depDate . ' ' . $tTime), $tTier,
+                            $tOtp, $tFare, $paymentStatus, $tNow, $tNow
+                        ]);
+
+                        if (function_exists('createAuthoritativeNotification') && $authoritativeVendorId !== 'taxi_vendor_goa') {
+                            createAuthoritativeNotification(
+                                $pdo,
+                                'taxi_vendor_goa',
+                                'taxi_vendor',
+                                'taxi_booking',
+                                'New Craft My Trip Taxi Dispatch #' . $bookingId,
+                                "New taxi request ({$tTier}: {$tPickup} -> {$tDrop}) from {$custName}.",
+                                'booking',
+                                $bookingId
+                            );
+                        }
+                    }
+                }
+            } catch (Throwable $txe) {}
 
             // 13. Release Expired Temporary Holds & Clean Hold for this Vehicle
             try {

@@ -34,6 +34,8 @@ import { getTodayDateStr, addDays } from '../../utils/dateUtils';
 import NotificationSoundToggle from '../../components/common/NotificationSoundToggle';
 import { handleIncomingNotifications, registerSeenNotifications, getRelativeTimeString, parseNotificationTitleAndStatus } from '../../utils/notificationSound';
 import CustomerReviewModal from '../../components/customer/CustomerReviewModal';
+import CustomerGuideBookings from '../../components/guides/CustomerGuideBookings';
+import { CustomerTribeTrips } from '../../components/tribe/TribeBookingCard';
 
 const SIDEBAR_GROUPS = [
   {
@@ -47,6 +49,8 @@ const SIDEBAR_GROUPS = [
     items: [
       { id: 'selfdrive', label: 'My Self Drive Holidays', icon: <Compass size={16} />, highlight: true },
       { id: 'activities', label: 'Sightseeing & Activities', icon: <Sparkles size={16} /> },
+      { id: 'guides', label: 'My Guide Bookings', icon: <MapPin size={16} /> },
+      { id: 'stranger-trips', label: 'My Stranger Trips', icon: <Users size={16} /> },
       { id: 'bookings', label: 'All My Bookings', icon: <Calendar size={16} /> },
     ]
   },
@@ -1006,13 +1010,15 @@ export default function CustomerPortalPage({
   };
 
   const TOP_NAV_ITEMS = [
-    { id: 'overview', label: 'Dashboard', icon: <LayoutDashboard size={15} /> },
-    { id: 'selfdrive', label: 'My Self Drive Holidays', icon: <Compass size={15} />, highlight: true },
-    { id: 'activities', label: 'Sightseeing & Activities', icon: <Sparkles size={15} /> },
-    { id: 'bookings', label: 'My Bookings', icon: <Calendar size={15} /> },
-    { id: 'explore', label: 'Explore', icon: <Sparkles size={15} /> },
-    { id: 'wallet', label: 'Wallet & Rewards', icon: <Wallet size={15} /> },
-    { id: 'payments', label: 'Payments', icon: <CreditCard size={15} /> },
+    { id: 'overview', label: 'Dashboard', short: 'Dashboard', icon: <LayoutDashboard size={15} /> },
+    { id: 'selfdrive', label: 'My Self Drive Holidays', short: 'Self Drive', icon: <Compass size={15} />, highlight: true },
+    { id: 'activities', label: 'Sightseeing & Activities', short: 'Activities', icon: <Sparkles size={15} /> },
+    { id: 'guides', label: 'My Guide Bookings', short: 'Guides', icon: <MapPin size={15} /> },
+    { id: 'stranger-trips', label: 'My Stranger Trips', short: 'Stranger Trips', icon: <Users size={15} /> },
+    { id: 'bookings', label: 'My Bookings', short: 'Bookings', icon: <Calendar size={15} /> },
+    { id: 'explore', label: 'Explore', short: 'Explore', icon: <Sparkles size={15} /> },
+    { id: 'wallet', label: 'Wallet & Rewards', short: 'Wallet', icon: <Wallet size={15} /> },
+    { id: 'payments', label: 'Payments', short: 'Payments', icon: <CreditCard size={15} /> },
   ];
 
   const customerNotificationItems = React.useMemo(() => {
@@ -1057,11 +1063,11 @@ export default function CustomerPortalPage({
       
       {/* ─── 1. TOP FULL-WIDTH NAVBAR ─── */}
       <header className="sticky-top bg-white border-bottom shadow-xs customer-portal-header" style={{ zIndex: 1030, ...(selectedBookingDetails ? { display: 'none' } : {}) }}>
-        <div className="container-fluid px-3 px-md-4 px-xl-5" style={{ maxWidth: '1440px' }}>
-          <div className="d-flex align-items-center justify-content-between py-2.5" style={{ minHeight: '68px' }}>
-            
+        <div className="container-fluid px-3 px-md-4" style={{ maxWidth: '1840px' }}>
+          <div className="d-flex align-items-center justify-content-between gap-3 py-2.5" style={{ minHeight: '68px' }}>
+
             {/* ── LEFT: Brand Logo & Customer Portal Title ── */}
-            <div className="d-flex align-items-center gap-3">
+            <div className="d-flex align-items-center gap-3 flex-shrink-0">
               <a 
                 href="/" 
                 onClick={(e) => {
@@ -1088,7 +1094,7 @@ export default function CustomerPortalPage({
 
             {/* ── CENTER: Desktop Top Navigation Links (lg and up) ── */}
             {customerUser && (
-              <nav className="d-none d-lg-flex align-items-center gap-1 gap-xl-1.5 flex-nowrap">
+              <nav className="cp-topnav d-none d-xl-flex align-items-center justify-content-center gap-1 flex-nowrap flex-grow-1">
                 {TOP_NAV_ITEMS.map((item) => {
                   const isActive = (activeTab === item.id) || (item.id === 'explore' && activeTab === 'overview-explore');
                   return (
@@ -1096,7 +1102,8 @@ export default function CustomerPortalPage({
                       key={item.id}
                       type="button"
                       onClick={() => handleNavClick(item.id === 'explore' ? 'overview' : item.id, item.id === 'explore' ? 'explore' : 'all')}
-                      className={`btn btn-sm rounded-pill px-2.5 px-xl-3 py-1.5 py-xl-2 text-xs fw-bold d-flex align-items-center gap-1.5 transition-all border-0 text-nowrap flex-shrink-0 ${
+                      title={item.label}
+                      className={`cp-topnav-item btn btn-sm rounded-pill py-2 text-xs fw-bold d-flex align-items-center gap-1 transition-all border-0 text-nowrap flex-shrink-0 ${
                         isActive
                           ? 'btn-warning text-dark shadow-xs'
                           : 'btn-light text-secondary hover-text-dark bg-transparent'
@@ -1108,9 +1115,10 @@ export default function CustomerPortalPage({
                       }}
                     >
                       <span className="flex-shrink-0">{item.icon}</span>
-                      <span className="text-nowrap" style={{ whiteSpace: 'nowrap' }}>{item.label}</span>
+                      <span className="cp-nav-full text-nowrap" style={{ whiteSpace: 'nowrap' }}>{item.label}</span>
+                      <span className="cp-nav-short text-nowrap" style={{ whiteSpace: 'nowrap' }}>{item.short}</span>
                       {item.highlight && !isActive && (
-                        <span className="badge bg-warning text-dark text-xxs px-1.5 py-0.5 rounded-pill fw-black ms-0.5 text-nowrap" style={{ fontSize: '8px' }}>
+                        <span className="badge bg-warning text-dark text-xxs px-1 py-0.5 rounded-pill fw-black text-nowrap" style={{ fontSize: '8px' }}>
                           HOT
                         </span>
                       )}
@@ -1121,8 +1129,8 @@ export default function CustomerPortalPage({
             )}
 
             {/* ── RIGHT: Quick Actions, Notifications, Profile Dropdown & Mobile Hamburger ── */}
-            <div className="d-flex align-items-center gap-2 gap-md-3">
-              
+            <div className="d-flex align-items-center gap-2 gap-md-3 flex-shrink-0">
+
               {/* Direct Storefront Link */}
               <a 
                 href="/" 
@@ -1132,7 +1140,7 @@ export default function CustomerPortalPage({
                     onNavigateHome();
                   }
                 }}
-                className="btn btn-outline-dark btn-sm rounded-pill px-3 py-1.5 text-xs d-none d-xl-flex align-items-center gap-1.5 fw-bold"
+                className="cp-storefront-link btn btn-outline-dark btn-sm rounded-pill px-3 py-1.5 text-xs align-items-center gap-1 fw-bold"
               >
                 <span>Storefront</span>
                 <ArrowRight size={13} />
@@ -1301,7 +1309,7 @@ export default function CustomerPortalPage({
                       <div className="rounded-circle d-flex align-items-center justify-content-center bg-warning text-dark fw-bold font-heading flex-shrink-0 shadow-xs" style={{ width: '30px', height: '30px', fontSize: '13px' }}>
                         {(customerUser?.name || 'G').charAt(0).toUpperCase()}
                       </div>
-                      <span className="fw-bold text-dark text-xs d-none d-sm-inline-block text-truncate" style={{ maxWidth: '110px' }}>
+                      <span className="cp-avatar-name fw-bold text-dark text-xs text-truncate" style={{ maxWidth: '110px' }}>
                         {customerUser?.name || 'Customer'}
                       </span>
                       <ChevronDown size={14} className="text-muted" />
@@ -1367,7 +1375,7 @@ export default function CustomerPortalPage({
                   <button 
                     type="button" 
                     onClick={() => setMobileMenuOpen(!mobileMenuOpen)} 
-                    className="btn btn-sm btn-light border d-lg-none p-2 rounded-circle"
+                    className="btn btn-sm btn-light border d-xl-none p-2 rounded-circle"
                     aria-label="Toggle navigation menu"
                     style={{ width: '38px', height: '38px' }}
                   >
@@ -1384,7 +1392,7 @@ export default function CustomerPortalPage({
       {/* ─── 2. MOBILE RESPONSIVE DRAWER OVERLAY ─── */}
       {mobileMenuOpen && customerUser && (
         <div 
-          className="position-fixed top-0 start-0 w-100 h-100 bg-dark bg-opacity-50 d-lg-none animate-fade-in"
+          className="position-fixed top-0 start-0 w-100 h-100 bg-dark bg-opacity-50 d-xl-none animate-fade-in"
           style={{ zIndex: 1040 }}
           onClick={() => setMobileMenuOpen(false)}
         >
@@ -1828,6 +1836,14 @@ export default function CustomerPortalPage({
                     onOpenBookingDetails={handleOpenBookingDetails}
                     onNavigateTab={(tab, optCat) => handleNavClick(tab, optCat)}
                   />
+                )}
+
+                {activeTab === 'guides' && (
+                  <div className="p-1"><CustomerGuideBookings /></div>
+                )}
+
+                {activeTab === 'stranger-trips' && (
+                  <div className="p-1"><CustomerTribeTrips /></div>
                 )}
 
                 {activeTab === 'activities' && (

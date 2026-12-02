@@ -622,6 +622,68 @@ export default function RegistrationFlow({
                     </button>
                   </div>
                 </div>
+
+                {/* 6. TOUR GUIDE (separate guide module with its own registration and approval) */}
+                <div className="col-12 col-md-6 col-xl-4">
+                  <div
+                    className="card h-100 border-0 rounded-4 shadow-lg text-white p-4 d-flex flex-column justify-content-between transition-all"
+                    style={{
+                      background: 'rgba(255, 255, 255, 0.06)',
+                      backdropFilter: 'blur(12px)',
+                      border: '1px solid rgba(255, 255, 255, 0.15)',
+                      cursor: 'pointer',
+                      transition: 'all 0.25s ease'
+                    }}
+                    onClick={() => window.location.assign('/guide/register')}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.transform = 'translateY(-6px)';
+                      e.currentTarget.style.borderColor = '#16A34A';
+                      e.currentTarget.style.boxShadow = '0 16px 32px rgba(22, 163, 74, 0.25)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.transform = 'none';
+                      e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.15)';
+                      e.currentTarget.style.boxShadow = '';
+                    }}
+                  >
+                    <div>
+                      <div className="d-flex justify-content-between align-items-start mb-3">
+                        <div className="p-3 rounded-4 text-white d-inline-flex align-items-center justify-content-center shadow" style={{ background: '#16A34A' }}>
+                          <User size={28} />
+                        </div>
+                        <span className="badge bg-opacity-20 text-sky-300 border border-sky-500 border-opacity-30 px-2.5 py-1 rounded-pill text-xxs">
+                          GUIDE PORTAL
+                        </span>
+                      </div>
+
+                      <h4 className="fw-bold fs-5 text-white font-heading mb-2">
+                        Tour Guide
+                      </h4>
+                      <p className="text-white-50 text-xs mb-3">
+                        Local, heritage, nature &amp; food tour guides. Verified by WOW GOA before customers can book you.
+                      </p>
+
+                      <div className="pt-2 border-top border-white-10 text-xxs text-white-50 mb-3">
+                        Assigned Role: <code className="text-warning">guide</code>
+                        <br />
+                        Access Route: <code className="text-info">/guide/login</code>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="btn btn-primary fw-bold rounded-pill w-100 py-2 text-xs d-flex align-items-center justify-content-center gap-2 font-heading shadow-sm"
+                      style={{ background: '#16A34A', borderColor: '#16A34A' }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        window.location.assign('/guide/register');
+                      }}
+                    >
+                      <span>Register as Tour Guide</span>
+                      <ArrowRight size={14} />
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

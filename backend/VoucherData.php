@@ -30,6 +30,7 @@ function voucherBuildPdfData(PDO $pdo, array $b, array $ctx = []): array {
     $type = strtolower($first($b['type'] ?? '', $b['service_type'] ?? ''));
     $isHB = strpos($itemId, 'hb-') === 0 || ($c['supplier'] ?? '') === 'hotelbeds';
     $isHotel = $isHB || $type === 'hotel' || strpos($type, 'hotel') !== false || $str($b['hotel_name'] ?? '') !== '';
+    $isChauffeurTaxi = in_array($type, ['taxi', 'cab'], true) || (!empty($c['taxi']) && empty($c['vehicle']));
     $isVehicle = !$isHotel && (in_array($type, ['vehicle', 'car', 'bike', 'scooter', 'self-drive', 'self_drive', 'rental', 'taxi', 'cab'], true)
         || $str($b['vehicle_name'] ?? '') !== '' || $str($b['assigned_vehicle_plate'] ?? '') !== '');
 
@@ -199,34 +200,40 @@ function voucherBuildPdfData(PDO $pdo, array $b, array $ctx = []): array {
     } elseif ($isVehicle) {
         // ── Vehicle ──
         $days = (int)($b['booking_days'] ?? 0) ?: max(1, (int)round((strtotime($str($b['drop_date'] ?? '')) - strtotime($str($b['pickup_date'] ?? ''))) / 86400));
-        $d['title'] = $first($b['vehicle_name'] ?? '', $b['assigned_vehicle_model'] ?? '', $b['item_name'] ?? '', 'Vehicle rental');
-        $withDriver = !empty($b['driver_required']) && $b['driver_required'] !== '0';
-        $d['subtitle'] = $withDriver ? 'With driver' : 'Self-drive rental';
+        $d['title'] = $first($b['vehicle_name'] ?? '', $b['assigned_vehicle_model'] ?? '', $b['item_name'] ?? '', $isChauffeurTaxi ? 'Chauffeur taxi' : 'Vehicle rental');
+        $withDriver = $isChauffeurTaxi || (!empty($b['driver_required']) && $b['driver_required'] !== '0');
+        $d['subtitle'] = $isChauffeurTaxi ? 'Chauffeur-driven taxi' : ($withDriver ? 'With driver' : 'Self-drive rental');
         $plate = $str($b['assigned_vehicle_plate'] ?? '');
         if ($plate !== '') { $d['ref_label'] = 'Vehicle No'; $d['ref_value'] = $plate; }
         $imageUrl = $first($b['vehicle_image'] ?? '', $b['image'] ?? '');
         $pick = $first($b['pickup_loc'] ?? '', $b['pickup_location'] ?? '', 'Goa');
         $drop = $first($b['drop_loc'] ?? '', $b['drop_location'] ?? '', $pick);
-        $d['rows'][] = ['label' => $days . ' Day' . ($days === 1 ? '' : 's') . ' Rental', 'cols' => [
+        $d['rows'][] = ['label' => $days . ' Day' . ($days === 1 ? '' : 's') . ($isChauffeurTaxi ? ' Taxi' : ' Rental'), 'cols' => [
             ['Pickup', $day($b['pickup_date'] ?? ''), 'at ' . $clock($first($b['pickup_time'] ?? '', '10:00 AM'))],
             ['Drop', $day($first($b['drop_date'] ?? '', $b['return_date'] ?? '')), 'by ' . $clock($first($b['drop_time'] ?? '', '10:00 AM'))],
         ]];
         $d['rows'][] = ['label' => 'Locations', 'cols' => [['Pickup location', $pick, ''], ['Drop location', $drop, '']]];
         $d['rows'][] = $guestRow('Customer');
-        $vehLines = [$plate !== '' ? 'Registration: ' . $plate : 'Registration number is shared at handover.'];
+        $vehLines = [$plate !== '' ? 'Registration: ' . $plate : ($isChauffeurTaxi ? 'Cab and chauffeur details are shared prior to pickup.' : 'Registration number is shared at handover.')];
         if ($withDriver) {
             $drv = $str($b['assigned_driver_name'] ?? '');
-            $vehLines[] = $drv !== '' ? 'Driver: ' . $drv . ($str($b['assigned_driver_phone'] ?? '') !== '' ? ' (' . $str($b['assigned_driver_phone']) . ')' : '') : 'Driver details are shared before pickup.';
+            $vehLines[] = $drv !== '' ? 'Driver: ' . $drv . ($str($b['assigned_driver_phone'] ?? '') !== '' ? ' (' . $str($b['assigned_driver_phone'] ?? '') . ')' : '') : 'Driver details are shared before pickup.';
         }
         $d['rows'][] = ['label' => '1 Vehicle', 'title' => $d['title'], 'lines' => $vehLines];
-        $twoWheeler = in_array($type, ['bike', 'scooter'], true)
-            || preg_match('/\b(bike|scooter|scooty|activa|dio|jupiter|ntorq|access|fascino|pulsar|enfield|bullet|classic 350|himalayan|duke|vespa|aerox|burgman)\b/i', $d['title']);
-        $d['notes'] = array_values(array_filter([
-            'Carry your original physical Driving Licence and a Govt. photo ID for handover.',
-            $twoWheeler ? 'Helmets are mandatory for rider and pillion on all two-wheelers in Goa.' : '',
-            'Return the vehicle with the same fuel level as at handover.',
-            'For airport delivery, our executive meets you outside arrivals.',
-        ]));
+        $twoWheeler = !$isChauffeurTaxi && (in_array($type, ['bike', 'scooter'], true)
+            || preg_match('/\b(bike|scooter|scooty|activa|dio|jupiter|ntorq|access|fascino|pulsar|enfield|bullet|classic 350|himalayan|duke|vespa|aerox|burgman)\b/i', $d['title']));
+        $d['notes'] = $isChauffeurTaxi
+            ? [
+                'No Driving Licence or security deposit is required for chauffeur-driven taxi bookings.',
+                'Keep a Govt. photo ID handy and be ready at your pickup point 10 minutes before scheduled time.',
+                'Our verified Goa chauffeur will coordinate with you ahead of pickup.',
+            ]
+            : array_values(array_filter([
+                'Carry your original physical Driving Licence and a Govt. photo ID for handover.',
+                $twoWheeler ? 'Helmets are mandatory for rider and pillion on all two-wheelers in Goa.' : '',
+                'Return the vehicle with the same fuel level as at handover.',
+                'For airport delivery, our executive meets you outside arrivals.',
+            ]));
         $driverCharge = $num($b['driver_charge'] ?? 0);
         $disc = $num($b['tier_discount_applied'] ?? 0);
         $base = $total - $driverCharge + $disc;

@@ -1431,3 +1431,18 @@ body.voucher-modal-active {
   }
 }
 
+
+/* ─── Customer portal top nav: keep every link + bell + profile on screen at all widths ─── */
+.cp-topnav { min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.cp-topnav::-webkit-scrollbar { display: none; }
+.cp-topnav-item { padding-left: 12px !important; padding-right: 12px !important; gap: 6px !important; }
+.cp-nav-short { display: none; }
+.cp-storefront-link { display: none !important; }
+.cp-avatar-name { display: none; }
+/* Phones/tablets use the hamburger menu, so there is room for the name */
+@media (min-width: 576px) and (max-width: 1199.98px) { .cp-avatar-name { display: inline-block; } }
+/* Narrower desktops: short labels ("Self Drive", "Guides", "Wallet"...) */
+@media (max-width: 1599.98px) { .cp-nav-full { display: none; } .cp-nav-short { display: inline; } }
+@media (max-width: 1399.98px) { .cp-topnav-item { padding-left: 9px !important; padding-right: 9px !important; } }
+/* Wide screens: full labels plus Storefront button and name */
+@media (min-width: 1760px) { .cp-avatar-name { display: inline-block; } .cp-storefront-link { display: flex !important; } }

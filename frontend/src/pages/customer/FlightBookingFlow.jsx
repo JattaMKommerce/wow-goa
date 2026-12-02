@@ -195,7 +195,7 @@ export default function FlightBookingFlow({ offer, onBack, onComplete }) {
                         </div>
                         <div className="col-md-6">
                           <label className="form-label">Date of Birth</label>
-                          <input type="date" className="form-control" value={p.born_on} onChange={e => updatePassenger(p.id, 'born_on', e.target.value)} required />
+                          <input type="date" className="form-control" max={new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())} value={p.born_on} onChange={e => updatePassenger(p.id, 'born_on', e.target.value)} required />
                         </div>
                         <div className="col-md-6">
                           <label className="form-label">Gender</label>

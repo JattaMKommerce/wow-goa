@@ -1266,7 +1266,7 @@ export default function AdminDashboard({
   const handleUploadPaymentProof = async (bookingId, file) => {
     if (!file) return;
     try {
-      const url = await api.uploadImage(file);
+      const url = await api.uploadPaymentProof(file, 'booking'); // private storage
       await api.updateBookingPayment(bookingId, null, url);
       // Refresh bookings
       const bkgs = await api.fetchBookings();
@@ -1349,7 +1349,7 @@ export default function AdminDashboard({
                     <label className="form-label small fw-bold">UPI QR Code URL (Upload or Paste)</label>
                     <div className="d-flex gap-2">
                       <input type="text" className="form-control" value={upiQrUrl} onChange={e => setUpiQrUrl(e.target.value)} placeholder="https://..." />
-                      <input type="file" accept="image/*" className="form-control w-50" onChange={async (e) => {
+                      <input type="file" accept="image/jpeg,image/png,image/webp,image/avif" className="form-control w-50" onChange={async (e) => {
                         if (e.target.files && e.target.files[0]) {
                           try {
                             const url = await api.uploadImage(e.target.files[0]);
@@ -1402,7 +1402,7 @@ export default function AdminDashboard({
                     </td>
                     <td>
                       {b.payment_proof || b.payment_screenshot ? (
-                        <a href={b.payment_proof || b.payment_screenshot} target="_blank" rel="noreferrer" className="btn btn-sm btn-outline-info rounded-pill px-3 py-1">View Image</a>
+                        <a href={api.isPrivateFileRef(b.payment_proof || b.payment_screenshot) ? '#' : (b.payment_proof || b.payment_screenshot)} target="_blank" rel="noreferrer" className="btn btn-sm btn-outline-info rounded-pill px-3 py-1" onClick={(e) => { e.preventDefault(); api.openPaymentProof(b.payment_proof || b.payment_screenshot); }}>View Image</a>
                       ) : (
                         <span className="text-muted text-xs">No Proof</span>
                       )}

@@ -92,7 +92,7 @@ export default function AdminWalletRecharges({ vendors }) {
                       <td><span className="badge bg-light text-dark border">{t.reference_id || 'N/A'}</span></td>
                       <td>
                         {t.payment_proof ? (
-                          <a href={t.payment_proof} target="_blank" rel="noopener noreferrer" className="btn btn-sm btn-link p-0">View Proof</a>
+                          <a href={api.isPrivateFileRef(t.payment_proof) ? '#' : t.payment_proof} target="_blank" rel="noopener noreferrer" className="btn btn-sm btn-link p-0" onClick={(e) => { e.preventDefault(); api.openPaymentProof(t.payment_proof); }}>View Proof</a>
                         ) : '—'}
                       </td>
                       <td>

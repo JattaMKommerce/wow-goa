@@ -18,6 +18,8 @@ import AdminCustomerManagement from './AdminCustomerManagement';
 import AdminBookingManagement from './AdminBookingManagement';
 import AdminStorefrontLeadsTab from './AdminStorefrontLeadsTab';
 import AdminActivitiesManagement from './AdminActivitiesManagement';
+import GuideManagementHub from '../../components/guides/GuideManagementHub';
+import TribeDeparturesManager from '../../components/tribe/TribeDeparturesManager';
 import HotelVendorDashboard from '../vendor/HotelVendorDashboard';
 import VendorDashboard from '../vendor/VendorDashboard';
 import FlightVendorDashboard from '../vendor/FlightVendorDashboard';
@@ -71,6 +73,7 @@ const SIDEBAR_GROUPS = [
     label: 'Inventory',
     items: [
       { id: 'packages', label: 'Manage Packages', icon: <Compass size={15} /> },
+      { id: 'tribe_departures', label: 'Stranger Trips', icon: <Users size={15} />, staffOnly: true },
       { id: 'admin_hotels', label: 'Manage Hotel', icon: <Hotel size={15} /> },
       { id: 'hotel_destinations', label: 'Nearby Destinations', icon: <MapPin size={15} /> },
       { id: 'admin_vehicles', label: 'Manage Vehicle', icon: <Shield size={15} /> },
@@ -84,6 +87,7 @@ const SIDEBAR_GROUPS = [
       { id: 'taxi_crm', label: 'Taxi Dispatch & Fleet CRM', icon: <Car size={15} /> },
       { id: 'drivers', label: 'Driver Management', icon: <Users size={15} /> },
       { id: 'vendors', label: 'Vendor Management', icon: <Building size={15} /> },
+      { id: 'tour_guides', label: 'Tour Guides', icon: <Users size={15} />, staffOnly: true },
       { id: 'wallets', label: 'Vendor Wallets', icon: <Wallet size={15} /> },
     ]
   },
@@ -381,6 +385,8 @@ export default function AdminPortalPage({
     if (currentPath === '/admin/bookings') return 'bookings';
     if (currentPath === '/admin/drivers') return 'drivers';
     if (currentPath === '/admin/activities' || currentPath === '/admin/sightseeing') return 'admin_activities';
+    if (currentPath === '/admin/tour-guides' || currentPath === '/admin/guides') return 'tour_guides';
+    if (currentPath === '/admin/tribe-departures' || currentPath === '/admin/tribe' || currentPath === '/admin/stranger-trips') return 'tribe_departures';
     if (currentPath === '/admin/reviews') return 'reviews';
     if (currentPath === '/admin/wallets' || currentPath === '/admin/payment' || currentPath === '/admin/payments' || currentPath === '/admin/settlements') return 'wallets';
     if (currentPath === '/admin/platform-revenue') return 'platform_revenue';
@@ -412,6 +418,10 @@ export default function AdminPortalPage({
         window.history.replaceState(null, '', '/admin/bookings');
       } else if (targetTab === 'drivers') {
         window.history.replaceState(null, '', '/admin/drivers');
+      } else if (targetTab === 'tour_guides') {
+        window.history.replaceState(null, '', '/admin/tour-guides');
+      } else if (targetTab === 'tribe_departures') {
+        window.history.replaceState(null, '', '/admin/tribe-departures');
       } else if (targetTab === 'reviews') {
         window.history.replaceState(null, '', '/admin/reviews');
       } else if (targetTab === 'wallets') {
@@ -872,6 +882,14 @@ export default function AdminPortalPage({
         );
       case 'admin_activities':
         return <AdminActivitiesManagement currentUser={currentUser} />;
+      case 'tour_guides':
+        // Admin / Super Admin only (the server refuses sub-admins too)
+        if (currentUser?.role === 'subadmin' || currentUser?.role === 'sub_admin') return <div className="p-4 text-muted">Tour guide applications are handled by Admin and Super Admin.</div>;
+        return <GuideManagementHub currentUser={currentUser} />;
+      case 'tribe_departures':
+        // Admin / Super Admin only (the server refuses sub-admins too)
+        if (currentUser?.role === 'subadmin' || currentUser?.role === 'sub_admin') return <div className="p-4 text-muted">Tribe departures are managed by Admin and Super Admin.</div>;
+        return <TribeDeparturesManager />;
       case 'availability': {
         return (
           <div className="p-3 p-xl-4 w-100" style={{ boxSizing: 'border-box' }}>
@@ -1021,9 +1039,12 @@ export default function AdminPortalPage({
             </div>
           </div>
           <div className="flex-grow-1 py-2">
-            {SIDEBAR_GROUPS.map((group, idx) => (
-              <SidebarGroup key={group.label} group={group} activeTab={adminActiveTab} onSelect={handleTabChange} defaultOpen={idx < 3} />
-            ))}
+            {SIDEBAR_GROUPS.map((group, idx) => {
+              // staff-only items (e.g. Tour Guides) are hidden from sub-admins
+              const isSub = currentUser?.role === 'subadmin' || currentUser?.role === 'sub_admin';
+              const g2 = isSub ? { ...group, items: group.items.filter((i) => !i.staffOnly) } : group;
+              return <SidebarGroup key={group.label} group={g2} activeTab={adminActiveTab} onSelect={handleTabChange} defaultOpen={idx < 3} />;
+            })}
           </div>
           <div className="p-3 flex-shrink-0" style={{ borderTop: '1px solid rgba(255,255,255,0.06)' }}>
             <button onClick={onLogout} className="btn w-100 d-flex align-items-center gap-2 py-2 px-3 border-0 rounded-3" style={{ background: 'rgba(255,99,51,0.1)', color: '#FF6333', fontSize: '0.85rem', fontWeight: 600 }}>

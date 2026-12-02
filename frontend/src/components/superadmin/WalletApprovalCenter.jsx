@@ -4,7 +4,7 @@ import {
   RefreshCw, Users, ArrowUpRight, ArrowDownRight, Filter, Download, DollarSign, TrendingUp, ShieldAlert,
   Phone, Mail, MessageSquare, Send, Bell, Check, AlertOctagon, HelpCircle, FileText, Search
 } from 'lucide-react';
-import { apiFetch, API_BASE } from '../../services/api';
+import { apiFetch, API_BASE, isPrivateFileRef, resolvePaymentProofUrl } from '../../services/api';
 
 const COLORS = { primary: '#FF6333', dark: '#0D1B2E', success: '#16a34a', danger: '#dc2626', warn: '#ca8a04' };
 
@@ -26,12 +26,27 @@ function StatusBadge({ status }) {
 }
 
 function ProofModal({ url, onClose }) {
+  const [src, setSrc] = useState(isPrivateFileRef(url) ? '' : url);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    if (!isPrivateFileRef(url)) { setSrc(url); return undefined; }
+    let blobUrl = '';
+    resolvePaymentProofUrl(url).then((u) => { blobUrl = u; setSrc(u); }).catch((e) => setErr(e.message || 'Proof not available.'));
+    return () => { if (blobUrl) URL.revokeObjectURL(blobUrl); };
+  }, [url]);
   if (!url) return null;
+  if (err || !src) {
+    return (
+      <div className="position-fixed top-0 start-0 end-0 bottom-0 d-flex align-items-center justify-content-center text-white" style={{ background: 'rgba(0,0,0,0.8)', zIndex: 2000 }} onClick={onClose}>
+        {err || 'Loading proof…'}
+      </div>
+    );
+  }
   return (
     <div className="position-fixed top-0 start-0 end-0 bottom-0 d-flex align-items-center justify-content-center" style={{ background: 'rgba(0,0,0,0.8)', zIndex: 2000 }} onClick={onClose}>
       <div style={{ maxWidth: '90vw', maxHeight: '90vh', position: 'relative' }} onClick={e => e.stopPropagation()}>
         <button className="btn btn-dark position-absolute" style={{ top: -40, right: 0 }} onClick={onClose}><X size={18} /></button>
-        <img src={url} alt="Payment Proof" style={{ maxWidth: '80vw', maxHeight: '85vh', objectFit: 'contain', borderRadius: '8px' }} />
+        <img src={src} alt="Payment Proof" style={{ maxWidth: '80vw', maxHeight: '85vh', objectFit: 'contain', borderRadius: '8px' }} />
       </div>
     </div>
   );

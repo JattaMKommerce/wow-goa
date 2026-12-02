@@ -64,6 +64,7 @@ const SIDEBAR_GROUPS = [
     items: [
       { id: 'vendor_management', label: 'Vendor Management', icon: <Building size={15} /> },
       { id: 'vendor_verification', label: 'KYC & Verification', icon: <CheckCircle size={15} /> },
+      { id: 'tour_guides', label: 'Tour Guides', icon: <Users size={15} /> },
       { id: 'storefront_leads', label: 'Storefront Visitor Leads', icon: <Compass size={15} /> },
     ]
   },
@@ -72,6 +73,7 @@ const SIDEBAR_GROUPS = [
     items: [
       { id: 'visa_applications', label: 'Tourist Visa', icon: <FileText size={15} /> },
       { id: 'packages', label: 'Trip Packages', icon: <Compass size={15} /> },
+      { id: 'tribe_departures', label: 'Stranger Trips', icon: <Users size={15} /> },
       { id: 'vehicle_bookings', label: 'Vehicle Booking', icon: <Car size={15} /> },
       { id: 'hotel_bookings', label: 'Hotel Booking', icon: <Hotel size={15} /> },
       { id: 'hotel_booking_settings', label: 'Hotel Booking Settings', icon: <Hotel size={15} /> },
@@ -110,6 +112,7 @@ const PAGE_TITLES = {
   dashboard: 'ERP Dashboard',
   visa_applications: 'Tourist Visa Applications',
   packages: 'Trip Packages Management',
+  tribe_departures: 'Stranger Trips: Departures & Room Blocks',
   admin_management: 'Admin Management',
   user_management: 'Global User Management',
   reviews: 'Customer Reviews & Ratings Management',
@@ -126,6 +129,7 @@ const PAGE_TITLES = {
   drivers: 'Driver Management',
   vendor_management: 'Vendor Management',
   vendor_verification: 'KYC & Verification',
+  tour_guides: 'Tour Guide Management',
   lead_management: 'Lead Management',
   hotel_bookings: 'Hotel Booking',
   hotel_booking_settings: 'Hotel Booking Settings',

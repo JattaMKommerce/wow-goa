@@ -47,6 +47,16 @@ const VENDOR_LOGIN_CONFIG = {
     registerType: 'activity_vendor',
     registerLabel: 'Register as an Activities Vendor'
   },
+  guide: {
+    role: 'guide',
+    title: 'Tour Guide Portal',
+    subtitle: 'Verified Local Guides for Goa Travellers',
+    badge: 'TOUR GUIDE LOGIN',
+    icon: Compass,
+    destination: '/guide-portal',
+    registerType: 'guide',
+    registerLabel: 'Register as a Tour Guide'
+  },
   taxi: {
     role: 'taxi_vendor',
     title: 'Taxi & Fleet Operator Portal',

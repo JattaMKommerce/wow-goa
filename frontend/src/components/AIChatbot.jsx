@@ -11,6 +11,7 @@ import chatbotAnimationWebm from '../assets/chatbot-animation-hd.webm';
 import tara3dAvatar from '../assets/tara-concierge-3d.webp';
 import { chatWithAI, createAiLead, updateAiLeadChat, getAIChatbotSettings } from '../services/api';
 import { lockScroll, unlockScroll } from '../utils/scrollLock';
+import { normalizeUrl } from '../utils/bookingImageHelper';
 import { useIntroDone } from '../utils/introGate';
 
 const aiMessages = [
@@ -51,6 +52,8 @@ export default function AIChatbot() {
   const [activeProposal, setActiveProposal] = useState(null);
   const [showConfirmReplace, setShowConfirmReplace] = useState(false);
   const [chatMode, setChatMode] = useState('normal');
+  // Quick-reply chips sent by the server with each reply (real item names from the inventory)
+  const [serverChips, setServerChips] = useState(null);
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [dragDeltaY, setDragDeltaY] = useState(0);
@@ -995,11 +998,11 @@ export default function AIChatbot() {
     }
 
     if (currentLeadId) {
-      updateAiLeadChat(currentLeadId, newMessages, currentAiLeadId).catch(() => { });
+      updateAiLeadChat(currentLeadId, toPlainMessages(newMessages), currentAiLeadId).catch(() => { });
     }
 
     try {
-      const aiRes = await chatWithAI(newMessages, effectiveContext, {
+      const aiRes = await chatWithAI(toPlainMessages(newMessages), effectiveContext, {
         lead_id: currentLeadId,
         ai_lead_id: currentAiLeadId,
         customer_name: leadName || '',
@@ -1032,15 +1035,22 @@ export default function AIChatbot() {
         setActiveProposal(null);
       }
 
-      const updatedMessages = [...newMessages, { role: 'assistant', content: replyText }];
+      setServerChips(Array.isArray(aiRes?.suggestions) && aiRes.suggestions.length ? aiRes.suggestions.slice(0, 6) : null);
+
+      const updatedMessages = [...newMessages, {
+        role: 'assistant',
+        content: replyText,
+        ...(Array.isArray(aiRes?.cards) && aiRes.cards.length ? { cards: aiRes.cards, cardsMore: aiRes.cards_more || null } : {})
+      }];
       setMessages(updatedMessages);
 
       if (currentLeadId) {
-        updateAiLeadChat(currentLeadId, updatedMessages, currentAiLeadId).catch(() => { });
+        updateAiLeadChat(currentLeadId, toPlainMessages(updatedMessages), currentAiLeadId).catch(() => { });
       }
       window.dispatchEvent(new CustomEvent('realtime-lead-created', { detail: { lead_id: currentLeadId, ai_lead_id: currentAiLeadId } }));
       window.dispatchEvent(new CustomEvent('tripgalileo-notification-sync', { detail: { type: 'lead', lead_id: currentLeadId } }));
     } catch (err) {
+      setServerChips(null);
       const errorMessages = [...newMessages, {
         role: 'assistant',
         content: "I'm having trouble connecting to my system right now. Please try again in a moment!"
@@ -1119,28 +1129,34 @@ export default function AIChatbot() {
   };
 
   const isCraftModeActive = activeContext?.mode === 'craft_my_trip' || Boolean(activeProposal) || Boolean(activeContext?.craft_proposal);
+  // Example dates about two weeks ahead (never a date that has passed)
+  const chipDay = (offset) => new Date(Date.now() + offset * 864e5).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'Asia/Kolkata' });
+  const sampleRangeChip = `${chipDay(14)} to ${chipDay(17)}`;
+  const sampleDayChip = chipDay(14);
   let suggestions = DEFAULT_SUGGESTIONS;
   if (isCraftModeActive) {
     const lastMsg = messages[messages.length - 1]?.content || '';
-    if (lastMsg.includes('category of car') || lastMsg.includes('available vehicles') || lastMsg.includes('Luxury Cars & Premium') || lastMsg.includes('SUVs & 4x4') || lastMsg.includes('7-Seater')) {
+    if (serverChips) {
+      suggestions = serverChips;
+    } else if (lastMsg.includes('category of car') || lastMsg.includes('available vehicles') || lastMsg.includes('Luxury Cars & Premium') || lastMsg.includes('SUVs & 4x4') || lastMsg.includes('7-Seater')) {
       // Browsing car categories - show category chips
       if (lastMsg.includes('Luxury Cars & Premium') || lastMsg.includes('DEFENDAR')) {
-        suggestions = ['DEFENDAR', 'Toyota Fortuner'];
+        suggestions = ['💎 Luxury Cars', '🚙 SUVs / Thar', '🚐 7-Seater Ertiga'];
       } else if (lastMsg.includes('SUVs & 4x4') || lastMsg.includes('Mahindra Thar')) {
-        suggestions = ['Mahindra Thar', 'Hyundai Creta'];
+        suggestions = ['💎 Luxury Cars', '🚙 SUVs / Thar', '🚐 7-Seater Ertiga'];
       } else if (lastMsg.includes('7-Seater') || lastMsg.includes('Ertiga')) {
-        suggestions = ['Maruti Suzuki Ertiga'];
+        suggestions = ['💎 Luxury Cars', '🚙 SUVs / Thar', '🚐 7-Seater Ertiga'];
       } else {
         suggestions = ['💎 Luxury Cars', '🚙 SUVs / Thar', '🚐 7-Seater Ertiga', '🚗 Swift'];
       }
     } else if (lastMsg.includes('category of stay') || lastMsg.includes('star rating') || lastMsg.includes('5-Star Luxury') || lastMsg.includes('4-Star Beachfront') || lastMsg.includes('3-Star')) {
       // Browsing hotel star categories
       if (lastMsg.includes('5-Star Luxury') || lastMsg.includes('Taj Exotica')) {
-        suggestions = ['Taj Exotica Resort & Spa'];
+        suggestions = ['5-Star Luxury', '4-Star Beachfront', '3-Star Budget'];
       } else if (lastMsg.includes('4-Star Beachfront') || lastMsg.includes('Candolim')) {
-        suggestions = ['The Grand Candolim'];
+        suggestions = ['5-Star Luxury', '4-Star Beachfront', '3-Star Budget'];
       } else if (lastMsg.includes('3-Star') || lastMsg.includes('Casa Baga')) {
-        suggestions = ['Casa Baga Boutique Resort'];
+        suggestions = ['5-Star Luxury', '4-Star Beachfront', '3-Star Budget'];
       } else {
         suggestions = ['5-Star Luxury', '4-Star Beachfront', '3-Star Budget'];
       }
@@ -1162,22 +1178,29 @@ export default function AIChatbot() {
       const itName = activeContext.booking_preview.item_name || activeContext.active_item_name || 'Now';
       suggestions = [`Book ${itName} →`, 'Change dates', 'Explore Hotels', 'Rent a Car', 'Rent a Bike'];
     } else if (activeContext?.active_item_name) {
-      suggestions = [`Book ${activeContext.active_item_name} →`, 'Tomorrow for 3 days', 'This Weekend', 'Oct 25 to Oct 28'];
+      const itType = activeContext.active_item_type;
+      const bookChip = `Book ${activeContext.active_item_name} →`;
+      if (itType === 'package') suggestions = [bookChip, 'Cancellation policy', 'Payment & advance'];
+      else if (itType === 'activity' || itType === 'sightseeing') suggestions = [bookChip, 'Tomorrow for 2 people', `${sampleDayChip} for 2 people`];
+      else if (itType === 'hotel') suggestions = [bookChip, 'Tomorrow for 2 nights', 'This Weekend', sampleRangeChip];
+      else suggestions = [bookChip, 'Tomorrow for 3 days', 'This Weekend', sampleRangeChip];
+    } else if (serverChips) {
+      suggestions = serverChips;
     } else if (messages.length > 0) {
       const lastMsg = messages[messages.length - 1]?.content || '';
       const lastMsgLower = lastMsg.toLowerCase();
       if (lastMsgLower.includes('dates') || lastMsgLower.includes('when are you planning') || lastMsgLower.includes('travel dates')) {
-        suggestions = ['Tomorrow for 3 days', 'This Weekend', 'Oct 25 to Oct 28'];
+        suggestions = ['Tomorrow for 3 days', 'This Weekend', sampleRangeChip];
       } else if (lastMsgLower.includes('vehicle') || lastMsgLower.includes('car or a bike')) {
-        suggestions = ['Browse Cars', 'Browse Bikes', 'Mahindra Thar 4x4', 'Honda Activa 6G'];
+        suggestions = ['Browse Cars', 'Browse Bikes', '🚕 Book a taxi'];
       } else if (lastMsgLower.includes('hotel') || lastMsgLower.includes('resort') || lastMsgLower.includes('stay') || lastMsgLower.includes('room')) {
-        suggestions = ['Casa Baga Boutique Resort', 'The Grand Candolim', 'Taj Exotica Resort', 'Tomorrow for 3 days', 'This Weekend'];
+        suggestions = ['5-star hotels', 'Hotels in North Goa', 'Hotels in South Goa', 'Browse Hotels'];
       } else if (lastMsgLower.includes('bike') || lastMsgLower.includes('scooter')) {
-        suggestions = ['Royal Enfield Hunter 350', 'Honda Activa 6G', 'Royal Enfield Classic 350', 'Browse Bikes'];
+        suggestions = ['Scooters', 'Royal Enfield bikes', 'Browse Bikes'];
       } else if (lastMsgLower.includes('car') || lastMsgLower.includes('thar') || lastMsgLower.includes('suv')) {
-        suggestions = ['Mahindra Thar 4x4', 'Maruti Suzuki Ertiga', 'Hyundai Creta', 'Browse Cars'];
+        suggestions = ['7 seater cars', 'Automatic cars', 'SUVs', 'Browse Cars'];
       } else if (lastMsgLower.includes('scuba') || lastMsgLower.includes('activity') || lastMsgLower.includes('watersport')) {
-        suggestions = ['Scuba Diving Experience', 'Dudhsagar Waterfall Tour', 'Mandovi Sunset Cruise', 'Explore Activities'];
+        suggestions = ['Water sports', 'Sightseeing tours', 'Explore Activities'];
       }
     }
   }
@@ -1469,6 +1492,42 @@ export default function AIChatbot() {
           -webkit-overflow-scrolling: touch;
           touch-action: pan-y;
         }
+        /* Photo cards in chat replies (hotels, cars, bikes, packages, activities) */
+        .wg-chat-cards {
+          display: flex;
+          gap: 10px;
+          overflow-x: auto;
+          overflow-y: hidden;
+          padding: 2px 2px 8px;
+          scroll-snap-type: x proximity;
+          overscroll-behavior-x: contain;
+          touch-action: pan-x pan-y;
+          -webkit-overflow-scrolling: touch;
+        }
+        .wg-chat-card {
+          flex: 0 0 164px;
+          scroll-snap-align: start;
+          background: #fff;
+          border: 1px solid #e2e8f0 !important;
+          border-radius: 14px;
+          overflow: hidden;
+          box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+          cursor: pointer;
+          transition: transform 0.15s ease, box-shadow 0.15s ease;
+        }
+        .wg-chat-card.single { flex-basis: 232px; }
+        .wg-chat-card:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(15, 23, 42, 0.12); }
+        .wg-chat-card:focus-visible { outline: 2px solid #FF6B35; outline-offset: 2px; }
+        .wg-chat-card-img { height: 100px; background: linear-gradient(135deg, #fff7ed, #ffedd5); display: flex; align-items: center; justify-content: center; font-size: 30px; }
+        .wg-chat-card.single .wg-chat-card-img { height: 140px; }
+        .wg-chat-card-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .wg-chat-card-body { padding: 8px 10px 10px; }
+        .wg-chat-card-title { font-size: 12.5px; font-weight: 700; color: #0f172a; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 32px; }
+        .wg-chat-card-sub { font-size: 11px; color: #64748b; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .wg-chat-card-price { font-size: 13px; font-weight: 800; color: #c2410c; margin-top: 4px; }
+        .wg-chat-card-price small { font-size: 10.5px; font-weight: 600; color: #64748b; }
+        .wg-chat-card-cta { display: inline-block; margin-top: 6px; font-size: 11.5px; font-weight: 700; color: #FF6B35; }
+        .wg-chat-more { margin-top: 4px; padding: 7px 16px; border: 0; border-radius: 20px; background: linear-gradient(135deg, #FF6B35, #FF9F1C); color: #fff; font-weight: 700; font-size: 12.5px; box-shadow: 0 3px 10px rgba(255, 107, 53, 0.3); }
         .ai-chatbot-suggestions {
           overscroll-behavior-x: contain !important;
           overscroll-behavior-y: contain !important;
@@ -1891,6 +1950,7 @@ export default function AIChatbot() {
                       dangerouslySetInnerHTML={{
                         __html: typeof msg.content === 'string'
                           ? msg.content
+                            .replace(/</g, '&lt;').replace(/>/g, '&gt;')
                             // Bold: **text** → <strong>text</strong>
                             .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
                             // Inline italic: *text* → <em>text</em>
@@ -1935,6 +1995,9 @@ export default function AIChatbot() {
                           : msg.content
                       }}
                     />
+                    {msg.role === 'assistant' && Array.isArray(msg.cards) && msg.cards.length > 0 && (
+                      <ChatItemCards cards={msg.cards} more={msg.cardsMore} />
+                    )}
                   </div>
                 ))}
 
@@ -1982,7 +2045,7 @@ export default function AIChatbot() {
                       <div className="d-flex align-items-center justify-content-between p-2.5 rounded-3 mb-3" style={{ background: '#fff7ed', border: '1px dashed #fdba74' }}>
                         <div>
                           <span className="fw-semibold text-dark d-block" style={{ fontSize: '12px' }}>Total Amount:</span>
-                          <small className="text-muted" style={{ fontSize: '10px' }}>Pay 25% token to reserve, rest on delivery</small>
+                          <small className="text-muted" style={{ fontSize: '10px' }}>{activeContext.booking_preview.advance_note ? `Incl. GST & fees · ${activeContext.booking_preview.advance_note}` : 'Incl. GST & fees · payment options shown at checkout'}</small>
                         </div>
                         <span className="fw-bold" style={{ fontSize: '16px', color: '#c2410c' }}>
                           ₹{Number(activeContext.booking_preview.estimated_total || 0).toLocaleString('en-IN')}
@@ -2031,7 +2094,7 @@ export default function AIChatbot() {
                         <div className="d-flex align-items-center gap-2">
                           <Sparkles size={18} />
                           <div>
-                            <div className="fw-bold" style={{ fontSize: '14px' }}>Sophia's Trip Proposal</div>
+                            <div className="fw-bold" style={{ fontSize: '14px' }}>Luzia's Trip Proposal</div>
                             <small style={{ color: '#fff7ed', fontSize: '11px' }}>Custom Goa Vacation</small>
                           </div>
                         </div>
@@ -2108,7 +2171,7 @@ export default function AIChatbot() {
                             <strong className="text-dark" style={{ fontSize: '11.5px' }}>Trip Already in Progress</strong>
                           </div>
                           <p className="text-muted mb-2" style={{ fontSize: '11px' }}>
-                            You already have a trip in progress in Craft My Trip. Do you want to replace it with Sophia's plan?
+                            You already have a trip in progress in Craft My Trip. Do you want to replace it with Luzia's plan?
                           </p>
                           <div className="d-flex gap-2">
                             <button
@@ -2125,7 +2188,7 @@ export default function AIChatbot() {
                               style={{ background: '#059669', border: 'none', fontSize: '11px' }}
                               onClick={() => executeDraftHandoff(activeProposal)}
                             >
-                              Replace With Sophia's
+                              Replace With Luzia's
                             </button>
                           </div>
                         </div>
@@ -2254,5 +2317,67 @@ export default function AIChatbot() {
         </>
       </div>
     </>
+  );
+}
+
+// Messages sent to the server / saved in the CRM: plain text only (photo cards are just for the screen)
+function toPlainMessages(list) {
+  return (list || []).map((m) => ({ role: m.role, content: m.content }));
+}
+
+const CARD_EMOJI = { hotel: '🏨', car: '🚗', bike: '🛵', package: '🌴', activity: '🤿' };
+
+function ChatCardImage({ src, alt, type }) {
+  const [failed, setFailed] = useState(false);
+  const url = src ? normalizeUrl(src) : '';
+  if (!url || failed) return <span aria-hidden="true">{CARD_EMOJI[type] || '✨'}</span>;
+  return <img src={url} alt={alt} loading="lazy" onError={() => setFailed(true)} />;
+}
+
+// Photo cards under a chat reply: tap a card to open its page; "See all" opens the full list page
+function ChatItemCards({ cards, more }) {
+  const open = (tab, id, type, title, url) => {
+    if (typeof window !== 'undefined' && window.sophiaNavigate) {
+      window.sophiaNavigate(tab, String(id || ''), type || '', encodeURIComponent(title || ''), url);
+    } else if (typeof window !== 'undefined') {
+      window.location.href = url;
+    }
+  };
+  const single = cards.length === 1;
+  return (
+    <div className="mt-2" style={{ width: '100%', maxWidth: '100%' }}>
+      <div className="wg-chat-cards custom-scrollbar" role="list">
+        {cards.map((c) => {
+          const price = Number(c.price || 0);
+          return (
+            <button
+              type="button"
+              role="listitem"
+              key={`${c.type}-${c.id}`}
+              className={`wg-chat-card text-start p-0${single ? ' single' : ''}`}
+              onClick={() => open(c.tab, c.id, c.type, c.title, c.url)}
+              aria-label={`${c.title}${price > 0 ? `, ${c.price_prefix ? `${c.price_prefix} ` : ''}₹${price.toLocaleString('en-IN')}${c.unit || ''}` : ''}. Open photos and details`}
+            >
+              <div className="wg-chat-card-img"><ChatCardImage src={c.image} alt={c.title} type={c.type} /></div>
+              <div className="wg-chat-card-body">
+                <div className="wg-chat-card-title">{c.title}</div>
+                {c.subtitle ? <div className="wg-chat-card-sub">{c.subtitle}</div> : null}
+                {price > 0 ? (
+                  <div className="wg-chat-card-price">
+                    {c.price_prefix ? <small>{c.price_prefix} </small> : null}₹{price.toLocaleString('en-IN')}<small>{c.unit || ''}</small>
+                  </div>
+                ) : null}
+                <span className="wg-chat-card-cta">{single ? 'View photos & details →' : 'View →'}</span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+      {more && more.url ? (
+        <button type="button" className="wg-chat-more" onClick={() => open(more.tab, '', '', '', more.url)}>
+          {more.label} →
+        </button>
+      ) : null}
+    </div>
   );
 }

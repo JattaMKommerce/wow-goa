@@ -4,7 +4,7 @@ import {
   Clock, CheckCircle, XCircle, Upload, X, ChevronRight, TrendingDown,
   Landmark, Smartphone, CreditCard
 } from 'lucide-react';
-import { apiFetch, API_BASE } from '../../services/api';
+import { apiFetch, API_BASE, uploadPaymentProof } from '../../services/api';
 import ReactivationRequestModal from './ReactivationRequestModal';
 
 const COLORS = { primary: '#FF6333', dark: '#0D1B2E', success: '#16a34a', danger: '#dc2626', warn: '#ca8a04' };
@@ -125,12 +125,8 @@ export default function VendorWallet({ currentUser }) {
     try {
       let proofUrl = '';
       if (proofFile) {
-        const fd = new FormData();
-        fd.append('action', 'upload_image');
-        fd.append('image', proofFile);
-        const upRes = await apiFetch(`${API_BASE}?action=upload_image`, { method: 'POST', body: fd });
-        const upData = await upRes.json();
-        proofUrl = upData.url || '';
+        // Private storage: only this vendor and WOW GOA admins can open it
+        proofUrl = await uploadPaymentProof(proofFile, 'wallet_recharge');
       }
 
       const res = await apiFetch(API_BASE, {
@@ -400,7 +396,7 @@ export default function VendorWallet({ currentUser }) {
                 <label className="form-label fw-bold" style={{ fontSize: '0.78rem', color: '#475569' }}>
                   Payment Screenshot Proof <span className="text-danger">*</span>
                 </label>
-                <input type="file" className="form-control form-control-sm" accept="image/*" onChange={handleFileChange} required />
+                <input type="file" className="form-control form-control-sm" accept="image/jpeg,image/png,image/webp,image/avif" onChange={handleFileChange} required />
                 {proofPreview && <img src={proofPreview} alt="proof" className="mt-2 rounded-2 border" style={{ maxHeight: '120px', objectFit: 'cover' }} />}
               </div>
               <div className="col-md-6">

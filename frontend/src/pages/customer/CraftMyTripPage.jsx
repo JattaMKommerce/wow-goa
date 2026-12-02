@@ -3,7 +3,8 @@ import {
   Car, Bike, Hotel, Plane, Users, CheckCircle, ArrowLeft, ArrowRight,
   Search, Star, MapPin, Zap, X, CreditCard, Shield, PlaneTakeoff, PlaneLanding, Calendar, User,
   Wand2, AlertCircle, BadgeCheck, Check, Loader2, Compass, Clock,
-  ChevronLeft, ChevronRight, Wallet, Crown, Gift, Sparkles, Bot
+  ChevronLeft, ChevronRight, Wallet, Crown, Gift, Sparkles, Bot,
+  Navigation, Briefcase
 } from 'lucide-react';
 import * as api from '../../services/api';
 import BookingConfirmationCard from '../../components/common/BookingConfirmationCard';
@@ -16,6 +17,12 @@ import ActivityDetailsPage from './ActivityDetailsPage';
 import FlightDetailsPage from './FlightDetailsPage';
 import { getTodayDateStr, getNextDayDateStr, addDays, validateVehicleBookingEligibility } from '../../utils/dateUtils';
 import { isBikeVehicle } from '../../utils/vehicleHelper';
+import {
+  GOA_TAXI_LOCATIONS,
+  TAXI_PICKUP_TIMES,
+  getCraftTaxiFleet,
+  calculateCraftTaxiPrice,
+} from '../../utils/taxiHelper';
 import DobPicker from '../../components/common/DobPicker';
 
 // Fallback seed vehicles if API is empty or connecting
@@ -66,6 +73,164 @@ function StepIndicator({ currentStep }) {
   );
 }
 
+// ─── Taxi Details Modal (Quick Inspection for Chauffeur Taxis) ─────────────
+function TaxiDetailsModal({ taxi, serviceMode, pickupLocation, dropoffLocation, pickupTime, roundTrip, nights, isSelected, memberCount, onClose, onSelect, onContinue }) {
+  if (!taxi) return null;
+  const { total, unitPrice, distanceKm } = calculateCraftTaxiPrice(taxi, {
+    serviceMode,
+    pickupLocation,
+    dropoffLocation,
+    roundTrip,
+    nights,
+  });
+  const capacityExceeded = memberCount > (parseInt(taxi.seats, 10) || 4);
+
+  return (
+    <div className="modal show d-block" tabIndex="-1" style={{ background: 'rgba(15, 23, 42, 0.72)', zIndex: 1065 }} onClick={onClose}>
+      <div className="modal-dialog modal-dialog-centered modal-lg" onClick={e => e.stopPropagation()}>
+        <div className="modal-content border-0 rounded-4 shadow-xl overflow-hidden">
+          <div className="position-relative" style={{ height: '220px', background: '#0f172a' }}>
+            <img
+              src={taxi.image}
+              alt={taxi.name}
+              style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: 0.9 }}
+            />
+            <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(to top, rgba(15,23,42,0.88), transparent 55%)' }} />
+            <button
+              type="button"
+              className="btn btn-sm btn-light rounded-circle position-absolute top-0 end-0 m-3 d-flex align-items-center justify-content-center shadow-sm"
+              style={{ width: '34px', height: '34px' }}
+              onClick={onClose}
+              aria-label="Close"
+            >
+              <X size={16} />
+            </button>
+            <div className="position-absolute bottom-0 start-0 p-4 text-white">
+              <div className="d-flex align-items-center gap-2 mb-1">
+                <span className="badge bg-warning text-dark fw-bold rounded-pill px-2.5 py-1 text-xs">
+                  🚕 Chauffeur Taxi
+                </span>
+                {taxi.badge && (
+                  <span className="badge bg-white bg-opacity-20 text-white fw-semibold rounded-pill px-2.5 py-1 text-xs">
+                    {taxi.badge}
+                  </span>
+                )}
+              </div>
+              <h4 className="fw-black mb-0 text-white">{taxi.name}</h4>
+              <div className="text-white-50 small">{taxi.model}</div>
+            </div>
+          </div>
+
+          <div className="modal-body p-4">
+            <div className="row g-2 mb-3">
+              <div className="col-6 col-md-3">
+                <div className="p-2.5 rounded-3 bg-light border text-center">
+                  <div className="text-muted" style={{ fontSize: '11px' }}>Passengers</div>
+                  <div className="fw-bold text-dark small"><Users size={13} className="me-1" />Up to {taxi.seats}</div>
+                </div>
+              </div>
+              <div className="col-6 col-md-3">
+                <div className="p-2.5 rounded-3 bg-light border text-center">
+                  <div className="text-muted" style={{ fontSize: '11px' }}>Luggage</div>
+                  <div className="fw-bold text-dark small"><Briefcase size={13} className="me-1" />{taxi.bags} Bags</div>
+                </div>
+              </div>
+              <div className="col-6 col-md-3">
+                <div className="p-2.5 rounded-3 bg-light border text-center">
+                  <div className="text-muted" style={{ fontSize: '11px' }}>Fuel & AC</div>
+                  <div className="fw-bold text-dark small">{taxi.fuel} · AC</div>
+                </div>
+              </div>
+              <div className="col-6 col-md-3">
+                <div className="p-2.5 rounded-3 bg-light border text-center">
+                  <div className="text-muted" style={{ fontSize: '11px' }}>License Needed</div>
+                  <div className="fw-bold text-success small">No DL Needed</div>
+                </div>
+              </div>
+            </div>
+
+            <p className="text-secondary small mb-3">{taxi.desc}</p>
+
+            <div className="p-3 rounded-3 mb-3" style={{ background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+              <div className="fw-bold text-dark small mb-2 d-flex align-items-center gap-1.5">
+                <Navigation size={14} className="text-primary" /> Trip & Chauffeur Setup
+              </div>
+              <div className="row g-2 small">
+                <div className="col-md-6">
+                  <span className="text-muted">Service:</span>{' '}
+                  <strong className="text-dark">
+                    {serviceMode === 'transfer'
+                      ? `Airport / Station Transfer (${roundTrip ? 'Round-Trip' : 'One-Way'})`
+                      : `Full-Trip Chauffeur Cab (${nights} Day${nights > 1 ? 's' : ''})`}
+                  </strong>
+                </div>
+                <div className="col-md-6">
+                  <span className="text-muted">Pickup Time:</span>{' '}
+                  <strong className="text-dark">{pickupTime}</strong>
+                </div>
+                <div className="col-md-6">
+                  <span className="text-muted">Pickup:</span>{' '}
+                  <strong className="text-dark">{pickupLocation}</strong>
+                </div>
+                <div className="col-md-6">
+                  <span className="text-muted">{serviceMode === 'transfer' ? 'Drop-off:' : 'Coverage:'}</span>{' '}
+                  <strong className="text-dark">
+                    {serviceMode === 'transfer' ? `${dropoffLocation} (~${distanceKm} km)` : 'All Goa Sightseeing & Transfers'}
+                  </strong>
+                </div>
+              </div>
+            </div>
+
+            <div className="d-flex flex-wrap gap-2 mb-3">
+              {['Verified PSV Chauffeur Included', 'Fuel & AC Included', 'Zero Security Deposit', 'Doorstep / Airport Pickup'].map(tag => (
+                <span key={tag} className="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 rounded-pill px-2.5 py-1 fw-semibold" style={{ fontSize: '11px' }}>
+                  ✓ {tag}
+                </span>
+              ))}
+            </div>
+
+            {capacityExceeded && (
+              <div className="cmt-error mb-3">
+                <AlertCircle size={15} />
+                This taxi supports up to {taxi.seats} passengers, but you selected {memberCount} travelers.
+              </div>
+            )}
+
+            <div className="d-flex flex-wrap align-items-center justify-content-between gap-3 pt-3 border-top">
+              <div>
+                <div className="text-muted" style={{ fontSize: '11px' }}>
+                  {serviceMode === 'transfer'
+                    ? `Estimated ${roundTrip ? 'Round-Trip' : 'One-Way'} Fare`
+                    : `₹${unitPrice.toLocaleString('en-IN')}/day × ${nights} day${nights > 1 ? 's' : ''}`}
+                </div>
+                <div className="fs-4 fw-black text-primary">₹{total.toLocaleString('en-IN')}</div>
+              </div>
+              <div className="d-flex gap-2 flex-wrap">
+                <button
+                  type="button"
+                  className="btn btn-outline-primary rounded-pill px-3.5 py-2 fw-bold text-xs"
+                  disabled={capacityExceeded}
+                  onClick={() => onSelect(taxi)}
+                >
+                  {isSelected ? '✓ Selected on Step 1' : 'Select Taxi'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary rounded-pill px-4 py-2 fw-bold text-xs d-flex align-items-center gap-1.5"
+                  disabled={capacityExceeded}
+                  onClick={() => onContinue(taxi)}
+                >
+                  Select &amp; Continue <ArrowRight size={14} />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ─── Step 1: Choose Your Ride ────────────────────────────────────────────────
 function Step1Vehicle({
   allCars = [],
@@ -73,8 +238,11 @@ function Step1Vehicle({
   bookings = [],
   pickupDate,
   dropDate,
+  nights = 1,
   selectedVehicle,
   setSelectedVehicle,
+  selectedTaxi,
+  setSelectedTaxi,
   memberCount,
   setMemberCount,
   onNext,
@@ -83,13 +251,38 @@ function Step1Vehicle({
   searchQuery: initialSearchQuery = '',
   onViewVehicleDetails
 }) {
-  const [vehicleType, setVehicleType] = useState(selectedVehicle && isBikeVehicle(selectedVehicle) ? 'bike' : 'car');
+  const [vehicleType, setVehicleType] = useState(() => {
+    if (selectedTaxi && !selectedVehicle) return 'taxi';
+    if (selectedVehicle && isBikeVehicle(selectedVehicle)) return 'bike';
+    return 'car';
+  });
   const [error, setError] = useState('');
   const [localCars, setLocalCars] = useState(allCars);
   const [localBikes, setLocalBikes] = useState(allBikes);
+  const [taxiFleet, setTaxiFleet] = useState(() => getCraftTaxiFleet());
   const [loadingVehicles, setLoadingVehicles] = useState(false);
   const [filterSub, setFilterSub] = useState('All');
   const [searchVeh, setSearchVeh] = useState(initialSearchQuery || '');
+
+  // Taxi configuration states
+  const [taxiMode, setTaxiMode] = useState(() => selectedTaxi?.serviceMode || 'daily');
+  const [taxiPickup, setTaxiPickup] = useState(() => selectedTaxi?.pickupLocation || 'Manohar Intl Airport, Mopa (GOX)');
+  const [taxiDrop, setTaxiDrop] = useState(() => selectedTaxi?.dropoffLocation || 'Candolim Beach');
+  const [taxiTime, setTaxiTime] = useState(() => selectedTaxi?.pickupTime || 'As per Flight / Train Arrival');
+  const [taxiRoundTrip, setTaxiRoundTrip] = useState(() => Boolean(selectedTaxi?.roundTrip));
+  const [taxiFilter, setTaxiFilter] = useState('All');
+  const [viewingTaxiModal, setViewingTaxiModal] = useState(null);
+
+  // Keep taxi fleet synced with Taxi Vendor Portal edits
+  useEffect(() => {
+    const refreshTaxis = () => setTaxiFleet(getCraftTaxiFleet());
+    window.addEventListener('storage', refreshTaxis);
+    window.addEventListener('wowgoa_vehicles_updated', refreshTaxis);
+    return () => {
+      window.removeEventListener('storage', refreshTaxis);
+      window.removeEventListener('wowgoa_vehicles_updated', refreshTaxis);
+    };
+  }, []);
 
   // Auto-fetch if parent props were empty on mount
   useEffect(() => {
@@ -106,6 +299,38 @@ function Step1Vehicle({
       setLocalBikes(allBikes.length > 0 ? allBikes : FALLBACK_BIKES);
     }
   }, [allCars, allBikes]);
+
+  const buildTaxiSelection = useCallback((cab, overrides = {}) => {
+    const serviceMode = overrides.serviceMode ?? taxiMode;
+    const pickupLocation = overrides.pickupLocation ?? taxiPickup;
+    const dropoffLocation = overrides.dropoffLocation ?? taxiDrop;
+    const pickupTime = overrides.pickupTime ?? taxiTime;
+    const roundTrip = overrides.roundTrip ?? taxiRoundTrip;
+    const calc = calculateCraftTaxiPrice(cab, {
+      serviceMode,
+      pickupLocation,
+      dropoffLocation: serviceMode === 'transfer' ? dropoffLocation : 'All Goa Sightseeing & Local Transfers',
+      roundTrip,
+      nights,
+    });
+    return {
+      ...cab,
+      serviceMode,
+      pickupLocation,
+      dropoffLocation: serviceMode === 'transfer' ? dropoffLocation : 'All Goa Sightseeing & Local Transfers',
+      pickupTime,
+      roundTrip: serviceMode === 'transfer' ? roundTrip : false,
+      distanceKm: calc.distanceKm,
+      estimatedFare: calc.total,
+    };
+  }, [taxiMode, taxiPickup, taxiDrop, taxiTime, taxiRoundTrip, nights]);
+
+  // Keep selectedTaxi updated live when route/mode controls change
+  useEffect(() => {
+    if (selectedTaxi) {
+      setSelectedTaxi(prev => (prev ? buildTaxiSelection(prev) : null));
+    }
+  }, [taxiMode, taxiPickup, taxiDrop, taxiTime, taxiRoundTrip, nights]);
 
   const isDateOverlap = (s1, e1, s2, e2) => {
     if (!s1 || !e1 || !s2 || !e2) return false;
@@ -178,9 +403,35 @@ function Step1Vehicle({
     return true;
   });
 
-  const maxMembers = selectedVehicle
-    ? (isBikeVehicle(selectedVehicle) ? 2 : (parseInt(selectedVehicle.seating) || 4))
-    : (vehicleType === 'bike' ? 2 : 6);
+  const filteredTaxis = (taxiFleet || []).filter(t => {
+    const name = (t.name || '').toLowerCase();
+    const model = (t.model || '').toLowerCase();
+    const cls = (t.classType || '').toLowerCase();
+    const seats = parseInt(t.seats || 4, 10);
+
+    if (taxiFilter && taxiFilter !== 'All') {
+      const f = taxiFilter.toLowerCase();
+      if (f === 'hatchback' && cls !== 'normal' && !name.includes('hatch') && !name.includes('wagon') && !name.includes('swift')) return false;
+      if (f === 'sedan' && cls !== 'sedan' && !name.includes('sedan') && !name.includes('dzire')) return false;
+      if (f === 'suv' && cls !== 'suv' && cls !== 'muv' && !name.includes('suv') && !name.includes('innova') && !name.includes('ertiga')) return false;
+      if (f.includes('luxury') && cls !== 'luxury' && !name.includes('vip') && !name.includes('luxury')) return false;
+      if (f.includes('coach') && cls !== 'coach' && seats < 7) return false;
+    }
+
+    if (searchVeh.trim()) {
+      const q = searchVeh.trim().toLowerCase();
+      if (!name.includes(q) && !model.includes(q) && !cls.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const vehicleMax = selectedVehicle
+    ? (isBikeVehicle(selectedVehicle) ? 2 : (parseInt(selectedVehicle.seating, 10) || 4))
+    : null;
+  const taxiMax = selectedTaxi ? (parseInt(selectedTaxi.seats, 10) || 4) : null;
+  const maxMembers = (vehicleMax && taxiMax)
+    ? Math.min(vehicleMax, taxiMax)
+    : (vehicleMax || taxiMax || (vehicleType === 'bike' ? 2 : vehicleType === 'taxi' ? 13 : 6));
 
   const handleSelectVehicle = (v) => {
     const max = isBikeVehicle(v) ? 2 : (parseInt(v.seating) || 4);
@@ -192,22 +443,53 @@ function Step1Vehicle({
     setError('');
   };
 
+  const handleSelectTaxi = (cab, shouldAdvance = false) => {
+    const max = parseInt(cab.seats, 10) || 4;
+    if (memberCount > max) {
+      setError(`This taxi accommodates up to ${max} passengers. Please choose a larger cab or reduce the number of members.`);
+      return;
+    }
+    setSelectedTaxi(buildTaxiSelection(cab));
+    setError('');
+    setViewingTaxiModal(null);
+    if (shouldAdvance) {
+      onNext();
+    }
+  };
+
   const handleVehicleTypeChange = (type) => {
     setVehicleType(type);
-    setSelectedVehicle(null);
-    setFilterSub('All');
+    if (type !== 'taxi') {
+      // Clear self-drive selection only when switching Cars <-> Bikes, preserving Taxi transfer if already chosen
+      if ((type === 'bike' && selectedVehicle && !isBikeVehicle(selectedVehicle)) ||
+          (type === 'car' && selectedVehicle && isBikeVehicle(selectedVehicle))) {
+        setSelectedVehicle(null);
+      }
+      setFilterSub('All');
+    } else {
+      setTaxiFilter('All');
+    }
     setError('');
   };
 
   const handleNext = () => {
-    if (!selectedVehicle) {
-      setError('Please select a vehicle to continue, or click "Skip Ride".');
+    if (!selectedVehicle && !selectedTaxi) {
+      setError('Please select a self-drive vehicle or taxi cab to continue, or click "Skip Ride".');
       return;
     }
-    const max = isBikeVehicle(selectedVehicle) ? 2 : (parseInt(selectedVehicle.seating) || 4);
-    if (memberCount > max) {
-      setError(`This vehicle accommodates up to ${max} passengers. Please choose another vehicle or reduce the number of members.`);
-      return;
+    if (selectedVehicle) {
+      const max = isBikeVehicle(selectedVehicle) ? 2 : (parseInt(selectedVehicle.seating) || 4);
+      if (memberCount > max) {
+        setError(`Your selected vehicle accommodates up to ${max} passengers. Please adjust travelers or switch vehicles.`);
+        return;
+      }
+    }
+    if (selectedTaxi) {
+      const tMax = parseInt(selectedTaxi.seats, 10) || 4;
+      if (memberCount > tMax) {
+        setError(`Your selected taxi accommodates up to ${tMax} passengers. Please choose a larger cab or reduce travelers.`);
+        return;
+      }
     }
     setError('');
     onNext();
@@ -215,9 +497,14 @@ function Step1Vehicle({
 
   const handleSkip = () => {
     setSelectedVehicle(null);
+    setSelectedTaxi?.(null);
     setError('');
     onNext();
   };
+
+  const activeTaxiPreview = selectedTaxi
+    ? calculateCraftTaxiPrice(selectedTaxi, { ...selectedTaxi, nights })
+    : null;
 
   return (
     <div className="cmt-step-body animate-fade-in-up">
@@ -227,9 +514,47 @@ function Step1Vehicle({
         </div>
         <div>
           <h2 className="cmt-step-title">Choose Your Ride</h2>
-          <p className="cmt-step-sub">Pick a self-drive vehicle or skip if you already have local transport</p>
+          <p className="cmt-step-sub">Pick a self-drive car/bike, book a chauffeur-driven taxi cab, or skip if arranged</p>
         </div>
       </div>
+
+      {/* Active Ride Selection Summary Bar */}
+      {(selectedVehicle || selectedTaxi) && (
+        <div className="d-flex flex-wrap align-items-center gap-2 mb-3 p-2.5 rounded-3" style={{ background: '#eff6ff', border: '1px solid #bfdbfe' }}>
+          <span className="text-xs fw-bold text-primary">Selected Ride:</span>
+          {selectedVehicle && (
+            <span className="badge bg-white text-dark border rounded-pill px-3 py-1.5 d-inline-flex align-items-center gap-2 shadow-xs">
+              <span>{isBikeVehicle(selectedVehicle) ? '🏍️' : '🚗'} {selectedVehicle.name}</span>
+              <span className="text-primary fw-bold">₹{Number(selectedVehicle.price).toLocaleString('en-IN')}/day</span>
+              <button
+                type="button"
+                className="btn-close"
+                style={{ fontSize: '9px' }}
+                aria-label="Remove vehicle"
+                onClick={() => setSelectedVehicle(null)}
+              />
+            </span>
+          )}
+          {selectedTaxi && activeTaxiPreview && (
+            <span className="badge bg-white text-dark border rounded-pill px-3 py-1.5 d-inline-flex align-items-center gap-2 shadow-xs">
+              <span>
+                🚕 {selectedTaxi.name} ·{' '}
+                {selectedTaxi.serviceMode === 'transfer'
+                  ? `${selectedTaxi.pickupLocation.split(',')[0]} → ${selectedTaxi.dropoffLocation.split(',')[0]}`
+                  : `Chauffeur (${nights}d)`}
+              </span>
+              <span className="text-success fw-bold">₹{activeTaxiPreview.total.toLocaleString('en-IN')}</span>
+              <button
+                type="button"
+                className="btn-close"
+                style={{ fontSize: '9px' }}
+                aria-label="Remove taxi"
+                onClick={() => setSelectedTaxi(null)}
+              />
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Vehicle Type Toggle */}
       <div className="cmt-toggle-row">
@@ -238,57 +563,196 @@ function Step1Vehicle({
           className={`cmt-toggle-btn ${vehicleType === 'car' ? 'active' : ''}`}
           onClick={() => handleVehicleTypeChange('car')}
         >
-          <Car size={20} /> Cars <span className="cmt-badge">{availableCars.length}</span>
+          <Car size={19} /> Cars <span className="cmt-badge">{availableCars.length}</span>
         </button>
         <button
           type="button"
           className={`cmt-toggle-btn ${vehicleType === 'bike' ? 'active' : ''}`}
           onClick={() => handleVehicleTypeChange('bike')}
         >
-          <Bike size={20} /> Bikes <span className="cmt-badge">{availableBikes.length}</span>
+          <Bike size={19} /> Bikes <span className="cmt-badge">{availableBikes.length}</span>
+        </button>
+        <button
+          type="button"
+          className={`cmt-toggle-btn ${vehicleType === 'taxi' ? 'active' : ''}`}
+          onClick={() => handleVehicleTypeChange('taxi')}
+        >
+          <Navigation size={18} /> Taxi / Cabs <span className="cmt-badge">{taxiFleet.length}</span>
         </button>
       </div>
 
       {/* Quick Filters and Search Bar */}
-      <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 mt-3">
-        <div className="d-flex flex-wrap gap-1.5">
-          {(vehicleType === 'car' 
-            ? ['All', 'SUV', 'Sedan', 'Hatchback', '7-Seater', 'Thar / 4x4', 'Automatic', 'Manual']
-            : ['All', 'Scooter', 'Cruiser / Royal Enfield', 'Sports Bike']
-          ).map(f => (
-            <button
-              key={f}
-              type="button"
-              className={`btn btn-sm rounded-pill px-3 py-1 text-xs fw-bold ${
-                filterSub === f ? 'btn-dark text-white' : 'btn-light text-secondary border'
-              }`}
-              onClick={() => setFilterSub(f)}
-            >
-              {f}
-            </button>
-          ))}
-        </div>
+      {vehicleType !== 'taxi' ? (
+        <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 mt-3">
+          <div className="d-flex flex-wrap gap-1.5">
+            {(vehicleType === 'car' 
+              ? ['All', 'SUV', 'Sedan', 'Hatchback', '7-Seater', 'Thar / 4x4', 'Automatic', 'Manual']
+              : ['All', 'Scooter', 'Cruiser / Royal Enfield', 'Sports Bike']
+            ).map(f => (
+              <button
+                key={f}
+                type="button"
+                className={`btn btn-sm rounded-pill px-3 py-1 text-xs fw-bold ${
+                  filterSub === f ? 'btn-dark text-white' : 'btn-light text-secondary border'
+                }`}
+                onClick={() => setFilterSub(f)}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
 
-        <div className="input-group input-group-sm" style={{ maxWidth: '240px' }}>
-          <span className="input-group-text bg-white border-end-0 text-muted"><Search size={14} /></span>
-          <input
-            type="text"
-            className="form-control border-start-0 text-xs"
-            placeholder={`Search ${vehicleType === 'car' ? 'cars' : 'bikes'}...`}
-            value={searchVeh}
-            onChange={e => setSearchVeh(e.target.value)}
-          />
-          {searchVeh && (
-            <button
-              type="button"
-              className="btn btn-sm btn-outline-secondary border-start-0 bg-white"
-              onClick={() => setSearchVeh('')}
-            >
-              <X size={12} />
-            </button>
-          )}
+          <div className="input-group input-group-sm" style={{ maxWidth: '240px' }}>
+            <span className="input-group-text bg-white border-end-0 text-muted"><Search size={14} /></span>
+            <input
+              type="text"
+              className="form-control border-start-0 text-xs"
+              placeholder={`Search ${vehicleType === 'car' ? 'cars' : 'bikes'}...`}
+              value={searchVeh}
+              onChange={e => setSearchVeh(e.target.value)}
+            />
+            {searchVeh && (
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary border-start-0 bg-white"
+                onClick={() => setSearchVeh('')}
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="mt-3 mb-3">
+          {/* Taxi Mode & Route Configuration Card */}
+          <div className="p-3 rounded-4 mb-3" style={{ background: '#f8fafc', border: '1.5px solid #e2e8f0' }}>
+            <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+              <div className="d-flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className={`btn btn-sm rounded-pill px-3 py-1.5 fw-bold text-xs ${
+                    taxiMode === 'daily' ? 'btn-primary text-white shadow-xs' : 'btn-white bg-white text-dark border'
+                  }`}
+                  onClick={() => setTaxiMode('daily')}
+                >
+                  🚕 Full-Trip Chauffeur Cab ({nights} Day{nights > 1 ? 's' : ''})
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm rounded-pill px-3 py-1.5 fw-bold text-xs ${
+                    taxiMode === 'transfer' ? 'btn-primary text-white shadow-xs' : 'btn-white bg-white text-dark border'
+                  }`}
+                  onClick={() => setTaxiMode('transfer')}
+                >
+                  ✈️ Airport / Station Pickup &amp; Drop
+                </button>
+              </div>
+              {taxiMode === 'transfer' && (
+                <div className="btn-group btn-group-sm" role="group" aria-label="Trip direction">
+                  <button
+                    type="button"
+                    className={`btn fw-bold text-xs ${!taxiRoundTrip ? 'btn-dark' : 'btn-outline-secondary bg-white'}`}
+                    onClick={() => setTaxiRoundTrip(false)}
+                  >
+                    One-Way
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn fw-bold text-xs ${taxiRoundTrip ? 'btn-dark' : 'btn-outline-secondary bg-white'}`}
+                    onClick={() => setTaxiRoundTrip(true)}
+                  >
+                    Round-Trip (2×)
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="row g-2">
+              <div className={taxiMode === 'transfer' ? 'col-12 col-md-4' : 'col-12 col-md-6'}>
+                <label className="form-label fw-bold text-muted mb-1" style={{ fontSize: '11px' }}>
+                  <MapPin size={12} className="me-1 text-primary" />Pickup Location
+                </label>
+                <select
+                  className="form-select form-select-sm bg-white"
+                  value={taxiPickup}
+                  onChange={e => setTaxiPickup(e.target.value)}
+                >
+                  {GOA_TAXI_LOCATIONS.map(loc => (
+                    <option key={loc.name} value={loc.name}>{loc.name}</option>
+                  ))}
+                </select>
+              </div>
+              {taxiMode === 'transfer' && (
+                <div className="col-12 col-md-4">
+                  <label className="form-label fw-bold text-muted mb-1" style={{ fontSize: '11px' }}>
+                    <MapPin size={12} className="me-1 text-success" />Drop Location
+                  </label>
+                  <select
+                    className="form-select form-select-sm bg-white"
+                    value={taxiDrop}
+                    onChange={e => setTaxiDrop(e.target.value)}
+                  >
+                    {GOA_TAXI_LOCATIONS.map(loc => (
+                      <option key={loc.name} value={loc.name}>{loc.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div className={taxiMode === 'transfer' ? 'col-12 col-md-4' : 'col-12 col-md-6'}>
+                <label className="form-label fw-bold text-muted mb-1" style={{ fontSize: '11px' }}>
+                  <Clock size={12} className="me-1 text-warning" />Pickup Time
+                </label>
+                <select
+                  className="form-select form-select-sm bg-white"
+                  value={taxiTime}
+                  onChange={e => setTaxiTime(e.target.value)}
+                >
+                  {TAXI_PICKUP_TIMES.map(t => (
+                    <option key={t} value={t}>{t}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* Taxi Class Filters & Search */}
+          <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <div className="d-flex flex-wrap gap-1.5">
+              {['All', 'Hatchback', 'Sedan', 'SUV', 'Luxury VIP', 'Maxi Coach'].map(f => (
+                <button
+                  key={f}
+                  type="button"
+                  className={`btn btn-sm rounded-pill px-3 py-1 text-xs fw-bold ${
+                    taxiFilter === f ? 'btn-dark text-white' : 'btn-light text-secondary border'
+                  }`}
+                  onClick={() => setTaxiFilter(f)}
+                >
+                  {f}
+                </button>
+              ))}
+            </div>
+            <div className="input-group input-group-sm" style={{ maxWidth: '240px' }}>
+              <span className="input-group-text bg-white border-end-0 text-muted"><Search size={14} /></span>
+              <input
+                type="text"
+                className="form-control border-start-0 text-xs"
+                placeholder="Search Sedan, Innova, SUV..."
+                value={searchVeh}
+                onChange={e => setSearchVeh(e.target.value)}
+              />
+              {searchVeh && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary border-start-0 bg-white"
+                  onClick={() => setSearchVeh('')}
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {vehicleType === 'bike' && (
         <div className="cmt-info-banner">
@@ -297,16 +761,123 @@ function Step1Vehicle({
         </div>
       )}
 
+      {vehicleType === 'taxi' && (
+        <div className="cmt-info-banner" style={{ background: '#ecfdf5', borderColor: '#a7f3d0', color: '#065f46' }}>
+          <BadgeCheck size={16} />
+          <span>
+            Chauffeur-driven Goa Taxis include <strong>verified driver, AC &amp; fuel</strong> — <strong>No Driving License</strong> or security deposit required!
+          </span>
+        </div>
+      )}
+
       {/* Loading Skeleton */}
-      {loadingVehicles && (
+      {loadingVehicles && vehicleType !== 'taxi' && (
         <div className="text-center py-5">
           <Loader2 size={32} className="animate-spin text-primary mb-2" />
           <p className="text-muted fw-semibold">Loading available vehicles for your dates...</p>
         </div>
       )}
 
-      {/* Vehicle Grid */}
-      {!loadingVehicles && (
+      {/* Taxi Fleet Grid */}
+      {vehicleType === 'taxi' && (
+        <div className="cmt-vehicle-grid">
+          {filteredTaxis.length === 0 && (
+            <div className="cmt-empty text-center py-5 w-100">
+              <Navigation size={40} opacity={0.3} className="mx-auto mb-2" />
+              <p className="fw-bold mb-1">No taxis match your selected filters.</p>
+              <button
+                type="button"
+                className="btn btn-sm btn-dark rounded-pill px-3 mt-2"
+                onClick={() => { setTaxiFilter('All'); setSearchVeh(''); }}
+              >
+                Show All Taxis
+              </button>
+            </div>
+          )}
+          {filteredTaxis.map(cab => {
+            const isSelected = selectedTaxi?.id === cab.id;
+            const { total, unitPrice, distanceKm } = calculateCraftTaxiPrice(cab, {
+              serviceMode: taxiMode,
+              pickupLocation: taxiPickup,
+              dropoffLocation: taxiDrop,
+              roundTrip: taxiRoundTrip,
+              nights,
+            });
+            return (
+              <div
+                key={cab.id}
+                className={`cmt-vehicle-card ${isSelected ? 'selected' : ''}`}
+                onClick={() => handleSelectTaxi(cab, false)}
+                style={{ cursor: 'pointer' }}
+              >
+                {isSelected && <div className="cmt-selected-badge"><CheckCircle size={16} /> Selected</div>}
+                <div className="cmt-vehicle-img-wrap">
+                  <img
+                    src={cab.image}
+                    alt={cab.name}
+                    className="cmt-vehicle-img"
+                    onError={(e) => { e.target.src = 'https://images.unsplash.com/photo-1549399542-7e3f8b79c341?auto=format&fit=crop&w=400&q=80'; }}
+                  />
+                  <div className="cmt-vehicle-type-tag">
+                    🚕 Chauffeur Taxi {cab.badge ? `· ${cab.badge}` : ''}
+                  </div>
+                </div>
+                <div className="cmt-vehicle-info">
+                  <h4 className="cmt-vehicle-name mb-1">{cab.name}</h4>
+                  <div className="text-muted mb-2" style={{ fontSize: '11.5px', fontWeight: 500 }}>{cab.model}</div>
+                  <div className="cmt-vehicle-specs">
+                    <span><Users size={12} /> Up to {cab.seats}</span>
+                    <span><Briefcase size={12} /> {cab.bags} bags</span>
+                    <span>❄️ AC</span>
+                    <span>👨‍✈️ Driver Incl.</span>
+                  </div>
+                  <div className="d-flex align-items-center justify-content-between mt-3 pt-2 border-top">
+                    <div className="cmt-vehicle-price" style={{ alignItems: 'flex-start' }}>
+                      <span className="cmt-price-label">
+                        {taxiMode === 'transfer'
+                          ? `~${distanceKm} km · ${taxiRoundTrip ? 'Round-Trip' : 'One-Way'}`
+                          : `Chauffeur · ₹${unitPrice.toLocaleString('en-IN')}/day`}
+                      </span>
+                      <span className="cmt-price-val">₹{total.toLocaleString('en-IN')}</span>
+                    </div>
+                    <div className="d-flex gap-1">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-light border rounded-pill px-2.5 py-1 fw-semibold text-xs"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setViewingTaxiModal(cab);
+                        }}
+                      >
+                        Details
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-sm rounded-pill px-3 py-1 fw-bold text-xs ${
+                          isSelected ? 'btn-success text-white' : 'btn-outline-primary'
+                        }`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (isSelected) {
+                            setSelectedTaxi(null);
+                          } else {
+                            handleSelectTaxi(cab, false);
+                          }
+                        }}
+                      >
+                        {isSelected ? '✓ Added' : 'Select'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Self-Drive Vehicle Grid */}
+      {!loadingVehicles && vehicleType !== 'taxi' && (
         <div className="cmt-vehicle-grid">
           {filteredVehicles.length === 0 && (
             <div className="cmt-empty text-center py-5 w-100">
@@ -393,7 +964,7 @@ function Step1Vehicle({
       )}
 
       {/* Member Count */}
-      {selectedVehicle && (
+      {(selectedVehicle || selectedTaxi) && (
         <div className="cmt-member-section">
           <h5 className="cmt-section-label"><Users size={16} /> Number of Members</h5>
           <div className="cmt-member-slots">
@@ -410,7 +981,8 @@ function Step1Vehicle({
           </div>
           <p className="cmt-member-hint">
             {memberCount} member{memberCount > 1 ? 's' : ''} selected
-            {vehicleType === 'bike' && ' • Max 2 for bikes'}
+            {selectedVehicle && isBikeVehicle(selectedVehicle) && ' • Max 2 for bikes'}
+            {selectedTaxi && !selectedVehicle && ` • Max ${selectedTaxi.seats} for ${selectedTaxi.name}`}
           </p>
         </div>
       )}
@@ -426,6 +998,23 @@ function Step1Vehicle({
           </button>
         </div>
       </div>
+
+      {viewingTaxiModal && (
+        <TaxiDetailsModal
+          taxi={viewingTaxiModal}
+          serviceMode={taxiMode}
+          pickupLocation={taxiPickup}
+          dropoffLocation={taxiDrop}
+          pickupTime={taxiTime}
+          roundTrip={taxiRoundTrip}
+          nights={nights}
+          isSelected={selectedTaxi?.id === viewingTaxiModal.id}
+          memberCount={memberCount}
+          onClose={() => setViewingTaxiModal(null)}
+          onSelect={(cab) => handleSelectTaxi(cab, false)}
+          onContinue={(cab) => handleSelectTaxi(cab, true)}
+        />
+      )}
     </div>
   );
 }
@@ -1420,12 +2009,13 @@ function Step4Flight({ selectedFlight, setSelectedFlight, withFlight, setWithFli
   );
 }
 
-function Step5ReviewPay({ selectedVehicle, selectedHotel, selectedActivities = [], selectedFlight, withFlight, memberCount, pickupDate, dropDate, onBack, onConfirm, currentUser }) {
+function Step5ReviewPay({ selectedVehicle, selectedTaxi, selectedHotel, selectedActivities = [], selectedFlight, withFlight, memberCount, pickupDate, dropDate, onBack, onConfirm, currentUser }) {
   const [name, setName] = useState(currentUser?.name || currentUser?.username || '');
   const [phone, setPhone] = useState(currentUser?.phone || '');
   const [email, setEmail] = useState(currentUser?.email || '');
   const [license, setLicense] = useState(currentUser?.license || '');
   const [dob, setDob] = useState(currentUser?.date_of_birth || '');
+  const [taxiNote, setTaxiNote] = useState('');
   const [paymentMode, setPaymentMode] = useState('full');
   const [showSuccess, setShowSuccess] = useState(false);
   const [confirmedBookingId, setConfirmedBookingId] = useState(null);
@@ -1495,11 +2085,13 @@ function Step5ReviewPay({ selectedVehicle, selectedHotel, selectedActivities = [
   const nights = Math.max(1, Math.ceil((new Date(validDrop) - new Date(validPickup)) / (1000 * 60 * 60 * 24)));
 
   const vehiclePrice = selectedVehicle ? (parseFloat(selectedVehicle.price) || 0) * nights : 0;
+  const taxiCalc = selectedTaxi ? calculateCraftTaxiPrice(selectedTaxi, { ...selectedTaxi, nights }) : { total: 0, unitPrice: 0, distanceKm: 0 };
+  const taxiPrice = taxiCalc.total;
   const hotelPrice = selectedHotel ? (selectedHotel._totalPrice || (parseFloat(selectedHotel.price_per_night || selectedHotel.price || 2500) * nights)) : 0;
   const flightPrice = withFlight && selectedFlight ? (parseFloat(selectedFlight.price) || 4500) * memberCount : 0;
   const activitiesPrice = (selectedActivities || []).reduce((sum, act) => sum + (parseFloat(act.price) || 0) * memberCount, 0);
 
-  const subtotal = vehiclePrice + hotelPrice + flightPrice + activitiesPrice;
+  const subtotal = vehiclePrice + taxiPrice + hotelPrice + flightPrice + activitiesPrice;
   const gst = Math.round(subtotal * 0.18);
   const serviceFee = subtotal > 0 ? 250 : 0;
   const rawGrandTotal = subtotal + gst + serviceFee;
@@ -1532,8 +2124,8 @@ function Step5ReviewPay({ selectedVehicle, selectedHotel, selectedActivities = [
   const projectedCashback = Math.round(finalPayableTotal * 0.10);
 
   const handleConfirm = async () => {
-    if (!selectedVehicle && !selectedHotel && (!withFlight || !selectedFlight) && (!selectedActivities || selectedActivities.length === 0)) {
-      setError('Please select at least one item (Vehicle, Hotel, Sightseeing/Activity, or Flight) to book.');
+    if (!selectedVehicle && !selectedTaxi && !selectedHotel && (!withFlight || !selectedFlight) && (!selectedActivities || selectedActivities.length === 0)) {
+      setError('Please select at least one item (Vehicle, Taxi, Hotel, Sightseeing/Activity, or Flight) to book.');
       return;
     }
     if (!name || !phone) {
@@ -1555,18 +2147,24 @@ function Step5ReviewPay({ selectedVehicle, selectedHotel, selectedActivities = [
     const actSummary = (selectedActivities || []).map(a => a.title || a.name);
     const itemName = [
       selectedVehicle ? selectedVehicle.name : null,
+      selectedTaxi ? selectedTaxi.name : null,
       selectedHotel ? selectedHotel.name : null,
       actSummary.length > 0 ? (actSummary.length === 1 ? actSummary[0] : `${actSummary.length} Experiences`) : null,
       withFlight && selectedFlight ? (selectedFlight.airline?.name || selectedFlight.airline || 'Flight') : null
     ].filter(Boolean).join(' + ') || 'Custom Goa Holiday';
 
     const cleanPhone = String(phone || '').replace(/\D/g, '');
+    const hasOnlyTaxi = Boolean(selectedTaxi && !selectedVehicle && !selectedHotel && (!withFlight || !selectedFlight) && (!selectedActivities || selectedActivities.length === 0));
     const determinedPackageType = selectedVehicle
       ? 'Self Drive Package'
-      : (selectedHotel && !withFlight && (!selectedActivities || selectedActivities.length === 0)
-        ? 'Hotel Stay'
-        : 'Trip Package');
-    const determinedType = 'selfdrive';
+      : (hasOnlyTaxi
+        ? 'Taxi Transfer'
+        : (selectedTaxi
+          ? 'Chauffeur Trip Package'
+          : (selectedHotel && !withFlight && (!selectedActivities || selectedActivities.length === 0)
+            ? 'Hotel Stay'
+            : 'Trip Package')));
+    const determinedType = selectedVehicle ? 'selfdrive' : (hasOnlyTaxi ? 'taxi' : 'craft');
 
     const cmtPayload = {
       name,
@@ -1576,10 +2174,11 @@ function Step5ReviewPay({ selectedVehicle, selectedHotel, selectedActivities = [
       customer_id: currentUser?.id || `c_${cleanPhone || Date.now()}`,
       license: selectedVehicle ? license : '',
       date_of_birth: dob || '',
-      pickup_loc: selectedVehicle?.location || 'Goa',
-      pickup_location: selectedVehicle?.location || 'Goa',
-      drop_loc: selectedVehicle?.location || 'Goa',
-      drop_location: selectedVehicle?.location || 'Goa',
+      pickup_loc: selectedTaxi?.pickupLocation || selectedVehicle?.location || 'Goa',
+      pickup_location: selectedTaxi?.pickupLocation || selectedVehicle?.location || 'Goa',
+      drop_loc: (selectedTaxi?.serviceMode === 'transfer' ? selectedTaxi.dropoffLocation : null) || selectedTaxi?.dropoffLocation || selectedVehicle?.location || 'Goa',
+      drop_location: (selectedTaxi?.serviceMode === 'transfer' ? selectedTaxi.dropoffLocation : null) || selectedTaxi?.dropoffLocation || selectedVehicle?.location || 'Goa',
+      pickup_time: selectedTaxi?.pickupTime || '10:00 AM',
       pickup_date: validPickup,
       drop_date: validDrop,
       item_id: `craft-${Date.now()}`,
@@ -1587,9 +2186,9 @@ function Step5ReviewPay({ selectedVehicle, selectedHotel, selectedActivities = [
       package_name: `Craft My Trip: ${itemName}`,
       package_type: determinedPackageType,
       type: determinedType,
-      vehicle_name: selectedVehicle?.name || (selectedHotel?.name ? '' : (selectedActivities[0]?.title || 'Custom Tour')),
-      vehicle_image: selectedVehicle?.image || '',
-      image: selectedVehicle?.image || selectedHotel?.image || selectedActivities[0]?.image_url || selectedActivities[0]?.image || '',
+      vehicle_name: selectedVehicle?.name || selectedTaxi?.name || (selectedHotel?.name ? '' : (selectedActivities[0]?.title || 'Custom Tour')),
+      vehicle_image: selectedVehicle?.image || selectedTaxi?.image || '',
+      image: selectedVehicle?.image || selectedTaxi?.image || selectedHotel?.image || selectedActivities[0]?.image_url || selectedActivities[0]?.image || '',
       hotel_name: selectedHotel?.name || '',
       booking_days: nights,
       duration: `${nights} Nights / ${nights + 1} Days`,
@@ -1604,12 +2203,31 @@ function Step5ReviewPay({ selectedVehicle, selectedHotel, selectedActivities = [
       pending_amount: Math.max(0, grandTotal - (amountDue + appliedWalletAmount)),
       status: 'Confirmed',
       payment_status: paymentMode === 'full' ? 'Full' : 'Partial',
+      driver_required: selectedTaxi ? 1 : 0,
+      driver_service_type: selectedTaxi ? (selectedTaxi.serviceMode === 'transfer' && !selectedTaxi.roundTrip ? 'PICKUP' : 'FULL') : null,
+      ...(!selectedVehicle && !selectedHotel && (!selectedActivities || selectedActivities.length === 0) && selectedTaxi ? { vendor_id: 'taxi_vendor_goa' } : {}),
       customizations: JSON.stringify({
         vehicle: selectedVehicle ? {
           id: selectedVehicle.id,
           name: selectedVehicle.name,
           vehicle_type: isBikeVehicle(selectedVehicle) ? 'bike' : 'car',
           price: vehiclePrice
+        } : null,
+        taxi: selectedTaxi ? {
+          id: selectedTaxi.id,
+          name: selectedTaxi.name,
+          model: selectedTaxi.model,
+          classType: selectedTaxi.classType,
+          seats: selectedTaxi.seats,
+          serviceMode: selectedTaxi.serviceMode || 'daily',
+          pickupLocation: selectedTaxi.pickupLocation,
+          dropoffLocation: selectedTaxi.dropoffLocation,
+          pickupTime: selectedTaxi.pickupTime,
+          roundTrip: Boolean(selectedTaxi.roundTrip),
+          distanceKm: taxiCalc.distanceKm || selectedTaxi.distanceKm || 0,
+          dailyRate: selectedTaxi.dailyRate || taxiCalc.unitPrice,
+          price: taxiPrice,
+          note: taxiNote || ''
         } : null,
         hotel: selectedHotel ? {
           id: selectedHotel.id,
@@ -1647,6 +2265,28 @@ function Step5ReviewPay({ selectedVehicle, selectedHotel, selectedActivities = [
         localStorage.setItem('last_created_booking', JSON.stringify(fullRecord));
         const existing = JSON.parse(localStorage.getItem('local_bookings') || '[]');
         localStorage.setItem('local_bookings', JSON.stringify([fullRecord, ...existing.filter(b => String(b.id) !== String(bookingId))]));
+
+        if (selectedTaxi) {
+          const dispId = res?.taxi_dispatch_id || `WG-TX-${String(bookingId).replace(/\D/g, '').slice(-6) || Math.floor(100000 + Math.random() * 900000)}`;
+          const existingDispatches = JSON.parse(localStorage.getItem('wowgoa_taxi_dispatches') || '[]');
+          const newDispatch = {
+            id: dispId,
+            booking_id: bookingId,
+            customer: name,
+            phone,
+            service: `${selectedTaxi.pickupLocation} ➔ ${selectedTaxi.dropoffLocation}`,
+            pickup: selectedTaxi.pickupLocation,
+            dropoff: selectedTaxi.dropoffLocation,
+            car: `${selectedTaxi.name} (${selectedTaxi.model})`,
+            chauffeur: 'Pending Allocation',
+            pickupTime: `${validPickup} ${selectedTaxi.pickupTime || ''}`.trim(),
+            status: 'Requested',
+            amount: taxiPrice,
+            source: 'Craft My Trip'
+          };
+          localStorage.setItem('wowgoa_taxi_dispatches', JSON.stringify([newDispatch, ...existingDispatches.filter(d => d.id !== dispId)]));
+          window.dispatchEvent(new CustomEvent('wowgoa_dispatch_updated', { detail: { id: dispId, booking_id: bookingId, status: 'ALLOCATED' } }));
+        }
       } catch (e) {}
       setConfirmedBookingId(bookingId);
       setConfirmedCashbackPreview(cashbackPreview);
@@ -1662,6 +2302,11 @@ function Step5ReviewPay({ selectedVehicle, selectedHotel, selectedActivities = [
   if (showSuccess) {
     const confirmationDetails = [
       selectedVehicle ? { label: 'Vehicle Ride', value: selectedVehicle.name, icon: <Car size={13} /> } : null,
+      selectedTaxi ? {
+        label: 'Chauffeur Taxi',
+        value: `${selectedTaxi.name} (${selectedTaxi.serviceMode === 'transfer' ? `${selectedTaxi.pickupLocation} → ${selectedTaxi.dropoffLocation}` : `${nights} Day Chauffeur`})`,
+        icon: <Navigation size={13} />
+      } : null,
       selectedHotel ? { 
         label: 'Hotel Stay', 
         value: `${selectedHotel.name}${selectedHotel.preselected_room?.name ? ` (${selectedHotel.preselected_room.name})` : ''}`, 
@@ -1757,13 +2402,34 @@ function Step5ReviewPay({ selectedVehicle, selectedHotel, selectedActivities = [
                 </div>
                 <span className="fw-bold">₹{vehiclePrice.toLocaleString('en-IN')}</span>
               </div>
-            ) : (
+            ) : !selectedTaxi ? (
               <div className="cmt-summary-item text-muted">
                 <div className="d-flex align-items-center gap-2">
                   <Car size={18} opacity={0.4} />
-                  <span>No vehicle selected (Skipped)</span>
+                  <span>No vehicle or taxi selected (Skipped)</span>
                 </div>
                 <span>₹0</span>
+              </div>
+            ) : null}
+
+            {selectedTaxi && (
+              <div className="cmt-summary-item">
+                <div className="d-flex align-items-center gap-2">
+                  <Navigation size={18} className="text-success" />
+                  <div>
+                    <div className="fw-bold">🚕 {selectedTaxi.name} <span className="badge bg-success bg-opacity-10 text-success fw-semibold" style={{ fontSize: '10px' }}>Chauffeur</span></div>
+                    <div className="text-dark small fw-semibold" style={{ fontSize: '12px' }}>
+                      {selectedTaxi.model} · {selectedTaxi.pickupLocation}
+                      {selectedTaxi.serviceMode === 'transfer' ? ` → ${selectedTaxi.dropoffLocation}` : ''}
+                    </div>
+                    <div className="text-muted small">
+                      {selectedTaxi.serviceMode === 'transfer'
+                        ? `${selectedTaxi.roundTrip ? 'Round-Trip Transfer' : 'One-Way Transfer'} (~${taxiCalc.distanceKm} km) · Pickup: ${selectedTaxi.pickupTime}`
+                        : `₹${Number(taxiCalc.unitPrice).toLocaleString('en-IN')} × ${nights} day${nights > 1 ? 's' : ''} · Pickup: ${selectedTaxi.pickupTime}`}
+                    </div>
+                  </div>
+                </div>
+                <span className="fw-bold">₹{taxiPrice.toLocaleString('en-IN')}</span>
               </div>
             )}
 
@@ -1996,6 +2662,17 @@ function Step5ReviewPay({ selectedVehicle, selectedHotel, selectedActivities = [
             <label>✉️ Email</label>
             <input className="cmt-input" type="email" placeholder="you@example.com" value={email} onChange={e => setEmail(e.target.value)} />
           </div>
+          {selectedTaxi && (
+            <div className="cmt-form-group">
+              <label>🚕 Taxi Pickup Note / Flight Number (Optional)</label>
+              <input
+                className="cmt-input"
+                placeholder="e.g. Flight 6E-241 / Hotel lobby pickup"
+                value={taxiNote}
+                onChange={e => setTaxiNote(e.target.value)}
+              />
+            </div>
+          )}
           {selectedVehicle && (
             <>
               <div className="cmt-form-group">
@@ -2082,6 +2759,7 @@ export default function CraftMyTripPage({
 }) {
   const [step, setStep] = useState(1);
   const [selectedVehicle, setSelectedVehicle] = useState(null);
+  const [selectedTaxi, setSelectedTaxi] = useState(null);
   const [memberCount, setMemberCount] = useState(1);
   const [selectedHotel, setSelectedHotel] = useState(null);
   const [selectedActivities, setSelectedActivities] = useState([]);
@@ -2184,6 +2862,7 @@ export default function CraftMyTripPage({
         const draft = JSON.parse(savedDraft);
         if (draft.step) setStep(draft.step);
         if (draft.selectedVehicle) setSelectedVehicle(draft.selectedVehicle);
+        if (draft.selectedTaxi) setSelectedTaxi(draft.selectedTaxi);
         if (draft.memberCount) setMemberCount(draft.memberCount);
         if (draft.selectedHotel) setSelectedHotel(draft.selectedHotel);
         if (draft.selectedActivities) setSelectedActivities(draft.selectedActivities);
@@ -2210,6 +2889,7 @@ export default function CraftMyTripPage({
           const draft = JSON.parse(savedDraft);
           if (draft.step) setStep(draft.step);
           if (draft.selectedVehicle !== undefined) setSelectedVehicle(draft.selectedVehicle);
+          if (draft.selectedTaxi !== undefined) setSelectedTaxi(draft.selectedTaxi);
           if (draft.memberCount !== undefined) setMemberCount(draft.memberCount);
           if (draft.selectedHotel !== undefined) setSelectedHotel(draft.selectedHotel);
           if (draft.selectedActivities !== undefined) setSelectedActivities(draft.selectedActivities || []);
@@ -2238,7 +2918,7 @@ export default function CraftMyTripPage({
       const savedDraft = sessionStorage.getItem('tg_craft_draft');
       if (savedDraft) {
         const d = JSON.parse(savedDraft);
-        const hasExistingPlan = Boolean(d.selectedVehicle || d.selectedHotel || (d.selectedActivities && d.selectedActivities.length > 0) || d.selectedFlight);
+        const hasExistingPlan = Boolean(d.selectedVehicle || d.selectedTaxi || d.selectedHotel || (d.selectedActivities && d.selectedActivities.length > 0) || d.selectedFlight);
         if (hasExistingPlan) {
           setShowOverwriteConfirmModal(true);
           return;
@@ -2264,6 +2944,7 @@ export default function CraftMyTripPage({
       const draft = {
         step,
         selectedVehicle,
+        selectedTaxi,
         memberCount,
         selectedHotel,
         selectedActivities,
@@ -2274,7 +2955,7 @@ export default function CraftMyTripPage({
       };
       sessionStorage.setItem('tg_craft_draft', JSON.stringify(draft));
     } catch (e) {}
-  }, [step, selectedVehicle, memberCount, selectedHotel, selectedActivities, withFlight, selectedFlight, internalPickupDate, internalDropDate]);
+  }, [step, selectedVehicle, selectedTaxi, memberCount, selectedHotel, selectedActivities, withFlight, selectedFlight, internalPickupDate, internalDropDate]);
 
   // 3. Hydrate viewingVehicleDetails or viewingHotelDetails on mount or URL change
   useEffect(() => {
@@ -2860,7 +3541,7 @@ export default function CraftMyTripPage({
                 Craft Your Custom Goa Trip 🌴
               </h3>
               <p className="text-white-50 mb-0 text-xs" style={{ maxWidth: '680px' }}>
-                Build your bespoke holiday — select a self-drive ride, resort stay, curated sightseeing, and optional flight. Direct booking with instant confirmation and 10% wallet cashback.
+                Build your bespoke holiday — select a self-drive ride or chauffeur taxi, resort stay, curated sightseeing, and optional flight. Direct booking with instant confirmation and 10% wallet cashback.
               </p>
             </div>
             <div className="d-flex align-items-center gap-2">
@@ -2875,13 +3556,15 @@ export default function CraftMyTripPage({
           <div className="cmt-hero-content">
             <div className="cmt-hero-badge"><Wand2 size={16} /> Build From Scratch</div>
             <h1 className="cmt-hero-title">Craft My Trip</h1>
-            <p className="cmt-hero-sub">Design your perfect Goa getaway — choose your ride, stay, activities, and fly your way</p>
+            <p className="cmt-hero-sub">Design your perfect Goa getaway — choose your car, bike or taxi cab, stay, activities, and fly your way</p>
             <div className="cmt-hero-chips">
               <span>🚗 Self Drive Vehicle</span>
+              <span>/</span>
+              <span>🚕 Chauffeur Taxi</span>
               <span>+</span>
               <span>🏨 Hotel Stay</span>
               <span>+</span>
-              <span>🎯 Sightseeing & Activities</span>
+              <span>🎯 Sightseeing &amp; Activities</span>
               <span>+</span>
               <span>✈️ Optional Flight</span>
             </div>
@@ -2990,12 +3673,17 @@ export default function CraftMyTripPage({
           </div>
 
           {/* Quick Selection Summary Pills */}
-          {(selectedVehicle || selectedHotel || (selectedActivities && selectedActivities.length > 0) || (withFlight && selectedFlight)) && (
+          {(selectedVehicle || selectedTaxi || selectedHotel || (selectedActivities && selectedActivities.length > 0) || (withFlight && selectedFlight)) && (
             <div className="d-flex align-items-center gap-2 flex-wrap pt-2.5 mt-2.5 border-top text-xxs">
               <span className="text-muted fw-semibold">Crafted Itinerary:</span>
               {selectedVehicle && (
                 <span className="badge bg-light text-dark border rounded-pill px-2.5 py-1 fw-medium d-flex align-items-center gap-1">
                   🚗 {selectedVehicle.name} ({tripDays} Days)
+                </span>
+              )}
+              {selectedTaxi && (
+                <span className="badge bg-light text-dark border rounded-pill px-2.5 py-1 fw-medium d-flex align-items-center gap-1">
+                  🚕 {selectedTaxi.name} ({selectedTaxi.serviceMode === 'transfer' ? 'Transfer' : `${tripNights} Days`})
                 </span>
               )}
               {selectedHotel && (
@@ -3097,8 +3785,11 @@ export default function CraftMyTripPage({
             bookings={bookings}
             pickupDate={internalPickupDate}
             dropDate={internalDropDate}
+            nights={tripNights}
             selectedVehicle={selectedVehicle}
             setSelectedVehicle={setSelectedVehicle}
+            selectedTaxi={selectedTaxi}
+            setSelectedTaxi={setSelectedTaxi}
             memberCount={memberCount}
             setMemberCount={setMemberCount}
             onNext={goNext}
@@ -3152,6 +3843,7 @@ export default function CraftMyTripPage({
         {step === 5 && (
           <Step5ReviewPay
             selectedVehicle={selectedVehicle}
+            selectedTaxi={selectedTaxi}
             selectedHotel={selectedHotel}
             selectedActivities={selectedActivities}
             selectedFlight={selectedFlight}

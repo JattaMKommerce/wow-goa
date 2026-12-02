@@ -399,6 +399,7 @@ export default function VisaSection({
                 <input
                   type="date"
                   required
+                  min={new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())}
                   value={formData.passportExpiry}
                   onChange={(e) => setFormData({ ...formData, passportExpiry: e.target.value })}
                   style={{
@@ -423,6 +424,7 @@ export default function VisaSection({
                 <input
                   type="date"
                   required
+                  min={new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())}
                   value={formData.arrivalDate}
                   onChange={(e) => setFormData({ ...formData, arrivalDate: e.target.value })}
                   style={{

@@ -218,16 +218,20 @@ export default function HotelDetailsPage({
       if (res && res.success && Array.isArray(res.room_types)) {
         setRoomTypes(res.room_types);
         if (res.room_types.length > 0) {
-          setSelectedRoomId(res.room_types[0].id);
-          // Initialize default rate plan for each room (prefer EP or first active plan)
-          const planMap = {};
-          res.room_types.forEach(rt => {
-            if (rt.rate_plans && rt.rate_plans.length > 0) {
-              const ep = rt.rate_plans.find(p => p.meal_plan === 'EP');
-              planMap[rt.id] = ep ? ep.id : rt.rate_plans[0].id;
-            }
+          // Rates reload when the dates or rooms change: keep the customer's chosen room if it is still offered
+          setSelectedRoomId((prev) => (res.room_types.some(rt => rt.id === prev) ? prev : res.room_types[0].id));
+          // Default rate plan per room (prefer EP or the first active plan); keep a plan the customer already picked
+          setSelectedPlanByRoom((prev) => {
+            const planMap = {};
+            res.room_types.forEach(rt => {
+              if (rt.rate_plans && rt.rate_plans.length > 0) {
+                const kept = prev && prev[rt.id] && rt.rate_plans.some(p => p.id === prev[rt.id]);
+                const ep = rt.rate_plans.find(p => p.meal_plan === 'EP');
+                planMap[rt.id] = kept ? prev[rt.id] : (ep ? ep.id : rt.rate_plans[0].id);
+              }
+            });
+            return planMap;
           });
-          setSelectedPlanByRoom(planMap);
         }
       } else {
         setRoomTypes([]);
@@ -833,7 +837,7 @@ export default function HotelDetailsPage({
                 />
               </div>
 
-              <div className="col-6 col-md-2">
+              <div className="col-6 col-md-3">
                 <label className="form-label text-muted text-xs fw-bold text-uppercase mb-1">Rooms</label>
                 <select 
                   className="form-select rounded-3" 
@@ -846,7 +850,7 @@ export default function HotelDetailsPage({
                 </select>
               </div>
 
-              <div className="col-6 col-md-2">
+              <div className="col-6 col-md-3">
                 <label className="form-label text-muted text-xs fw-bold text-uppercase mb-1">Adults</label>
                 <select 
                   className="form-select rounded-3" 
@@ -859,24 +863,17 @@ export default function HotelDetailsPage({
                 </select>
               </div>
 
-              <div className="col-12 col-md-2">
-                <button 
-                  type="button"
-                  onClick={loadRooms}
-                  className="btn btn-warning text-dark w-100 rounded-3 py-2 fw-bold text-xs d-flex align-items-center justify-content-center gap-1 shadow-sm font-heading hover-scale"
-                >
-                  <Sparkles size={14} /> Update Rates
-                </button>
-              </div>
             </div>
 
             <div className="mt-3 pt-2 border-top d-flex justify-content-between align-items-center text-xs text-muted flex-wrap gap-2">
               <span>
                 Stay Duration: <strong className="text-dark">{nights} {nights === 1 ? 'Night' : 'Nights'}</strong> ({formatDisplayDate(checkInDate)} to {formatDisplayDate(checkOutDate)})
               </span>
-              <span className="text-success fw-semibold">
-                ✓ Live calendar rates &amp; instant room confirmation
-              </span>
+              {loadingRooms && (
+                <span className="fw-semibold d-inline-flex align-items-center gap-1" style={{ color: '#B45309' }} role="status">
+                  <span className="spinner-border spinner-border-sm" style={{ width: 12, height: 12, borderWidth: 2 }} aria-hidden="true" /> Updating rates for your dates…
+                </span>
+              )}
             </div>
           </div>
 

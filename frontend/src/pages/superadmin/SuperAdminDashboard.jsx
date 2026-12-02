@@ -21,6 +21,8 @@ import TripPackagesManagementView from '../../components/admin/TripPackagesManag
 import BookingVoucher from '../../components/common/BookingVoucher';
 import VisaApplicationsManager from '../../components/superadmin/VisaApplicationsManager';
 import TaxiOperationsHub from '../taxi/TaxiOperationsHub';
+import GuideManagementHub from '../../components/guides/GuideManagementHub';
+import TribeDeparturesManager from '../../components/tribe/TribeDeparturesManager';
 
 // ─── STAT CARD ───────────────────────────────────────────────────────────────
 function StatCard({ label, value, icon, color, trend, sub, onClick }) {
@@ -3558,6 +3560,10 @@ export default function SuperAdminDashboard({
       return <VendorManagementTab vendors={vendors} cars={cars} bikes={bikes} hotels={hotels} onApproveVendor={onApproveVendor} />;
     case 'vendor_verification':
       return <KYCTab vendors={vendors} onApproveVendor={onApproveVendor} />;
+    case 'tour_guides':
+      return <GuideManagementHub currentUser={currentUser} />;
+    case 'tribe_departures':
+      return <TribeDeparturesManager />;
     case 'lead_management':
       return <LeadManagement usersList={usersList} currentUser={currentUser} />;
     case 'hotel_bookings':

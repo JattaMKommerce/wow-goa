@@ -720,17 +720,19 @@ export default function B2BInventoryTab({
             style={{ maxWidth: '680px', width: '100%', maxHeight: '92vh', display: 'flex', flexDirection: 'column', background: '#ffffff' }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="p-3.5 text-white d-flex align-items-center justify-content-between" style={{ background: '#0D1B2E' }}>
-              <div>
-                <span className="badge bg-warning text-dark text-xxs fw-bold px-2 py-0.5 rounded-pill mb-1">
+            <div className="text-white d-flex align-items-center justify-content-between gap-3" style={{ background: '#0D1B2E', padding: '16px 20px' }}>
+              <div style={{ minWidth: 0 }}>
+                <span className="badge bg-warning text-dark text-xxs fw-bold px-2 py-1 rounded-pill mb-2 d-inline-block">
                   CONFIRM B2B RESERVATION
                 </span>
-                <h5 className="fw-bold mb-0 text-white font-heading">
+                <h5 className="fw-bold mb-0 text-white font-heading text-break">
                   {bookingItem.name || bookingItem.title || (bookingItem.airline ? `${bookingItem.airline} Flight (${bookingItem.flight_number || ''})` : 'Selected Service')}
                 </h5>
               </div>
-              <button 
-                className="btn btn-link text-white-50 p-0 border-0" 
+              <button
+                type="button"
+                aria-label="Close"
+                className="btn btn-link text-white-50 p-0 border-0 flex-shrink-0"
                 onClick={() => setBookingItem(null)}
               >
                 <X size={20} />
@@ -740,7 +742,7 @@ export default function B2BInventoryTab({
             <div className="p-4 overflow-y-auto flex-grow-1" style={{ background: '#F8F9FA' }}>
               {bookingSuccess ? (
                 <div className="text-center py-4">
-                  <div className="rounded-circle p-3 bg-success bg-opacity-20 text-success d-inline-flex mb-3">
+                  <div className="rounded-circle d-inline-flex align-items-center justify-content-center mb-3" style={{ width: '76px', height: '76px', background: '#D1F2E0', color: '#198754' }}>
                     <CheckCircle2 size={42} />
                   </div>
                   <h4 className="fw-bold text-dark font-heading mb-1">

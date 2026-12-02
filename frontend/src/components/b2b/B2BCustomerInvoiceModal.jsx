@@ -6,6 +6,17 @@ import {
   Clock, ShieldCheck, Tag, Eye, EyeOff, Hash, Users, AlertCircle, RefreshCw
 } from 'lucide-react';
 import * as api from '../../services/api';
+import { VOUCHER_CSS } from '../common/VoucherDocument';
+import { fmtDay, fmtClock, fmtPhone } from '../common/voucherModel';
+
+// Same tones as the booking voucher pills
+const TONE = {
+  green: { bg: '#DCFCE7', fg: '#15803D' },
+  amber: { bg: '#FEF3C7', fg: '#B45309' },
+  red: { bg: '#FEE2E2', fg: '#B91C1C' },
+  blue: { bg: '#DBEAFE', fg: '#1D4ED8' },
+};
+const money = (v) => (Number(v) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /**
  * B2BCustomerInvoiceModal — Professional A4 Customer Tax Invoice Generator
@@ -252,6 +263,37 @@ export default function B2BCustomerInvoiceModal({
         { name: guestName, age: booking.age || 'Adult', gender: '—', seat: 'Lead Passenger', fare: customerPrice }
       ];
 
+  // ── Display values for the voucher-style invoice document ──
+  const agencyName = partner.company_name || partner.name || 'WOW GOA Travel Partner';
+  const agencyAddress = partner.address || partner.city || 'Panjim, Goa, India';
+  const agencyPhone = partner.phone || '+91 98765 43210';
+  const agencyEmail = partner.email || 'support@agency.com';
+
+  const statusKey = String(booking.status || '').toLowerCase();
+  const statusText = statusKey === 'pickup' ? 'Vehicle Picked Up' : (booking.status || 'Pending');
+  const statusTone = ['completed', 'confirmed'].includes(statusKey) ? TONE.green
+    : statusKey === 'pickup' ? TONE.blue
+    : ['cancelled', 'rejected'].includes(statusKey) ? TONE.red
+    : TONE.amber;
+
+  const paymentDone = totalPaid >= customerPrice - 0.5;
+  const paymentTone = paymentDone ? TONE.green : TONE.amber;
+
+  // Show a GST rate only when the stored tax matches a real GST slab; otherwise just the amounts
+  const effectiveGstPct = baseBeforeTax > 0 ? (rawTax / baseBeforeTax) * 100 : 0;
+  const gstSlab = [5, 12, 18, 28].find((s) => Math.abs(s - effectiveGstPct) < 0.1);
+  const gstHalfRate = gstSlab ? ` @ ${gstSlab / 2}%` : '';
+
+  const startDate = booking.pickup_date || booking.departure_date || booking.check_in_date || '';
+  const rawEnd = booking.drop_date || booking.return_date || booking.check_out_date || '';
+  const endDate = rawEnd && rawEnd !== startDate ? rawEnd : (isVehicleBooking ? rawEnd : '');
+  const startLabel = isVehicleBooking ? 'Pickup' : isHotelBooking ? 'Check-in' : 'Starts';
+  const endLabel = isVehicleBooking ? 'Drop' : isHotelBooking ? 'Check-out' : 'Ends';
+  const scheduleLabel = isVehicleBooking ? `${formattedDuration} Rental` : isHotelBooking ? `${formattedDuration} Stay` : formattedDuration;
+  const serviceSubtitle = isVehicleBooking
+    ? (hasDriverService ? 'With driver' : 'Self-drive rental')
+    : isHotelBooking ? 'Hotel stay' : isFlightBooking ? 'Flight' : 'Travel booking';
+
   // Actions
   const handlePrint = () => {
     window.print();
@@ -354,7 +396,7 @@ export default function B2BCustomerInvoiceModal({
                 className={`btn btn-xs rounded-pill px-2.5 py-1 text-xxs fw-semibold d-inline-flex align-items-center gap-1.5 cursor-pointer mb-0 ${
                   showInternalMarkup ? 'btn-warning text-dark' : 'btn-link text-white-50 text-decoration-none'
                 }`}
-                style={{ cursor: 'pointer' }}
+                style={{ cursor: 'pointer', gap: '6px' }}
                 title="Toggle Internal Total Markup (Visible on preparation screen only)"
               >
                 <input
@@ -363,7 +405,7 @@ export default function B2BCustomerInvoiceModal({
                   name="total_markup"
                   checked={showInternalMarkup}
                   onChange={(e) => setShowInternalMarkup(e.target.checked)}
-                  style={{ cursor: 'pointer', accentColor: '#eab308' }}
+                  style={{ cursor: 'pointer', accentColor: '#eab308', margin: 0 }}
                 />
                 <span>Total Markup</span>
               </label>
@@ -437,7 +479,7 @@ export default function B2BCustomerInvoiceModal({
         </div>
 
         {/* Scrollable Printable Invoice Body */}
-        <div className="invoice-scroll-body flex-grow-1 overflow-auto p-4 bg-white" style={{ maxHeight: 'calc(94vh - 120px)' }}>
+        <div className="invoice-scroll-body flex-grow-1 overflow-auto p-3 p-md-4" style={{ maxHeight: 'calc(94vh - 120px)', background: '#F3F4F6' }}>
           {loading ? (
             <div className="text-center py-5">
               <span className="spinner-border text-primary" role="status"></span>
@@ -505,317 +547,245 @@ export default function B2BCustomerInvoiceModal({
                 </div>
               )}
 
-              <div className="customer-invoice-document p-4 mx-auto" style={{
-                maxWidth: '800px',
-                fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-                color: '#0f172a'
-              }}>
-              {/* ─── 1. INVOICE HEADER & BRANDING ─── */}
-              <div className="d-flex justify-content-between align-items-start border-bottom pb-4 mb-4 flex-wrap gap-3">
-                <div className="d-flex align-items-center gap-3">
-                  {withLogo && (
-                    partner.logo_url ? (
-                      <img
-                        src={partner.logo_url}
-                        alt={partner.company_name || 'Agency Logo'}
-                        style={{ height: '54px', maxWidth: '140px', objectFit: 'contain' }}
-                        className="rounded"
-                      />
-                    ) : (
-                      <div className="rounded-3 p-2.5 bg-warning text-dark fw-black d-flex align-items-center justify-content-center shadow-sm" style={{ width: '48px', height: '48px' }}>
-                        <Building2 size={26} />
-                      </div>
-                    )
-                  )}
-
-                  <div>
-                    <h5 className="fw-black mb-0 font-heading text-dark text-uppercase tracking-wide">
-                      {partner.company_name || partner.name || 'WOW GOA Travel Partner'}
-                    </h5>
-                    <div className="text-muted text-xs mt-0.5">
-                      {partner.address || partner.city || 'Panjim, Goa, India'}
-                    </div>
-                    <div className="text-muted text-xxs">
-                      Phone: <strong>{partner.phone || '+91 98765 43210'}</strong> • Email: {partner.email || 'support@agency.com'}
-                    </div>
-                    {withGstNumber && (
-                      <div className="gst-display-badge d-inline-flex align-items-center gap-1.5 px-2 py-0.5 mt-1.5 rounded border text-dark font-monospace" style={{ fontSize: '11px', fontWeight: 600, backgroundColor: '#f8fafc', borderColor: '#cbd5e1' }}>
-                        <span className="text-muted text-3xs text-uppercase">GSTIN:</span> {resolvedGstNumber}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="text-end">
-                  <span className="badge bg-dark text-white text-xxs px-3 py-1 rounded-pill text-uppercase tracking-wider fw-bold">
-                    TAX INVOICE
-                  </span>
-                  <div className="fw-black fs-6 font-monospace mt-1 text-dark">
-                    {invoiceNumber}
-                  </div>
-                  <div className="text-muted text-xs mt-0.5">
-                    Invoice Date: <strong>{bookingDate}</strong>
-                  </div>
-                  <div className="text-muted text-xxs font-monospace">
-                    Booking ID: #{booking.id || bookingId}
-                  </div>
-                  {withGstNumber && (
-                    <div className="text-dark text-xxs font-monospace mt-0.5">
-                      <span className="text-muted">GSTIN:</span> <strong>{resolvedGstNumber}</strong>
-                    </div>
-                  )}
-                  <div className="mt-1">
-                    <span className={`badge ${
-                      (booking.status || '').toLowerCase() === 'completed' ? 'bg-success text-white' :
-                      (booking.status || '').toLowerCase() === 'confirmed' ? 'bg-primary text-white' :
-                      (booking.status || '').toLowerCase() === 'pickup' ? 'bg-info text-dark' :
-                      (booking.status || '').toLowerCase() === 'cancelled' || (booking.status || '').toLowerCase() === 'rejected' ? 'bg-danger text-white' :
-                      'bg-warning text-dark'
-                    } text-3xs px-2.5 py-0.5 rounded-pill text-capitalize fw-bold`}>
-                      {(booking.status || '').toLowerCase() === 'pickup' ? 'Vehicle Picked Up' : (booking.status || 'Pending')}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* ─── 2. BILL TO / CUSTOMER DETAILS ─── */}
-              <div className="row g-3 mb-4">
-                <div className="col-6">
-                  <div className="p-3 rounded-3 bg-light border h-100">
-                    <div className="text-muted text-3xs text-uppercase fw-bold tracking-wider mb-1">
-                      Billed To (Customer):
-                    </div>
-                    <strong className="text-dark fs-6 d-block mb-1">{guestName}</strong>
-                    <div className="text-muted text-xs d-flex align-items-center gap-1.5 mb-0.5">
-                      <Phone size={12} /> {guestPhone || 'Provided upon check-in'}
-                    </div>
-                    {guestEmail && (
-                      <div className="text-muted text-xs d-flex align-items-center gap-1.5 mb-0.5">
-                        <Mail size={12} /> {guestEmail}
-                      </div>
-                    )}
-                    {booking.pickup_loc && (
-                      <div className="text-muted text-xs d-flex align-items-center gap-1.5">
-                        <MapPin size={12} /> Pickup: {booking.pickup_loc}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="col-6">
-                  <div className="p-3 rounded-3 bg-light border h-100">
-                    <div className="text-muted text-3xs text-uppercase fw-bold tracking-wider mb-1">
-                      Trip &amp; Reservation Details:
-                    </div>
-                    <strong className="text-primary text-xs d-block mb-1">
-                      {booking.item_name || 'Goa Tour & Travel Package'}
-                    </strong>
-                    <div className="text-muted text-xs d-flex align-items-center gap-1.5 mb-0.5">
-                      <Calendar size={12} /> Dates: {booking.pickup_date || booking.departure_date || 'Scheduled'} to {booking.drop_date || booking.return_date || 'Scheduled'}
-                    </div>
-                    <div className="text-muted text-xs d-flex align-items-center gap-1.5 mb-0.5">
-                      <Clock size={12} /> Duration: {formattedDuration}
-                    </div>
-                    {customs.room_type_name && (
-                      <div className="text-muted text-xs">
-                        Room Type: <strong>{customs.room_type_name}</strong>
-                      </div>
-                    )}
-                    {hasDriverService && (
-                      <div className="text-muted text-xs d-flex align-items-center gap-1.5 mt-1" style={{ wordBreak: 'break-word' }}>
-                        <span style={{ fontSize: '12px' }}>🚗</span>
-                        <span>
-                          Driver: <strong className="text-dark">{driverName || 'Verified Chauffeur'}</strong>
-                          {driverPhone ? (
-                            <span> · <span className="font-monospace text-dark fw-semibold">{driverPhone}</span></span>
-                          ) : null}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* ─── 3. PASSENGER-WISE DETAILS (Optional Toggle) ─── */}
-              {passengerWise && (
-                <div className="mb-4">
-                  <div className="text-muted text-3xs text-uppercase fw-bold tracking-wider mb-2 d-flex align-items-center gap-1">
-                    <Users size={12} /> Passenger Details:
-                  </div>
-                  <div className="table-responsive">
-                    <table className="table table-bordered table-sm text-xs mb-0 align-middle">
-                      <thead className="table-light text-xxs text-uppercase text-muted">
-                        <tr>
-                          <th className="ps-2">#</th>
-                          <th>Passenger Name</th>
-                          <th>Category / Age</th>
-                          <th>Seat / Accommodation</th>
-                          <th className="pe-2 text-end">Applicable Rate</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {passengerList.map((pax, idx) => (
-                          <tr key={idx}>
-                            <td className="ps-2 text-muted">{idx + 1}</td>
-                            <td className="fw-semibold text-dark">{pax.name || guestName}</td>
-                            <td className="text-muted">{pax.age || 'Adult'}</td>
-                            <td className="text-muted">{pax.seat || 'Standard'}</td>
-                            <td className="pe-2 text-end fw-bold text-dark">
-                              ₹{(pax.fare ? parseFloat(pax.fare) : (customerPrice / passengerList.length)).toLocaleString('en-IN')}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {/* ─── 4. FINANCIAL ITEMIZATION TABLE ─── */}
-              <div className="table-responsive mb-4">
-                <table className="table table-bordered text-xs mb-0 align-middle">
-                  <thead className="table-light text-xxs text-uppercase text-muted">
-                    <tr>
-                      <th className="ps-3 py-2.5">Service Description</th>
-                      <th className="text-center" style={{ width: '90px' }}>Quantity</th>
-                      <th className="text-end" style={{ width: '130px' }}>Unit Price (₹)</th>
-                      <th className="pe-3 text-end" style={{ width: '140px' }}>Amount (₹)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td className="ps-3 py-3">
-                        <strong className="text-dark d-block mb-0.5">{booking.item_name || 'Travel Reservation'}</strong>
-                        <span className="text-muted text-xxs">
-                          {isVehicleBooking
-                            ? 'Scheduled vehicle reservation with verified delivery, sanitization, and 24/7 Goa operations support.'
-                            : 'Includes scheduled reservation, local taxes, verified service delivery, and 24/7 Goa operations support.'}
-                        </span>
-                      </td>
-                      <td className="text-center text-muted">
-                        {booking.booking_days || 1} {isHotelBooking ? 'Nights' : 'Days'}
-                      </td>
-                      <td className="text-end text-muted font-monospace">
-                        ₹{mainServiceLineAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                      </td>
-                      <td className="pe-3 text-end fw-bold text-dark font-monospace">
-                        ₹{mainServiceLineAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                      </td>
-                    </tr>
-                    {hasDriverService && driverLineAmount > 0 && (
-                      <tr style={{ backgroundColor: '#fcfbf7' }}>
-                        <td className="ps-3 py-2">
-                          <strong className="text-dark d-block mb-0.5 d-flex align-items-center gap-1.5">
-                            <span>🚗</span> {driverServiceTitle}
-                          </strong>
-                          <span className="text-muted text-xxs">
-                            {rawDriverType === 'DROP' || rawDriverType === 'PICKUP' ? 'Airport transfer chauffeur service.' : 'Dedicated verified chauffeur assistance.'}
-                          </span>
-                        </td>
-                        <td className="text-center text-muted">
-                          {driverDaysCount} {driverDaysCount === 1 ? 'Trip' : 'Days'}
-                        </td>
-                        <td className="text-end text-muted font-monospace">
-                          ₹{driverLineAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                        </td>
-                        <td className="pe-3 text-end fw-bold text-dark font-monospace">
-                          ₹{driverLineAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* ─── 5. TAX BREAKDOWN & GRAND TOTAL ─── */}
-              <div className="row justify-content-end mb-4">
-                <div className="col-12 col-sm-7 col-md-5">
-                  <div className="p-3 bg-light rounded-3 border text-xs">
-                    <div className="d-flex justify-content-between mb-1.5 text-muted">
-                      <span>Subtotal (Base):</span>
-                      <span className="font-monospace">₹{baseBeforeTax.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
-                    </div>
-
-                    {withTaxSplit && (
-                      <>
-                        <div className="d-flex justify-content-between mb-1.5 text-muted">
-                          <span>CGST (2.5% / 9%):</span>
-                          <span className="font-monospace">+₹{cgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
-                        </div>
-                        <div className="d-flex justify-content-between mb-1.5 text-muted">
-                          <span>SGST (2.5% / 9%):</span>
-                          <span className="font-monospace">+₹{sgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+              <div className="customer-invoice-document bv-doc">
+                <style>{VOUCHER_CSS + INVOICE_CSS}</style>
+                <section className="bv-page">
+                  {/* ─── 1. HEADER: issuing agency (white-label) + invoice ids ─── */}
+                  <div className="bv-header">
+                    <div className="inv-brand">
+                      {withLogo && (
+                        partner.logo_url ? (
+                          <img
+                            src={partner.logo_url}
+                            alt={agencyName}
+                            className="inv-logo-img"
+                            onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                          />
+                        ) : (
+                          <div className="inv-logo-box"><Building2 size={24} /></div>
+                        )
+                      )}
+                      <div style={{ minWidth: 0 }}>
+                        <div className="inv-agency">{agencyName}</div>
+                        <div className="bv-tagline">{agencyAddress}</div>
+                        <div className="bv-small bv-body" style={{ marginTop: 4 }}>
+                          {agencyPhone} · {agencyEmail}
                         </div>
                         {withGstNumber && (
-                          <div className="d-flex justify-content-between pt-1.5 mt-1 border-top text-3xs font-monospace text-muted">
-                            <span>Supplier GSTIN:</span>
-                            <span className="fw-bold text-dark">{resolvedGstNumber}</span>
-                          </div>
+                          <div className="inv-gst">GSTIN {resolvedGstNumber}</div>
                         )}
-                      </>
-                    )}
+                      </div>
+                    </div>
+                    <div className="bv-ids">
+                      <div className="inv-doc-type">Tax Invoice</div>
+                      <div><span className="bv-muted">Invoice No </span><strong>{invoiceNumber}</strong></div>
+                      <div><span className="bv-muted">Booking ID </span><strong>{booking.id || bookingId}</strong></div>
+                      <div className="bv-faint bv-small">Invoice date {bookingDate}</div>
+                      <span className="bv-pill inv-status" style={{ background: statusTone.bg, color: statusTone.fg }}>{statusText}</span>
+                    </div>
+                  </div>
 
-                    {/* Internal Partner Total Markup Reference (Visible in Preparation Screen Only • Hidden in Print & PDF) */}
-                    {showInternalMarkup && (
-                      <div className="d-print-none d-flex justify-content-between text-xs text-dark mb-1.5 p-2 rounded bg-warning bg-opacity-15 border border-warning font-monospace">
-                        <span className="fw-semibold">Total Markup:</span>
-                        <span className="fw-bold text-success">+₹{totalMarkup.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                  {/* ─── 2. BOOKING CARD ─── */}
+                  <div className="bv-box bv-card">
+                    <div className="bv-hero">
+                      <div className="bv-hero-text">
+                        <div className="bv-title">{booking.item_name || 'Travel Reservation'}</div>
+                        <div className="bv-subtitle">{serviceSubtitle}</div>
+                        {booking.pickup_loc && <div className="bv-contact"><MapPin size={14} />{booking.pickup_loc}</div>}
+                      </div>
+                    </div>
+
+                    <div className="bv-row">
+                      <div className="bv-label">{scheduleLabel}</div>
+                      <div className="bv-content">
+                        <div className="bv-cols">
+                          <div>
+                            <div className="bv-col-label">{startLabel}</div>
+                            <div className="bv-col-value">{fmtDay(startDate) || 'To be scheduled'}</div>
+                            {booking.pickup_time && <div className="bv-col-note">at {fmtClock(booking.pickup_time)}</div>}
+                          </div>
+                          {endDate && (
+                            <div>
+                              <div className="bv-col-label">{endLabel}</div>
+                              <div className="bv-col-value">{fmtDay(endDate)}</div>
+                              {booking.drop_time && <div className="bv-col-note">by {fmtClock(booking.drop_time)}</div>}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {isVehicleBooking && booking.pickup_loc && (
+                      <div className="bv-row">
+                        <div className="bv-label">Locations</div>
+                        <div className="bv-content">
+                          <div className="bv-cols">
+                            <div>
+                              <div className="bv-col-label">Pickup location</div>
+                              <div className="bv-col-value">{booking.pickup_loc}</div>
+                            </div>
+                            <div>
+                              <div className="bv-col-label">Drop location</div>
+                              <div className="bv-col-value">{booking.drop_loc || booking.pickup_loc}</div>
+                            </div>
+                          </div>
+                        </div>
                       </div>
                     )}
 
-                    <div className="d-flex justify-content-between border-top pt-2 mb-2 fw-black text-dark fs-6 bg-white p-2 rounded border">
-                      <span>Total Amount:</span>
-                      <span className="text-success font-monospace">₹{customerPrice.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                    <div className="bv-row">
+                      <div className="bv-label">Billed To</div>
+                      <div className="bv-content">
+                        <div className="bv-row-title">{guestName}</div>
+                        <div className="bv-row-line">
+                          {[fmtPhone(guestPhone), guestEmail].filter(Boolean).join('  |  ') || 'Contact details shared at check-in'}
+                        </div>
+                      </div>
                     </div>
 
-                    <div className="d-flex justify-content-between text-muted text-xxs mb-1">
-                      <span>Amount Received:</span>
-                      <span className="text-success fw-bold font-monospace">₹{totalPaid.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
-                    </div>
+                    {customs.room_type_name && (
+                      <div className="bv-row">
+                        <div className="bv-label">Room</div>
+                        <div className="bv-content"><div className="bv-row-title">{customs.room_type_name}</div></div>
+                      </div>
+                    )}
 
-                    <div className="d-flex justify-content-between text-muted text-xxs">
-                      <span>Balance Payable:</span>
-                      <span className="fw-bold font-monospace text-dark">₹{remainingBal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                    {hasDriverService && (
+                      <div className="bv-row">
+                        <div className="bv-label">Driver</div>
+                        <div className="bv-content">
+                          <div className="bv-row-title">{driverServiceTitle}</div>
+                          <div className="bv-row-line">
+                            {driverName
+                              ? `${driverName}${driverPhone ? ` (${driverPhone})` : ''}`
+                              : 'Driver details are shared before pickup.'}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {passengerWise && (
+                      <div className="bv-row">
+                        <div className="bv-label">{passengerList.length} Passenger{passengerList.length === 1 ? '' : 's'}</div>
+                        <div className="bv-content">
+                          <table className="inv-table inv-table-compact">
+                            <thead>
+                              <tr><th>#</th><th>Name</th><th>Age</th><th>Seat / Room</th><th className="inv-num">Rate</th></tr>
+                            </thead>
+                            <tbody>
+                              {passengerList.map((pax, idx) => (
+                                <tr key={idx}>
+                                  <td className="bv-muted">{idx + 1}</td>
+                                  <td><strong>{pax.name || guestName}</strong></td>
+                                  <td className="bv-muted">{pax.age || 'Adult'}</td>
+                                  <td className="bv-muted">{pax.seat || 'Standard'}</td>
+                                  <td className="inv-num">{money(pax.fare ? parseFloat(pax.fare) : (customerPrice / passengerList.length))}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="bv-row">
+                      <div className="bv-label">{paymentDone ? 'Paid Amount' : 'Amount'}</div>
+                      <div className="bv-content bv-paid">
+                        <span className="bv-paid-amount">INR {money(customerPrice)}{paymentDone ? ' Paid' : ''}</span>
+                        <span className="bv-pill" style={{ background: paymentTone.bg, color: paymentTone.fg }}>
+                          {paymentDone ? 'Paid in full' : `INR ${money(remainingBal)} due`}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                </div>
-              </div>
 
-              {/* ─── 6. PAYMENT STATUS & TERMS ─── */}
-              <div className="border rounded-3 p-3 bg-white mb-3" style={{ fontSize: '10.5px' }}>
-                <div className="d-flex justify-content-between align-items-center mb-2 pb-1 border-bottom">
-                  <span className="fw-bold text-dark text-uppercase tracking-wider text-xxs">
-                    Payment &amp; Booking Terms
-                  </span>
-                  <span className={`badge ${totalPaid >= customerPrice ? 'bg-success' : 'bg-warning text-dark'} text-3xs px-2 py-0.5 rounded-pill`}>
-                    Payment Status: {totalPaid >= customerPrice ? 'PAID IN FULL' : 'PAYMENT PENDING'}
-                  </span>
-                </div>
-                <ul className="mb-0 ps-3 text-muted" style={{ lineHeight: 1.4 }}>
-                  <li>Government-issued original photo ID is mandatory for all travellers at check-in or vehicle handover.</li>
-                  <li>In case of cancellation or date modification, agency and platform cancellation policies apply.</li>
-                  <li>Security deposits (if applicable for self-drive rentals) are collected and refunded directly at vehicle inspection.</li>
-                </ul>
-              </div>
+                  {/* ─── 3. CHARGES & TAXES ─── */}
+                  <div className="bv-box bv-card">
+                    <div className="bv-card-title">Charges and Taxes</div>
+                    <div className="inv-table-wrap">
+                      <table className="inv-table">
+                        <thead>
+                          <tr>
+                            <th>Service</th>
+                            <th className="inv-center">Qty</th>
+                            <th className="inv-num">Rate (INR)</th>
+                            <th className="inv-num">Amount (INR)</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr>
+                            <td>
+                              <strong>{booking.item_name || 'Travel Reservation'}</strong>
+                              <div className="bv-muted bv-small">
+                                {isVehicleBooking
+                                  ? 'Vehicle rental with delivery, sanitisation and 24/7 Goa support.'
+                                  : 'Reservation with verified service delivery and 24/7 Goa support.'}
+                              </div>
+                            </td>
+                            <td className="inv-center">{formattedDuration}</td>
+                            <td className="inv-num">{money(mainServiceLineAmount)}</td>
+                            <td className="inv-num"><strong>{money(mainServiceLineAmount)}</strong></td>
+                          </tr>
+                          {hasDriverService && driverLineAmount > 0 && (
+                            <tr>
+                              <td>
+                                <strong>{driverServiceTitle}</strong>
+                                <div className="bv-muted bv-small">
+                                  {rawDriverType === 'DROP' || rawDriverType === 'PICKUP' ? 'Airport transfer chauffeur service.' : 'Dedicated verified chauffeur.'}
+                                </div>
+                              </td>
+                              <td className="inv-center">{driverDaysCount} {driverDaysCount === 1 ? 'Trip' : 'Days'}</td>
+                              <td className="inv-num">{money(driverLineAmount)}</td>
+                              <td className="inv-num"><strong>{money(driverLineAmount)}</strong></td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
 
-              {/* ─── 7. INVOICE FOOTER ─── */}
-              <div className="border-top pt-3 text-center text-muted text-xxs">
-                <div className="d-flex justify-content-between align-items-center flex-wrap gap-1 mb-1">
-                  <span>
-                    Issued by: <strong>{partner.company_name || partner.name || 'WOW GOA Travel Partner'}</strong>
-                  </span>
-                  <span>
-                    Helpline: <strong>{partner.phone || '+91 98765 43210'}</strong>
-                  </span>
-                  <span>
-                    Email: <strong>{partner.email || 'support@agency.com'}</strong>
-                  </span>
-                </div>
-                <div style={{ fontSize: '9px', color: '#94a3b8' }}>
-                  This is a computer-generated electronic invoice. No physical signature is required.
-                </div>
+                    <div className="bv-row">
+                      <div className="bv-label">Price Breakup<div className="bv-muted bv-small fw-normal">(in INR)</div></div>
+                      <div className="bv-content">
+                        <div className="bv-price"><span>{withTaxSplit ? 'Taxable value' : 'Charges (incl. taxes)'}</span><span>{money(baseBeforeTax)}</span></div>
+                        {withTaxSplit && (
+                          <>
+                            <div className="bv-price"><span>CGST{gstHalfRate}</span><span>{money(cgst)}</span></div>
+                            <div className="bv-price"><span>SGST{gstHalfRate}</span><span>{money(sgst)}</span></div>
+                          </>
+                        )}
+                        {showInternalMarkup && (
+                          <div className="bv-price inv-markup d-print-none"><span>Total markup (internal, not printed)</span><span>{money(totalMarkup)}</span></div>
+                        )}
+                        <div className="bv-price bv-total"><span>Total Amount (in INR)</span><span>{money(customerPrice)}</span></div>
+                        <div className="bv-price bv-paid-row"><span>Amount received</span><span>{money(totalPaid)}</span></div>
+                        {remainingBal > 0.5 && (
+                          <div className="bv-price bv-due"><span>Balance payable</span><span>{money(remainingBal)}</span></div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* ─── 4. TERMS ─── */}
+                  <div className="bv-notes">
+                    <div className="bv-notes-title">Please note</div>
+                    <ul className="bv-bullets bv-muted">
+                      <li>Original Govt. photo ID is mandatory for all travellers at check-in or vehicle handover.</li>
+                      <li>Cancellations and date changes follow the agency and platform cancellation policies.</li>
+                      {isVehicleBooking && <li>Security deposits for self-drive rentals are collected and refunded at vehicle inspection.</li>}
+                    </ul>
+                  </div>
+
+                  {/* ─── 5. FOOTER ─── */}
+                  <div className="bv-footer">
+                    <span className="bv-body">Issued by <strong>{agencyName}</strong></span>
+                    <span className="bv-footer-right">
+                      <span className="bv-body">Helpline {agencyPhone}</span>
+                      <span className="bv-link">{agencyEmail}</span>
+                    </span>
+                  </div>
+                  <div className="bv-fine">Computer-generated tax invoice, no signature required.</div>
+                </section>
               </div>
-            </div>
             </>
           )}
         </div>
@@ -867,6 +837,7 @@ export default function B2BCustomerInvoiceModal({
             border-radius: 0 !important;
           }
           .invoice-scroll-body {
+            background: #ffffff !important;
             max-height: none !important;
             overflow: visible !important;
             padding: 0 !important;
@@ -906,3 +877,25 @@ export default function B2BCustomerInvoiceModal({
     document.body
   );
 }
+
+// Invoice-only additions on top of the booking voucher styles (VOUCHER_CSS)
+const INVOICE_CSS = `
+.inv-brand{display:flex;align-items:flex-start;gap:14px;min-width:0}
+.inv-logo-img{height:52px;max-width:140px;object-fit:contain;border-radius:8px;flex-shrink:0}
+.inv-logo-box{width:48px;height:48px;border-radius:10px;background:#FFC107;color:#111827;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.inv-agency{font-size:20px;font-weight:800;letter-spacing:-0.3px;line-height:1.2;color:#111827}
+.inv-gst{display:inline-block;margin-top:6px;font-size:11px;font-weight:600;color:#374151;background:#F3F4F6;border:1px solid #E5E7EB;border-radius:5px;padding:2px 8px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.inv-doc-type{display:inline-block;background:#111827;color:#fff;font-size:10.5px;font-weight:700;letter-spacing:1px;text-transform:uppercase;border-radius:999px;padding:3px 12px;margin-bottom:6px}
+.inv-status{display:inline-block;margin-top:6px;font-weight:600;text-transform:capitalize}
+.inv-table-wrap{padding:0 22px 6px;overflow-x:auto}
+.inv-table{width:100%;border-collapse:collapse;font-size:12.5px}
+.inv-table th{font-size:11px;font-weight:600;color:#6B7280;text-align:left;padding:8px 10px;border-bottom:1px solid #E5E7EB;white-space:nowrap}
+.inv-table td{padding:12px 10px;border-bottom:1px solid #F3F4F6;vertical-align:top;color:#111827}
+.inv-table tr:last-child td{border-bottom:0}
+.inv-table-compact td{padding:7px 8px}.inv-table-compact th{padding:6px 8px}
+.inv-num{text-align:right !important;white-space:nowrap;font-variant-numeric:tabular-nums}
+.inv-center{text-align:center !important;white-space:nowrap}
+.inv-markup{background:#FEF9C3;border:1px dashed #EAB308;border-radius:6px;padding:6px 8px;color:#713F12;font-weight:600}
+@media (max-width:640px){.inv-table-wrap{padding:0 16px 6px}.inv-agency{font-size:17px}.bv-header{flex-direction:column}.bv-ids{text-align:left}}
+@media print{.inv-doc-type,.inv-status,.inv-logo-box,.inv-gst{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+`;

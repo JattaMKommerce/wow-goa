@@ -191,7 +191,7 @@ export default function VoucherDocument({ model: m, portalUrl, children }) {
   );
 }
 
-const VOUCHER_CSS = `
+export const VOUCHER_CSS = `
 .bv-doc{max-width:760px;margin:0 auto;font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#111827;font-size:13px;line-height:1.4;background:transparent}
 .bv-page{background:#fff;border-radius:12px;padding:28px 32px 20px;box-shadow:0 4px 16px rgba(0,0,0,.06);margin-bottom:16px}
 .bv-header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:20px}
