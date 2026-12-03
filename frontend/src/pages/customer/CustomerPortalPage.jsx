@@ -83,9 +83,27 @@ export default function CustomerPortalPage({
   activities = [],
   markups = [],
   onNavigateHome,
-  onViewDetails
+  onViewDetails,
+  initialTab
 }) {
-  const [activeTab, setActiveTab] = useState('overview');
+  const resolvePortalTab = (fallbackTab) => {
+    const valid = new Set([
+      'overview', 'selfdrive', 'activities', 'guides', 'stranger-trips',
+      'bookings', 'wallet', 'payments', 'notifications', 'profile', 'support',
+      'driver-trips', 'overview-explore'
+    ]);
+    try {
+      const sp = new URLSearchParams(window.location.search || '');
+      const rawTab = String(sp.get('tab') || '').trim().toLowerCase();
+      const normalized = rawTab === 'my-trips' ? 'stranger-trips' : rawTab;
+      if (normalized && valid.has(normalized)) return normalized;
+      if (String(window.location.pathname || '').toLowerCase().startsWith('/account/my-trips')) {
+        return 'stranger-trips';
+      }
+    } catch (e) {}
+    return (fallbackTab && valid.has(fallbackTab)) ? fallbackTab : 'overview';
+  };
+  const [activeTab, setActiveTab] = useState(() => resolvePortalTab(initialTab));
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [selectedBookingDetails, setSelectedBookingDetails] = useState(null);
 
@@ -127,6 +145,27 @@ export default function CustomerPortalPage({
       } catch (e) {}
     }
   }, [currentUser]);
+
+  // Keep Customer Portal tab and session synced with URL ?tab= / /account/my-trips / CustomerCodeLogin
+  useEffect(() => {
+    setActiveTab(resolvePortalTab(initialTab));
+  }, [initialTab]);
+
+  useEffect(() => {
+    const handlePop = () => setActiveTab(resolvePortalTab(initialTab));
+    const handleSessionUpdate = () => {
+      const saved = readPortalSession();
+      if (saved) setCustomerUser(saved);
+    };
+    window.addEventListener('popstate', handlePop);
+    window.addEventListener('customer-session-updated', handleSessionUpdate);
+    window.addEventListener('storage', handleSessionUpdate);
+    return () => {
+      window.removeEventListener('popstate', handlePop);
+      window.removeEventListener('customer-session-updated', handleSessionUpdate);
+      window.removeEventListener('storage', handleSessionUpdate);
+    };
+  }, [initialTab]);
 
   // Phone & OTP state for customer authentication
   const [loginPhone, setLoginPhone] = useState(() => {
@@ -986,6 +1025,19 @@ export default function CustomerPortalPage({
     if (optCategory) {
       setBookingsCategoryFilter(optCategory);
     }
+    try {
+      if (typeof window !== 'undefined' && window.history?.replaceState) {
+        const curPath = window.location.pathname.toLowerCase();
+        if (curPath.startsWith('/customer') || curPath.startsWith('/account/my-trips')) {
+          const nextUrl = tabId === 'overview' && optCategory !== 'explore'
+            ? '/customer'
+            : (optCategory === 'explore' ? '/customer?tab=overview' : `/customer?tab=${encodeURIComponent(tabId)}`);
+          if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+            window.history.replaceState(null, '', nextUrl);
+          }
+        }
+      }
+    } catch (e) {}
     setMobileMenuOpen(false);
     setProfileDropdownOpen(false);
     if (optCategory === 'explore' || optCategory === 'fleets' || optCategory === 'book') {

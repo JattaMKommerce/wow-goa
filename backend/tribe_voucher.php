@@ -52,13 +52,14 @@ function tribeVoucherData(PDO $pdo, array $b, bool $forPdf = false): array {
     $nights = $dep ? tribeNights($dep['start_date'], $dep['end_date']) : 0;
     $seat = $b['booking_kind'] === 'STRANGER';
     $shared = $seat && ($b['room_option'] ?? '') === 'SHARED';
+    $anyGenderLegacy = ($b['share_pref'] ?? '') === 'ANY_GENDER';
 
     $d = [
         'booking_id' => $b['code'],
         'booked_on' => ($t = strtotime((string)$b['created_at'] . ' UTC')) ? gmdate('d M Y', $t) : '',
         'status' => $status === 'CONFIRMED' ? 'confirmed' : (in_array($status, ['CANCELLED', 'EXPIRED'], true) ? 'cancelled' : 'pending'),
         'helpline' => TRIBE_HELPLINE,
-        'portal_url' => tribeSiteUrl() . '/account/my-trips',
+        'portal_url' => tribeSiteUrl() . '/customer?tab=stranger-trips',
         'issued_at' => gmdate('d M Y, H:i') . ' (UTC)',
         'ref_label' => 'Trip code', 'ref_value' => $dep['code'] ?? '',
         'title' => $dep['title'] ?? 'Stranger Trip',
@@ -92,7 +93,9 @@ function tribeVoucherData(PDO $pdo, array $b, bool $forPdf = false): array {
     $roomLines = [];
     foreach ($allocs as $a) {
         if (!in_array($a['status'], ['HELD', 'CONFIRMED'], true) && $status !== 'CANCELLED' && $status !== 'EXPIRED') continue;
-        if (($a['alloc_unit'] ?? 'ROOM') === 'BED') $roomLines[] = 'Shared ' . $a['room_type_name'] . ' with one other traveller (any gender, both agreed). Your roommate is arranged by WOW GOA.';
+        if (($a['alloc_unit'] ?? 'ROOM') === 'BED') $roomLines[] = $anyGenderLegacy
+            ? 'Shared ' . $a['room_type_name'] . ' with one other traveller (any gender, both agreed). Your roommate is arranged by WOW GOA.'
+            : 'Shared ' . $a['room_type_name'] . ' with one other traveller of the same gender. Your roommate is arranged by WOW GOA.';
         else $roomLines[] = ($seat ? 'Private ' : '') . $a['room_type_name'] . ($seat ? '' : ' (' . (int)$a['adults'] . ' adult' . ((int)$a['adults'] === 1 ? '' : 's') . ((int)$a['infants'] ? ', ' . (int)$a['infants'] . ' infant' : '') . ')') . (!empty($a['room_no']) ? ' · Room no. ' . $a['room_no'] : '');
     }
     $d['rows'][] = ['label' => $seat ? ($shared ? 'Shared Room' : 'Private Room') : count($allocs) . ' Room' . (count($allocs) === 1 ? '' : 's'),
@@ -137,7 +140,10 @@ function tribeVoucherData(PDO $pdo, array $b, bool $forPdf = false): array {
     if (!$d['cancellation']) $d['cancellation'][] = 'To change or cancel after paying, contact our helpline (' . TRIBE_HELPLINE . ').';
     $d['policies_title'] = 'Trip Terms';
     $d['policies'][] = ['Who can travel', ['Adults only: every traveller must be 18 or older on the start date of the trip.', 'Each traveller books their own seat and must match the name and date of birth given at booking.']];
-    if ($shared) $d['policies'][] = ['Room sharing', ['You share your room with one other traveller who also chose to share. Roommates are not matched by gender; both of you gave consent.', 'If no other traveller shares, you keep the whole room and our team will contact you to pay the other half or cancel with a refund. Nothing is charged automatically.']];
+    if ($shared) $d['policies'][] = ['Room sharing', [
+        $anyGenderLegacy ? 'You share your room with one other traveller who also chose to share. Roommates are not matched by gender; both of you gave consent.' : 'You share your room strictly with one other traveller of the same gender who also chose to share.',
+        'If no other traveller shares, you keep the whole room and our team will contact you to pay the other half or cancel with a refund. Nothing is charged automatically.',
+    ]];
     $d['policies'][] = ['Conduct and safety', ['Respect fellow travellers, the trip team and local rules. WOW GOA may remove a traveller for unsafe or abusive behaviour.', 'Your phone number and email are never shown to other travellers. Report any concern to the trip team or our helpline at once.']];
     $d['policies'][] = ['Beware of fraudsters', ['WOW GOA will never ask for your password, OTP, CVV or card details. Contact us only on the official helpline (' . TRIBE_HELPLINE . ') or support@wowgoa.in.']];
 
@@ -232,7 +238,7 @@ function tribeSendBookingEmail(PDO $pdo, array $b, string $title, string $messag
             error_log('tribe voucher email pdf ' . $fresh['code'] . ': ' . $e->getMessage());
         }
     }
-    $link = tribeSiteUrl() . '/account/my-trips';
+    $link = tribeSiteUrl() . '/customer?tab=stranger-trips';
     $html = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body style="margin:0;padding:20px;background:#f8fafc;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1e293b">'
         . '<div style="max-width:600px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden">'
         . '<div style="background:linear-gradient(135deg,#0D1B2E,#1e3a5f);color:#fff;padding:24px;text-align:center">'

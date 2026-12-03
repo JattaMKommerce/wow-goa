@@ -572,11 +572,13 @@ function tribePublicDepartureOut(PDO $pdo, array $dep): array {
     $nights = tribeNights($dep['start_date'], $dep['end_date']);
     $roomTypes = [];
     foreach ($stranger['options'] as $o) $roomTypes[$o['label']] = true;
+    $cap = !empty($dep['captain_id']) ? tribeLoadCaptain($pdo, (string)$dep['captain_id']) : null;
     return [
         'id' => $dep['id'], 'code' => $dep['code'], 'slug' => $dep['slug'] ?? null,
         'title' => $dep['title'], 'description' => $dep['description'] ?? '', 'image_url' => $dep['image_url'] ?? '',
         'content' => tribeContentOut($dep), // gallery, highlights, itinerary, inclusions, exclusions, pickup, policies
-        'hotel_name' => $hotel['name'] ?? '', 'hotel_city' => $hotel['city'] ?? ($hotel['area'] ?? ''),
+        'hotel_id' => $dep['hotel_id'], 'hotel_name' => $hotel['name'] ?? '', 'hotel_city' => $hotel['city'] ?? ($hotel['area'] ?? ''),
+        'captain' => ($cap && ($cap['status'] ?? '') === 'APPROVED') ? ['name' => $cap['full_name'], 'handle' => $cap['instagram_handle']] : null,
         'start_date' => $dep['start_date'], 'end_date' => $dep['end_date'], 'nights' => $nights,
         'duration_label' => ($nights + 1) . 'D/' . $nights . 'N',
         'booking_close_date' => $dep['booking_close_date'] ?: tribeDefaultCloseDate($dep['start_date']),
@@ -671,6 +673,183 @@ function tribeFindPublishedDeparture(PDO $pdo, array $p, bool $lock = false): ar
     return $dep;
 }
 
+/** Split a JSON array, comma-separated string, or PHP array into unique trimmed strings. */
+function tribeParsePublicList($raw): array {
+    $items = [];
+    if (is_array($raw)) {
+        $items = $raw;
+    } elseif (is_string($raw) && trim($raw) !== '') {
+        $decoded = json_decode($raw, true);
+        if (is_array($decoded)) $items = $decoded;
+        else $items = preg_split('/\s*,\s*|\r\n|\r|\n/', trim($raw)) ?: [];
+    }
+    $out = [];
+    foreach ($items as $item) {
+        if (is_array($item)) $item = $item['url'] ?? ($item['src'] ?? ($item['image'] ?? ($item['name'] ?? ($item['label'] ?? ''))));
+        if (!is_scalar($item)) continue;
+        $val = trim((string)$item);
+        if ($val !== '' && !in_array($val, $out, true)) $out[] = $val;
+    }
+    return $out;
+}
+
+/** Format 24-hour/clock string cleanly (e.g. 14:00 -> 02:00 PM) for customer display. */
+function tribeHotelClock(?string $raw): string {
+    $v = trim((string)$raw);
+    if ($v === '') return '';
+    $ts = strtotime('2000-01-01 ' . $v);
+    return $ts ? date('h:i A', $ts) : $v;
+}
+
+/** Public-only property details, amenities, nearby highlights, and trip-room specs for a departure hotel. */
+function tribePublicHotelOut(PDO $pdo, array $dep): array {
+    $st = $pdo->prepare('SELECT * FROM hotels WHERE id = ? LIMIT 1');
+    $st->execute([$dep['hotel_id']]);
+    $h = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$h) tribeFail('Hotel details are not available yet.', 404);
+
+    $images = array_values(array_unique(array_merge(
+        tribeParsePublicList($h['images_json'] ?? ''),
+        tribeParsePublicList($h['image'] ?? '')
+    )));
+    $amenities = array_values(array_unique(array_merge(
+        tribeParsePublicList($h['amenities'] ?? ''),
+        tribeParsePublicList($h['facilities_json'] ?? '')
+    )));
+
+    $addrParts = [];
+    foreach (['address', 'location', 'area', 'city', 'state'] as $k) {
+        $v = trim((string)($h[$k] ?? ''));
+        if ($v !== '' && stripos(implode(', ', $addrParts), $v) === false) $addrParts[] = $v;
+    }
+    $pin = trim((string)($h['pincode'] ?? ''));
+    if ($pin !== '' && stripos(implode(', ', $addrParts), $pin) === false) $addrParts[] = $pin;
+
+    $policies = [];
+    if (!empty($h['policies_json']) && is_file(__DIR__ . '/VoucherData.php')) {
+        try {
+            require_once __DIR__ . '/VoucherData.php';
+            if (function_exists('voucherVendorHotelPolicies')) {
+                [$policies] = voucherVendorHotelPolicies((string)$h['policies_json']);
+            }
+        } catch (Throwable $e) {
+            $policies = [];
+        }
+    }
+
+    $nearby = [];
+    if (is_file(__DIR__ . '/hotel_destinations.php')) {
+        try {
+            require_once __DIR__ . '/hotel_destinations.php';
+            $destRows = HotelDestinationsService::getApprovedDestinationsForHotel($pdo, (string)$h['id']);
+            foreach ($destRows as $d) {
+                $nearby[] = [
+                    'id' => $d['id'] ?? '',
+                    'name' => $d['destination_name'] ?? '',
+                    'category' => $d['destination_category'] ?? '',
+                    'distance_value' => $d['distance_value'] ?? null,
+                    'distance_unit' => $d['distance_unit'] ?? '',
+                    'travel_mode' => $d['travel_mode'] ?? '',
+                    'walking_time_minutes' => isset($d['walking_time_minutes']) ? (int)$d['walking_time_minutes'] : null,
+                    'driving_time_minutes' => isset($d['driving_time_minutes']) ? (int)$d['driving_time_minutes'] : null,
+                    'description' => $d['description'] ?? '',
+                    'image' => $d['image'] ?? '',
+                ];
+            }
+        } catch (Throwable $e) {}
+    }
+
+    $blocks = tribeBlocksFor($pdo, $dep['id']);
+    $rtSt = $pdo->prepare('SELECT * FROM hotel_room_types WHERE id = ? LIMIT 1');
+    $rooms = [];
+    $seenRt = [];
+    foreach ($blocks as $b) {
+        if (($b['status'] ?? '') !== 'ACTIVE' || (int)($b['rooms_blocked'] ?? 0) < 1) continue;
+        $rtId = (string)$b['room_type_id'];
+        $rtSt->execute([$rtId]);
+        $rt = $rtSt->fetch(PDO::FETCH_ASSOC);
+        if (!$rt) continue;
+        $modeLabel = (($b['room_use'] ?? '') === 'SHARED' && !empty($b['share_size']))
+            ? "Shared (same gender, up to {$b['share_size']} travellers)"
+            : ((($b['room_use'] ?? '') === 'PRIVATE') ? 'Private room' : '');
+        if (isset($seenRt[$rtId])) {
+            if ($modeLabel !== '' && !in_array($modeLabel, $rooms[$seenRt[$rtId]]['stay_modes'], true)) {
+                $rooms[$seenRt[$rtId]]['stay_modes'][] = $modeLabel;
+            }
+            continue;
+        }
+        $rtImgs = tribeParsePublicList($rt['images_json'] ?? '');
+        if (!$rtImgs && $images) $rtImgs = array_slice($images, 0, 2);
+        $seenRt[$rtId] = count($rooms);
+        $rooms[] = [
+            'id' => $rt['id'],
+            'name' => $rt['name'] ?? '',
+            'description' => trim((string)($rt['description'] ?? '')),
+            'bed_type' => trim((string)($rt['bed_type'] ?? '')),
+            'room_size' => !empty($rt['room_size']) ? (int)$rt['room_size'] : null,
+            'room_size_unit' => trim((string)($rt['room_size_unit'] ?? 'sqft')) ?: 'sqft',
+            'view_type' => trim((string)($rt['view_type'] ?? '')),
+            'max_adults' => !empty($rt['max_adults']) ? (int)$rt['max_adults'] : null,
+            'max_occupancy' => !empty($rt['max_occupancy']) ? (int)$rt['max_occupancy'] : null,
+            'images' => $rtImgs,
+            'amenities' => tribeParsePublicList($rt['amenities_json'] ?? ''),
+            'stay_modes' => $modeLabel !== '' ? [$modeLabel] : [],
+        ];
+    }
+
+    $reviews = [];
+    $reviewsSummary = null;
+    try {
+        $revSt = $pdo->prepare("SELECT id, guest_name, rating, cleanliness, service, location_rating, comment, reply, replied_at, created_at FROM hotel_reviews WHERE hotel_id = ? AND (status = 'Approved' OR status IS NULL OR status = '') ORDER BY created_at DESC LIMIT 20");
+        $revSt->execute([$h['id']]);
+        $reviews = $revSt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        $rc = count($reviews);
+        if ($rc > 0) {
+            $sr = $sc = $ss = $sl = 0.0;
+            foreach ($reviews as $rv) {
+                $sr += (float)($rv['rating'] ?: 5);
+                $sc += (float)($rv['cleanliness'] ?: 5);
+                $ss += (float)($rv['service'] ?: 5);
+                $sl += (float)($rv['location_rating'] ?: 5);
+            }
+            $overall = round($sr / $rc, 1);
+            $reviewsSummary = [
+                'overall_rating' => $overall,
+                'total_reviews' => $rc,
+                'cleanliness' => round($sc / $rc, 1),
+                'service' => round($ss / $rc, 1),
+                'location' => round($sl / $rc, 1),
+                'label' => $overall >= 4.5 ? 'Exceptional' : ($overall >= 4.0 ? 'Very Good' : 'Good'),
+            ];
+        }
+    } catch (Throwable $e) {}
+
+    return [
+        'id' => $h['id'],
+        'name' => $h['name'] ?? '',
+        'property_type' => trim((string)($h['property_type'] ?? '')),
+        'stars' => isset($h['stars']) && $h['stars'] !== '' ? max(0, min(5, (int)$h['stars'])) : null,
+        'rating' => isset($h['rating']) && $h['rating'] !== '' ? round((float)$h['rating'], 1) : null,
+        'badge' => trim((string)($h['badge'] ?? '')),
+        'area' => trim((string)($h['area'] ?? '')),
+        'location' => trim((string)($h['location'] ?? '')),
+        'city' => trim((string)($h['city'] ?? '')),
+        'state' => trim((string)($h['state'] ?? '')),
+        'pincode' => $pin,
+        'address' => implode(', ', $addrParts),
+        'description' => trim((string)($h['description'] ?? '')),
+        'images' => $images,
+        'amenities' => $amenities,
+        'checkin_time' => tribeHotelClock($h['checkin_time'] ?? ''),
+        'checkout_time' => tribeHotelClock($h['checkout_time'] ?? ''),
+        'policies' => $policies,
+        'nearby_destinations' => $nearby,
+        'rooms' => $rooms,
+        'reviews_summary' => $reviewsSummary,
+        'reviews' => $reviews,
+    ];
+}
+
 /** Public and customer actions of Module 2. Admin actions are in tribeFamilyAdminAction(). */
 function tribeFamilyPublicAction(PDO $pdo, string $action, array $p): void {
     switch ($action) {
@@ -691,6 +870,10 @@ function tribeFamilyPublicAction(PDO $pdo, string $action, array $p): void {
             $dep = tribeFindPublishedDeparture($pdo, $p);
             tribeJson(['success' => true, 'departure' => tribePublicDepartureOut($pdo, $dep)]);
         }
+        case 'tribe_public_hotel': {
+            $dep = tribeFindPublishedDeparture($pdo, $p);
+            tribeJson(['success' => true, 'hotel' => tribePublicHotelOut($pdo, $dep)]);
+        }
         case 'tribe_family_quote': {
             $dep = tribeFindPublishedDeparture($pdo, $p);
             $q = tribeFamilyQuote($pdo, $dep, $p);
@@ -700,12 +883,21 @@ function tribeFamilyPublicAction(PDO $pdo, string $action, array $p): void {
         case 'tribe_my_bookings': {
             $actor = tribeRequireCustomer($pdo);
             [$own, $ownParams] = tribeOwnerWhere($actor, 'b');
-            $st = $pdo->prepare("SELECT b.*, d.title AS dep_title, d.start_date AS dep_start, d.end_date AS dep_end, d.code AS dep_code, d.slug AS dep_slug FROM tribe_bookings b JOIN tribe_departures d ON d.id = b.departure_id WHERE $own ORDER BY b.created_at DESC");
+            $st = $pdo->prepare("SELECT b.*, d.title AS dep_title, d.start_date AS dep_start, d.end_date AS dep_end, d.code AS dep_code, d.slug AS dep_slug, d.captain_id AS dep_captain_id FROM tribe_bookings b JOIN tribe_departures d ON d.id = b.departure_id WHERE $own ORDER BY b.created_at DESC");
             $st->execute($ownParams);
             $out = [];
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $b) {
                 $o = tribeBookingOut($pdo, $b, false);
-                $o['departure'] = ['title' => $b['dep_title'], 'start_date' => $b['dep_start'], 'end_date' => $b['dep_end'], 'code' => $b['dep_code'], 'slug' => $b['dep_slug']];
+                $cap = !empty($b['dep_captain_id']) ? tribeLoadCaptain($pdo, (string)$b['dep_captain_id']) : null;
+                $o['departure'] = [
+                    'title' => $b['dep_title'], 'start_date' => $b['dep_start'], 'end_date' => $b['dep_end'],
+                    'code' => $b['dep_code'], 'slug' => $b['dep_slug'],
+                    'captain' => ($cap && ($cap['status'] ?? '') === 'APPROVED') ? [
+                        'name' => $cap['full_name'],
+                        'handle' => $cap['instagram_handle'],
+                        'phone' => ($b['status'] === 'CONFIRMED') ? $cap['phone'] : null,
+                    ] : null,
+                ];
                 $out[] = $o;
             }
             tribeJson(['success' => true, 'bookings' => $out, 'hold_hours' => TRIBE_HOLD_HOURS]);
@@ -999,7 +1191,8 @@ function tribeActSetRoomNo(PDO $pdo, array $p, array $actor): void {
         $st->execute([(string)($p['allocation_id'] ?? '')]);
         $a = $st->fetch(PDO::FETCH_ASSOC);
         if (!$a || !in_array($a['status'], ['HELD', 'CONFIRMED'], true)) { tribeRollback($pdo); tribeFail('Room allocation not found.', 404); }
-        // Shared beds: who shares a room is decided in the room allocation step (with consent), not here
+        if ($a['status'] !== 'CONFIRMED') { tribeRollback($pdo); tribeFail('Verify and approve the payment before setting a room number.', 409); }
+        // Shared beds: who shares a room is decided in the room allocation step, not here
         if (($a['alloc_unit'] ?? 'ROOM') === 'BED') { tribeRollback($pdo); tribeFail('This traveller has a place in a shared room. Roommates and room numbers are set in the room allocation step.'); }
         if ($roomNo !== '') {
             $dup = $pdo->prepare("SELECT COUNT(*) FROM tribe_room_allocations WHERE departure_id = ? AND room_no = ? AND id <> ? AND status IN ('HELD', 'CONFIRMED')");
@@ -1051,12 +1244,11 @@ function tribeAdminBookingsFor(PDO $pdo, string $departureId): array {
     $st = $pdo->prepare('SELECT * FROM tribe_bookings WHERE departure_id = ? ORDER BY created_at DESC');
     $st->execute([$departureId]);
     $out = array_map(fn($b) => tribeBookingOut($pdo, $b, true), $st->fetchAll(PDO::FETCH_ASSOC));
-    // Sharers still without a roommate (odd number of sharers in a room type): the most recent one is waiting.
+    // Sharers still without a same-gender roommate in each block.
     // Operations contact them: pay the other half of the room, or cancel with a refund. Nothing is charged automatically.
     $waiting = [];
     foreach (tribeBlocksFor($pdo, $departureId) as $blk) {
-        $beds = tribeBlockBeds($pdo, $blk['id']);
-        if (count($beds) % TRIBE_SHARE_SIZE !== 0) $waiting[end($beds)['booking_id']] = true;
+        $waiting += tribeSharedRoomStats(tribeBlockBeds($pdo, $blk['id']), TRIBE_SHARE_SIZE)['waiting_ids'];
     }
     foreach ($out as &$o) $o['waiting_for_roommate'] = isset($waiting[$o['id']]);
     unset($o);

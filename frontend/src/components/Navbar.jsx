@@ -1,9 +1,36 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Compass, LogOut, User, ChevronDown } from 'lucide-react';
 import { useSiteConfig } from '../context/SiteConfigContext';
 
 export default function Navbar({ activeTab, setActiveTab, currentUser, triggerOpenLogin, onOpenLogin, onLogout, isOverHero = true }) {
   const [isScrolled, setIsScrolled] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef(null);
+  const moreCloseTimerRef = useRef(null);
+
+  const isHoverDesktop = () =>
+    typeof window !== 'undefined' &&
+    window.innerWidth >= 1200 &&
+    Boolean(window.matchMedia?.('(hover: hover)').matches);
+
+  const clearMoreTimer = () => {
+    if (moreCloseTimerRef.current) {
+      clearTimeout(moreCloseTimerRef.current);
+      moreCloseTimerRef.current = null;
+    }
+  };
+
+  const openMore = () => {
+    clearMoreTimer();
+    setMoreOpen(true);
+  };
+
+  const scheduleCloseMore = () => {
+    clearMoreTimer();
+    moreCloseTimerRef.current = setTimeout(() => {
+      setMoreOpen(false);
+    }, 150);
+  };
 
   useEffect(() => {
     const handleScroll = () => {
@@ -12,6 +39,28 @@ export default function Navbar({ activeTab, setActiveTab, currentUser, triggerOp
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
+
+  useEffect(() => {
+    const handleOutside = (e) => {
+      if (moreRef.current && !moreRef.current.contains(e.target)) {
+        setMoreOpen(false);
+      }
+    };
+    const handleKey = (e) => {
+      if (e.key === 'Escape') setMoreOpen(false);
+    };
+    document.addEventListener('pointerdown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      clearMoreTimer();
+      document.removeEventListener('pointerdown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, []);
+
+  useEffect(() => {
+    setMoreOpen(false);
+  }, [activeTab]);
   const { liveConfig } = useSiteConfig();
   const headerLinks = liveConfig?.menus?.header || [];
   const handleOpenLogin = triggerOpenLogin || onOpenLogin;
@@ -109,40 +158,63 @@ export default function Navbar({ activeTab, setActiveTab, currentUser, triggerOp
             })}
 
             {/* 4. More Services Dropdown */}
-            <li className="nav-item dropdown">
-              <a 
-                className={`nav-link dropdown-toggle d-inline-flex align-items-center gap-1 ${isMoreActive ? 'active' : ''}`}
-                style={{ color: isMoreActive ? '#ff9f1c' : 'rgba(255,255,255,0.85)', fontWeight: isMoreActive ? 700 : 500 }}
-                href="#" 
-                onClick={(e) => e.preventDefault()}
-                id="moreServicesDropdown" 
-                role="button" 
-                data-bs-toggle="dropdown" 
-                aria-expanded="false"
+            <li
+              className="nav-item dropdown"
+              ref={moreRef}
+              onMouseEnter={() => { if (isHoverDesktop()) openMore(); }}
+              onMouseLeave={() => { if (isHoverDesktop()) scheduleCloseMore(); }}
+            >
+              <a
+                className={`nav-link d-inline-flex align-items-center gap-1 wg-more-toggle ${isMoreActive || moreOpen ? 'active' : ''}`}
+                style={{ color: isMoreActive ? '#ff9f1c' : (moreOpen ? '#ffffff' : 'rgba(255,255,255,0.85)'), fontWeight: isMoreActive ? 700 : 500 }}
+                href="#more"
+                onClick={(e) => {
+                  e.preventDefault();
+                  if (isHoverDesktop()) openMore();
+                  else setMoreOpen((o) => !o);
+                }}
+                id="moreServicesDropdown"
+                role="button"
+                aria-haspopup="menu"
+                aria-expanded={moreOpen}
               >
                 <span>More</span>
-                <ChevronDown size={13} className="opacity-75" />
+                <ChevronDown
+                  size={14}
+                  className="opacity-75 flex-shrink-0"
+                  style={{ transition: 'transform .2s ease', transform: moreOpen ? 'rotate(180deg)' : 'rotate(0deg)' }}
+                />
               </a>
-              {/* Dark "More" menu: Bootstrap's default hover is light grey, which hid the white text */}
+              {/* Dark "More" menu: hover-bridge + single chevron + smooth fade/slide */}
               <style>{`
+                .wg-more-toggle::after { display: none !important; }
+                .wg-more-menu { animation: wgMoreFadeIn .16s ease-out; transform-origin: top right; }
+                .wg-more-menu::before { content: ''; position: absolute; top: -12px; left: 0; right: 0; height: 14px; background: transparent; }
+                @keyframes wgMoreFadeIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
                 .wg-more-menu .dropdown-item { gap: 12px; border-radius: 8px; margin: 1px 6px; width: auto; transition: background .15s ease; }
                 .wg-more-menu .dropdown-item:hover, .wg-more-menu .dropdown-item:focus, .wg-more-menu .dropdown-item:active {
-                  background: rgba(255, 255, 255, 0.10) !important; color: #fff !important;
+                  background: rgba(255, 255, 255, 0.11) !important; color: #fff !important;
                 }
                 .wg-more-menu .dropdown-item:focus-visible { outline: 2px solid rgba(255, 99, 51, 0.8); outline-offset: -2px; }
                 .wg-more-menu .dropdown-item > span:first-child { min-width: 0; }
                 .wg-more-menu .dropdown-item .badge { flex-shrink: 0; }
               `}</style>
               <ul
-                className="dropdown-menu dropdown-menu-end shadow-lg border-0 py-2 mt-2 wg-more-menu"
+                className={`dropdown-menu dropdown-menu-end shadow-lg border-0 py-2 wg-more-menu${moreOpen ? ' show' : ''}`}
                 aria-labelledby="moreServicesDropdown"
+                onClick={(e) => {
+                  if (e.target.closest('.dropdown-item')) {
+                    setMoreOpen(false);
+                  }
+                }}
                 style={{
-                  minWidth: '275px',
-                  background: 'rgba(11, 25, 44, 0.98)', 
+                  minWidth: '285px',
+                  marginTop: '6px',
+                  background: 'rgba(11, 25, 44, 0.98)',
                   backdropFilter: 'blur(12px)',
-                  borderRadius: '12px', 
-                  border: '1px solid rgba(255, 255, 255, 0.12)',
-                  boxShadow: '0 12px 30px rgba(0,0,0,0.5)'
+                  borderRadius: '12px',
+                  border: '1px solid rgba(255, 255, 255, 0.14)',
+                  boxShadow: '0 16px 36px rgba(0,0,0,0.52)'
                 }}
               >
                 {/* Sightseeing & Activities */}
@@ -205,6 +277,16 @@ export default function Navbar({ activeTab, setActiveTab, currentUser, triggerOp
                       <span style={{ fontSize: '13px' }}>Stranger Trips</span>
                     </span>
                     <span className="badge rounded-pill bg-warning text-dark px-2 py-0.5" style={{ fontSize: '9px', fontWeight: 800 }}>Group trips</span>
+                  </a>
+                </li>
+
+                <li>
+                  <a className="dropdown-item d-flex align-items-center justify-content-between py-2 px-3 text-white" href="/stranger-trips/captain">
+                    <span className="d-flex align-items-center gap-2">
+                      <span>🧭</span>
+                      <span style={{ color: '#fdba74', fontWeight: 600, fontSize: '13px' }}>Captain &amp; Creator Portal</span>
+                    </span>
+                    <span className="badge rounded-pill bg-light text-dark px-2 py-0.5" style={{ fontSize: '9px', fontWeight: 800 }}>Tribe</span>
                   </a>
                 </li>
 

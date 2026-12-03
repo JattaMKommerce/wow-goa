@@ -3119,6 +3119,7 @@ async function tribeCustomerCall(action, params = {}, withLogin = true) {
 }
 export const tribePublicList = () => tribeCustomerCall('tribe_public_list', {}, false);
 export const tribePublicGet = (code) => tribeCustomerCall('tribe_public_get', { code }, false);
+export const tribePublicHotel = (code) => tribeCustomerCall('tribe_public_hotel', { code }, false);
 export const tribeFamilyQuote = (fields) => tribeCustomerCall('tribe_family_quote', fields, false);
 export const tribeFamilyBook = (fields) => tribeCustomerCall('tribe_family_book', fields);
 export const tribeMyBookings = () => tribeCustomerCall('tribe_my_bookings');

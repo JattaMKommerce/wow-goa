@@ -48,7 +48,7 @@ const HISTORY_LABELS = {
 };
 
 const FIELD_LABELS = {
-  title: 'title', description: 'description', image_url: 'image', package_id: 'linked package', hotel_id: 'hotel',
+  title: 'title', description: 'description', image_url: 'image', package_id: 'linked package', hotel_id: 'hotel', captain_id: 'trip captain',
   start_date: 'start date', end_date: 'end date', trip_price_per_person: 'trip price', private_upgrade_price: 'private upgrade', max_travellers: 'group size', slug: 'web address',
   booking_close_date: 'booking close date', room_release_reminder_date: 'release reminder', internal_notes: 'internal notes',
 };
@@ -238,7 +238,9 @@ function DepartureList({ onOpen, onNew }) {
                 <tr key={d.id} style={{ cursor: 'pointer' }} onClick={() => onOpen(d.id)}>
                   <td className="ps-3">
                     <div className="fw-semibold">{d.title}</div>
-                    <div className="text-muted" style={{ fontSize: '12px' }}>{d.code}</div>
+                    <div className="text-muted" style={{ fontSize: '12px' }}>
+                      {d.code}{d.captain_name ? ` · Captain: ${d.captain_name}` : ''}
+                    </div>
                   </td>
                   <td>{d.hotel_name || d.hotel_id}</td>
                   <td>
@@ -280,12 +282,12 @@ function DepartureList({ onOpen, onNew }) {
 // ---------------------------------------------------------------------------
 
 const EMPTY_FORM = {
-  title: '', description: '', package_id: '', hotel_id: '', start_date: '', end_date: '',
+  title: '', description: '', package_id: '', hotel_id: '', captain_id: '', start_date: '', end_date: '',
   trip_price_per_person: '', max_travellers: '', booking_close_date: '', room_release_reminder_date: '', internal_notes: '',
   // Trip page content (PDF §5): photo gallery, highlights, day-by-day itinerary, included / not included, pickup, policies
   gallery: [], itinerary: [], highlights: '', inclusions: '', exclusions: '', pickup_info: '', policies: '',
 };
-const TEXT_KEYS = ['title', 'description', 'package_id', 'hotel_id', 'start_date', 'end_date', 'trip_price_per_person', 'max_travellers', 'booking_close_date', 'room_release_reminder_date', 'internal_notes'];
+const TEXT_KEYS = ['title', 'description', 'package_id', 'hotel_id', 'captain_id', 'start_date', 'end_date', 'trip_price_per_person', 'max_travellers', 'booking_close_date', 'room_release_reminder_date', 'internal_notes'];
 
 function toForm(dep) {
   const f = { ...EMPTY_FORM, gallery: [], itinerary: [] };
@@ -473,6 +475,7 @@ function DepartureForm({ departure, options, hotelLocked, readOnly, onSaved }) {
 
   const hotels = options?.hotels || [];
   const packages = options?.packages || [];
+  const captains = options?.captains || [];
 
   return (
     <form onSubmit={submit} className="card border-0 shadow-sm rounded-4 mb-4">
@@ -533,6 +536,16 @@ function DepartureForm({ departure, options, hotelLocked, readOnly, onSaved }) {
               <label className="form-label small fw-semibold" htmlFor="tribe-reminder">Room release reminder (optional)</label>
               <input id="tribe-reminder" type="date" className="form-control" value={form.room_release_reminder_date} max={form.start_date || undefined} onChange={set('room_release_reminder_date')} />
               <div className="form-text">Reminder only. Rooms are never released automatically.</div>
+            </div>
+            <div className="col-md-4">
+              <label className="form-label small fw-semibold" htmlFor="tribe-captain">Trip Captain (optional)</label>
+              <select id="tribe-captain" className="form-select" value={form.captain_id} onChange={set('captain_id')}>
+                <option value="">— No captain assigned —</option>
+                {captains.map((c) => (
+                  <option key={c.id} value={c.id}>{c.full_name} (@{c.instagram_handle}){c.city ? ` · ${c.city}` : ''}</option>
+                ))}
+              </select>
+              <div className="form-text">Approved influencers/captains. Sees full group roster in Captain Portal.</div>
             </div>
 
             <div className="col-md-6">
@@ -817,7 +830,6 @@ function RoomNoInput({ room, onDetail }) {
   const [val, setVal] = useState(room.room_no || '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const active = room.status === 'HELD' || room.status === 'CONFIRMED';
   const save = async () => {
     setBusy(true);
     setError('');
@@ -826,7 +838,8 @@ function RoomNoInput({ room, onDetail }) {
     if (!res.success) { setError(res.error || 'Could not save.'); return; }
     onDetail(res);
   };
-  if (!active) return <span className="text-muted">{room.room_no ? `Room ${room.room_no} · ` : ''}released</span>;
+  if (room.status === 'HELD') return null; // Only allow room number assignment after payment verification
+  if (room.status !== 'CONFIRMED') return <span className="text-muted">{room.room_no ? `Room ${room.room_no} · ` : ''}released</span>;
   return (
     <span className="d-inline-flex align-items-center flex-wrap" style={{ gap: 6 }}>
       <input
@@ -1158,6 +1171,7 @@ function DepartureDetail({ id, options, onBack }) {
           <div className="text-muted small mt-1">
             {dep.code} · {detail.hotel?.name || dep.hotel_id} · {fmtDay(dep.start_date)} to {fmtDay(dep.end_date)} ({dep.nights} night{dep.nights === 1 ? '' : 's'})
             {' · '}bookings close {fmtDay(dep.effective_booking_close_date)}
+            {dep.captain_name ? ` · Captain: ${dep.captain_name} (@${dep.captain_handle})` : ''}
           </div>
         </div>
         <div className="text-end">
@@ -1304,7 +1318,7 @@ function InfluencerAdminCard({ inf, canMoney, defaultCommission, onData }) {
           </div>
           <div className="col-md-4">
             <div className="text-muted small">Results</div>
-            <div>{s.clicks} clicks · {s.bookings} bookings · {s.confirmed} confirmed</div>
+            <div>{s.clicks} clicks · {s.bookings} bookings · {s.confirmed} confirmed{s.captained_trips ? ` · ${s.captained_trips} captaining` : ''}</div>
             <div>Commission: <strong>{inr(inf.commission_per_booking)}</strong> per confirmed booking{inf.own_commission === null ? ' (default)' : ''}</div>
             <div>Unpaid: <strong style={{ color: '#B45309' }}>{inr(s.earned_unpaid)}</strong> · Paid: <strong style={{ color: '#15803D' }}>{inr(s.paid)}</strong></div>
           </div>
@@ -1368,8 +1382,8 @@ function InfluencersAdmin() {
     <div data-testid="influencers-admin">
       <div className="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
         <div>
-          <h4 className="fw-bold mb-1">Influencers</h4>
-          <div className="text-muted small">Instagram creators who promote Stranger Trips with their own links. Application form: <a href="/stranger-trips/influencers" target="_blank" rel="noreferrer">/stranger-trips/influencers</a></div>
+          <h4 className="fw-bold mb-1">Captains &amp; Influencers</h4>
+          <div className="text-muted small">Trip Captains and Instagram creators who lead &amp; promote Stranger Trips. Portal: <a href="/stranger-trips/captain" target="_blank" rel="noreferrer">/stranger-trips/captain</a> · <a href="/stranger-trips/influencers" target="_blank" rel="noreferrer">/stranger-trips/influencers</a></div>
         </div>
       </div>
       <div className="d-flex flex-wrap gap-2 mb-3">
@@ -1410,7 +1424,7 @@ export default function TribeDeparturesManager() {
         <div className="d-flex gap-2 mb-3 border-bottom pb-2" role="tablist" aria-label="Stranger Trips">
           <button type="button" role="tab" aria-selected={view.name === 'list'} className={`btn btn-sm rounded-pill ${view.name === 'list' ? 'btn-dark' : 'btn-light'}`} onClick={() => setView({ name: 'list', id: null })}>Departures</button>
           <button type="button" role="tab" aria-selected={view.name === 'bookings'} className={`btn btn-sm rounded-pill ${view.name === 'bookings' ? 'btn-dark' : 'btn-light'}`} onClick={() => setView({ name: 'bookings', id: null })}>All bookings</button>
-          <button type="button" role="tab" aria-selected={view.name === 'influencers'} className={`btn btn-sm rounded-pill ${view.name === 'influencers' ? 'btn-dark' : 'btn-light'}`} onClick={() => setView({ name: 'influencers', id: null })}>Influencers</button>
+          <button type="button" role="tab" aria-selected={view.name === 'influencers'} className={`btn btn-sm rounded-pill ${view.name === 'influencers' ? 'btn-dark' : 'btn-light'}`} onClick={() => setView({ name: 'influencers', id: null })}>Captains &amp; Influencers</button>
         </div>
       )}
       {view.name === 'list' && (

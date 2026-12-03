@@ -1,13 +1,12 @@
 import React, { useEffect } from 'react';
-import { createPortal } from 'react-dom';
-import { 
-  Printer, X, CheckCircle, Clock, ShieldCheck, MapPin, Phone, Mail, Calendar, 
+import {
+  Printer, CheckCircle, Clock, MapPin, Phone, Mail, Calendar,
   User, FileText, Compass, AlertCircle, Hotel, Car, UserCheck, Sparkles, Plane,
   ChevronDown, ChevronRight, MessageSquare
 } from 'lucide-react';
-import { lockScroll, unlockScroll } from '../../utils/scrollLock';
 import * as api from '../../services/api';
 import VoucherDocument from './VoucherDocument';
+import VoucherModalShell from './VoucherModalShell';
 import { buildVoucherModel } from './voucherModel';
 
 /**
@@ -20,7 +19,12 @@ import { buildVoucherModel } from './voucherModel';
  * - Fits cleanly on a standard single A4 page when printed.
  * - Hides navigation, action buttons, modals, and ambient UI in @media print.
  */
-export default function BookingVoucher({
+export default function BookingVoucher(props) {
+  if (!props.booking) return null;
+  return <BookingVoucherContent {...props} />;
+}
+
+function BookingVoucherContent({
   booking,
   currentUser,
   customerUser,
@@ -28,42 +32,6 @@ export default function BookingVoucher({
   onClose,
   isModal = true
 }) {
-  // Control body lock and auto-hide top nav when modal is open
-  useEffect(() => {
-    if (!isModal) return;
-    document.body.classList.add('voucher-modal-active');
-    document.body.classList.add('b2b-modal-active');
-    const shell = document.querySelector('.b2b-portal-shell');
-    if (shell) {
-      shell.classList.add('b2b-shell-inert');
-      shell.setAttribute('inert', '');
-      shell.setAttribute('aria-hidden', 'true');
-    }
-    lockScroll('booking-voucher');
-
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape' && onClose) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      document.body.classList.remove('voucher-modal-active');
-      document.body.classList.remove('b2b-modal-active');
-      const shellEl = document.querySelector('.b2b-portal-shell');
-      if (shellEl) {
-        shellEl.classList.remove('b2b-shell-inert');
-        shellEl.removeAttribute('inert');
-        shellEl.removeAttribute('aria-hidden');
-      }
-      unlockScroll('booking-voucher');
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isModal, onClose]);
-
-  if (!booking) return null;
-
   // ─── 1. Core Identification & Date Formatting ───
   const bookingId = booking.id || booking.booking_id || 'WOW-BK';
   const createdDate = booking.created_at
@@ -438,27 +406,6 @@ export default function BookingVoucher({
     ];
   }, [booking]);
 
-  // ─── 7. Hide sticky header while modal is open ───
-  useEffect(() => {
-    if (!isModal) return;
-    document.body.classList.add('voucher-modal-active');
-    // Suppress any sticky/fixed portal headers so the backdrop fully covers them
-    const stickyHeaders = document.querySelectorAll('.sticky-top, [class*="sticky"]');
-    const originals = [];
-    stickyHeaders.forEach((el) => {
-      originals.push({ el, zIndex: el.style.zIndex });
-      el.style.zIndex = '1';
-    });
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.classList.remove('voucher-modal-active');
-      originals.forEach(({ el, zIndex }) => {
-        el.style.zIndex = zIndex;
-      });
-      document.body.style.overflow = '';
-    };
-  }, [isModal]);
-
   // ─── Print Active Event Listeners ───
   useEffect(() => {
     const handleBeforePrint = () => {
@@ -793,185 +740,23 @@ export default function BookingVoucher({
     </>
   );
 
-  // If rendered as a standalone modal (default)
   if (isModal) {
-    const modalContent = (
-      <div 
-        className="modal-backdrop-custom voucher-modal-backdrop overflow-hidden"
-        data-scrollable="true"
-        style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          background: 'rgba(11, 25, 44, 0.82)',
-          backdropFilter: 'blur(8px)',
-          WebkitBackdropFilter: 'blur(8px)',
-          zIndex: 99999,
-          padding: '16px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          overflow: 'hidden'
-        }}
-        onClick={onClose}
+    return (
+      <VoucherModalShell
+        bookingId={bookingId}
+        serviceLabel={serviceLabel}
+        createdDate={createdDate}
+        statusText={bookingStatus}
+        statusTone={bookingStatus === 'CONFIRMED' || bookingStatus === 'COMPLETED' ? 'success' : 'warning'}
+        pdfBusy={pdfBusy}
+        onShareWhatsApp={handleShareWhatsApp}
+        onDownloadPdf={handleDownloadPdf}
+        onPrintPdf={handlePrintPdf}
+        onClose={onClose}
       >
-        <div 
-          className="card border-0 shadow-2xl rounded-4 overflow-hidden animate-fade-in-up" 
-          style={{
-            width: '100%',
-            maxWidth: '820px',
-            height: '92vh',
-            maxHeight: 'calc(100vh - 32px)',
-            display: 'flex',
-            flexDirection: 'column',
-            background: '#ffffff',
-            boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.45)',
-            margin: '0 auto',
-            position: 'relative'
-          }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {/* ─── Sticky Modal Header (Screen Only) ─── */}
-          <div 
-            className="no-print d-flex justify-content-between align-items-center px-3 px-md-4 py-2.5 text-white flex-shrink-0"
-            style={{ background: '#0B192C', borderBottom: '1px solid rgba(255,255,255,0.1)' }}
-          >
-            <div className="d-flex align-items-center gap-2.5">
-              <div 
-                className="rounded-3 p-1.5 d-flex align-items-center justify-content-center" 
-                style={{ background: 'rgba(255, 184, 0, 0.18)', color: '#FFB800', width: '34px', height: '34px' }}
-              >
-                <FileText size={18} />
-              </div>
-              <div>
-                <div className="d-flex align-items-center gap-2">
-                  <span className="fw-black text-white" style={{ fontSize: '13.5px', letterSpacing: '-0.2px' }}>
-                    Booking Reservation Voucher
-                  </span>
-                  <span 
-                    className={`badge text-uppercase px-2 py-0.5 rounded-pill ${
-                      bookingStatus === 'CONFIRMED' || bookingStatus === 'COMPLETED' 
-                        ? 'bg-success text-white' 
-                        : 'bg-warning text-dark'
-                    }`}
-                    style={{ fontSize: '9px', fontWeight: 800 }}
-                  >
-                    {bookingStatus}
-                  </span>
-                </div>
-                <div className="d-flex align-items-center gap-2 text-white-50 mt-0.5" style={{ fontSize: '11px' }}>
-                  <span className="font-monospace text-warning fw-bold">#{bookingId}</span>
-                  <span>•</span>
-                  <span>{serviceLabel}</span>
-                  <span>•</span>
-                  <span>{createdDate}</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="d-flex align-items-center gap-2">
-              <button 
-                type="button" 
-                onClick={handleShareWhatsApp}
-                className="btn btn-success btn-sm rounded-pill px-3 py-1.5 fw-bold d-flex align-items-center gap-1.5 shadow-sm text-white"
-                style={{ fontSize: '0.78rem', background: '#25D366', borderColor: '#25D366' }}
-                title="Send / Share Voucher on WhatsApp"
-              >
-                <MessageSquare size={14} />
-                <span className="d-none d-sm-inline">Share on WhatsApp</span>
-                <span className="d-inline d-sm-none">WhatsApp</span>
-              </button>
-              <button 
-                type="button" 
-                onClick={handleDownloadPdf} disabled={!!pdfBusy}
-                className="btn btn-warning btn-sm rounded-pill px-3 py-1.5 fw-bold d-flex align-items-center gap-1.5 shadow-sm"
-                style={{ fontSize: '0.78rem', background: '#FFB800', borderColor: '#FFB800', color: '#0B192C' }}
-              >
-                <Printer size={14} />
-                <span className="d-none d-sm-inline">{pdfBusy === 'download' ? 'Preparing PDF…' : 'Download PDF'}</span>
-                <span className="d-inline d-sm-none">{pdfBusy === 'download' ? '…' : 'PDF'}</span>
-              </button>
-              {onClose && (
-                <button 
-                  type="button" 
-                  onClick={onClose}
-                  className="btn btn-sm rounded-circle d-flex align-items-center justify-content-center text-white border-0"
-                  style={{ width: '32px', height: '32px', background: 'rgba(255,255,255,0.15)', cursor: 'pointer' }}
-                  title="Close Voucher"
-                >
-                  <X size={18} />
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* ─── Modal Body containing the A4 Document (Scrollable with custom scrollbar) ─── */}
-          <div 
-            className="modal-voucher-scroll-body custom-voucher-scrollbar overflow-y-auto flex-grow-1 p-2 p-md-3" 
-            data-scrollable="true"
-            style={{ 
-              background: '#f1f5f9',
-              minHeight: 0,
-              flex: '1 1 auto',
-              overflowY: 'auto',
-              overflowX: 'hidden',
-              WebkitOverflowScrolling: 'touch'
-            }}
-          >
-            {content}
-          </div>
-
-          {/* ─── Sticky Modal Footer (Screen Only) ─── */}
-          <div 
-            className="no-print d-flex justify-content-between align-items-center px-3 px-md-4 py-2 bg-white border-top flex-shrink-0"
-            style={{ borderColor: '#e2e8f0' }}
-          >
-            <div className="text-muted d-flex align-items-center gap-1.5" style={{ fontSize: '11px' }}>
-              <ShieldCheck size={14} className="text-success flex-shrink-0" />
-              <span className="d-none d-md-inline">Official Travel &amp; Reservation Confirmation Voucher • Verified Corporate Document</span>
-              <span className="d-inline d-md-none">Verified WOW GOA Voucher</span>
-            </div>
-            <div className="d-flex align-items-center gap-2">
-              {onClose && (
-                <button 
-                  type="button" 
-                  onClick={onClose}
-                  className="btn btn-outline-secondary btn-sm rounded-pill px-3 py-1 fw-bold"
-                  style={{ fontSize: '0.75rem' }}
-                >
-                  Close
-                </button>
-              )}
-              <button 
-                type="button" 
-                onClick={handleShareWhatsApp}
-                className="btn btn-success btn-sm rounded-pill px-3 py-1 fw-bold d-flex align-items-center gap-1.5 text-white"
-                style={{ fontSize: '0.75rem', background: '#25D366', borderColor: '#25D366' }}
-              >
-                <MessageSquare size={13} />
-                <span>Share WhatsApp</span>
-              </button>
-              <button 
-                type="button" 
-                onClick={handlePrintPdf} disabled={!!pdfBusy}
-                className="btn btn-dark btn-sm rounded-pill px-3 py-1 fw-bold d-flex align-items-center gap-1.5"
-                style={{ fontSize: '0.75rem', background: '#0B192C', borderColor: '#0B192C' }}
-              >
-                <Printer size={13} />
-                <span>{pdfBusy === 'print' ? 'Preparing…' : 'Print Voucher'}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
+        {content}
+      </VoucherModalShell>
     );
-
-    if (typeof document !== 'undefined' && document.body) {
-      return createPortal(modalContent, document.body);
-    }
-    return modalContent;
   }
 
   return content;

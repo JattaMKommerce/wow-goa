@@ -266,7 +266,10 @@ export function CustomerCodeLogin({ onLoggedIn, title = 'Sign in to book' }) {
     const r = await api.verifyCustomerOtp(e164(), email.trim(), code.trim()).catch(() => null);
     setBusy(false);
     if (r?.success && r.customer?.token) {
-      try { localStorage.setItem('customerUser', JSON.stringify(r.customer)); } catch (x) {}
+      try {
+        localStorage.setItem('customerUser', JSON.stringify(r.customer));
+        window.dispatchEvent(new Event('customer-session-updated'));
+      } catch { /* storage blocked */ }
       onLoggedIn?.(r.customer);
     } else setErr(r?.error || 'Incorrect code.');
   };

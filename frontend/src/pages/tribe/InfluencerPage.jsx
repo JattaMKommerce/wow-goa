@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Camera, CheckCircle2, Copy, ExternalLink, Link2, Loader2, LogOut, MousePointerClick, Users, Wallet } from 'lucide-react';
+import { Camera, CheckCircle2, Compass, Copy, ExternalLink, Link2, Loader2, LogOut, MousePointerClick, ShieldCheck, Users, Wallet } from 'lucide-react';
 import * as api from '../../services/api';
 import { NAVY, ORANGE } from '../../components/guides/GuideShared';
 import { fmtDay } from '../../components/common/voucherModel';
@@ -58,7 +58,7 @@ function ApplyForm({ onDone }) {
         <div className="col-md-6">{L('inf-email', 'Email (you sign in with this)', <input id="inf-email" type="email" className="form-control" value={f.email} onChange={set('email')} maxLength={190} required />)}</div>
         <div className="col-md-6">{L('inf-phone', 'Mobile number', <input id="inf-phone" type="tel" className="form-control" value={f.phone} onChange={set('phone')} maxLength={20} required />)}</div>
       </div>
-      <div className="fw-bold small mt-3 mb-1 d-flex align-items-center gap-1"><Camera size={15} /> Your Instagram</div>
+      <div className="fw-bold small mt-3 mb-1 d-flex align-items-center gap-1"><Camera size={15} /> Your Instagram &amp; Creator Profile</div>
       <div className="row g-2">
         <div className="col-md-6">{L('inf-handle', 'Instagram username', <div className="input-group"><span className="input-group-text">@</span><input id="inf-handle" className="form-control" value={f.instagram_handle} onChange={set('instagram_handle')} maxLength={31} required /></div>)}</div>
         <div className="col-md-6">{L('inf-followers', 'Followers', <input id="inf-followers" type="number" min="0" className="form-control" value={f.followers} onChange={set('followers')} required />, 'No minimum. Every creator is welcome.')}</div>
@@ -186,10 +186,94 @@ function Stat({ icon, label, value, tone }) {
   );
 }
 
+function TripBatchMeter({ tb, seatsLeft, maxTravellers }) {
+  const done = Number(tb?.confirmed || 0);
+  const held = Number(tb?.held || 0);
+  const priv = Number(tb?.private_seats || 0);
+  const shared = Number(tb?.shared_seats || 0);
+  const effectiveCap = seatsLeft != null ? (done + held + Number(seatsLeft)) : Number(maxTravellers || (done + held));
+  const pct = effectiveCap > 0 ? Math.min(100, Math.round((done / effectiveCap) * 100)) : 0;
+  const reducedByPrivate = maxTravellers != null && seatsLeft != null && effectiveCap < Number(maxTravellers) && priv > 0;
+  return (
+    <div className="rounded-3 mt-2" style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', padding: '9px 11px' }} data-testid="trip-batch-progress">
+      <div className="d-flex justify-content-between align-items-center flex-wrap gap-1 small">
+        <span className="fw-bold" style={{ color: '#15803D' }}>
+          {done} booking{done === 1 ? '' : 's'} done
+          {(priv > 0 || shared > 0) && (
+            <span className="fw-normal text-muted ms-1">
+              ({[priv > 0 ? `${priv} private` : '', shared > 0 ? `${shared} shared` : ''].filter(Boolean).join(', ')})
+            </span>
+          )}
+        </span>
+        <span className="text-muted">
+          {held > 0 ? `${held} pending · ` : ''}
+          {seatsLeft != null ? `${seatsLeft} seat${seatsLeft === 1 ? '' : 's'} left` : '—'}
+          {effectiveCap > 0 ? ` of ${effectiveCap}` : ''}
+        </span>
+      </div>
+      {effectiveCap > 0 && (
+        <div className="progress mt-1" style={{ height: 6, background: '#E2E8F0' }}>
+          <div className="progress-bar" role="progressbar" style={{ width: `${pct}%`, background: '#15803D' }} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} />
+        </div>
+      )}
+      {reducedByPrivate && (
+        <div className="text-muted mt-1" style={{ fontSize: 11 }}>
+          Max {maxTravellers} seats if all shared ({priv} private room{priv === 1 ? '' : 's'} took whole rooms)
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CaptainRosterTable({ roster }) {
+  if (!roster || roster.length === 0) {
+    return <div className="small text-muted rounded-3 p-2 mt-2" style={{ background: '#F8FAFC' }}>No active travellers booked on this departure yet.</div>;
+  }
+  return (
+    <div className="table-responsive rounded-3 border mt-2" style={{ borderColor: '#E2E8F0' }} data-testid="captain-roster-table">
+      <table className="table table-sm align-middle mb-0" style={{ fontSize: '12.5px' }}>
+        <thead className="table-light">
+          <tr>
+            <th>Traveller</th>
+            <th>Room</th>
+            <th>Status</th>
+            <th>Phone</th>
+          </tr>
+        </thead>
+        <tbody>
+          {roster.map((r) => (
+            <tr key={r.code}>
+              <td>
+                <div className="fw-semibold" style={{ color: NAVY }}>{r.lead_name}</div>
+                <div className="text-muted" style={{ fontSize: 11 }}>
+                  {r.code}{r.city ? ` · ${r.city}` : ''}{r.gender ? ` · ${r.gender}` : ''}{r.adults > 1 ? ` · ${r.adults} guests` : ''}
+                </div>
+              </td>
+              <td>
+                <div>{r.room_summary}</div>
+                {r.room_option && <div className="text-muted" style={{ fontSize: 11 }}>{r.room_option === 'SHARED' ? 'Shared' : 'Private'}</div>}
+              </td>
+              <td>
+                <span className={`badge rounded-pill ${r.status === 'CONFIRMED' ? 'bg-success-subtle text-success-emphasis' : 'bg-warning-subtle text-warning-emphasis'}`}>
+                  {r.status_label}
+                </span>
+              </td>
+              <td className="text-nowrap">
+                {r.phone ? r.phone : <span className="text-muted">On confirm</span>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function Dashboard({ onSignOut }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState('');
   const [copied, setCopied] = useState('');
+  const [openRoster, setOpenRoster] = useState({});
   const load = useCallback(async () => {
     const r = await api.tribeInfluencerMe();
     if (r.success) setData(r);
@@ -210,49 +294,89 @@ function Dashboard({ onSignOut }) {
     <div data-testid="influencer-dashboard">
       <div className="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
         <div>
-          <div className="fw-bold fs-4" style={{ color: NAVY }}>Hi {me.full_name}</div>
+          <div className="d-flex align-items-center flex-wrap gap-2">
+            <div className="fw-bold fs-4" style={{ color: NAVY }}>Hi {me.full_name}</div>
+            {(s.captained_trips || 0) > 0 && (
+              <span className="badge rounded-pill d-inline-flex align-items-center gap-1" style={{ background: '#EDE9FE', color: '#5B21B6', fontSize: 12 }}>
+                <Compass size={12} /> Trip Captain ({s.captained_trips})
+              </span>
+            )}
+          </div>
           <div className="text-muted small">@{me.instagram_handle} · {me.email}</div>
         </div>
         <button type="button" className="btn btn-sm btn-outline-secondary rounded-pill d-inline-flex align-items-center gap-1" onClick={() => { api.setInfluencerToken(''); onSignOut(); }}><LogOut size={14} /> Sign out</button>
       </div>
-      {me.status === 'PENDING' && <Alert kind="warn"><strong>Your application is under review.</strong> We will email you when it is approved. Then your personal trip links appear here.</Alert>}
+      {me.status === 'PENDING' && <Alert kind="warn"><strong>Your application is under review.</strong> We will email you when it is approved. Then your trip booking tracker, Captain view, and personal links appear here.</Alert>}
       {me.status === 'REJECTED' && <Alert kind="error"><strong>Your application was not approved.</strong> {me.review_note} {me.reapply_after && <>You can apply again from {istDay(me.reapply_after)}.</>}</Alert>}
       {me.status === 'SUSPENDED' && <Alert kind="error"><strong>Your account is suspended.</strong> {me.review_note} Your links do not earn commission while suspended.</Alert>}
       {me.status === 'APPROVED' && (
-        <Alert kind="ok"><CheckCircle2 size={15} className="me-1" />You are approved. Your code is <strong data-testid="inf-code">{me.ref_code}</strong>. You earn <strong>{inr(me.commission_per_booking)}</strong> for every booking through your link that WOW GOA confirms.</Alert>
+        <Alert kind="ok"><CheckCircle2 size={15} className="me-1" />You are approved. Your referral code is <strong data-testid="inf-code">{me.ref_code}</strong>. You earn <strong>{inr(me.commission_per_booking)}</strong> for every confirmed booking through your link, and you can track live Stranger Trip bookings below.</Alert>
       )}
       <div className="row g-2 mb-4">
+        <Stat icon={<Compass size={13} />} label="Captained trips" value={s.captained_trips || 0} tone="#5B21B6" />
         <Stat icon={<MousePointerClick size={13} />} label="Link clicks" value={s.clicks} />
-        <Stat icon={<Users size={13} />} label="Bookings" value={s.bookings} />
-        <Stat icon={<CheckCircle2 size={13} />} label="Confirmed" value={s.confirmed} tone="#15803D" />
-        <Stat icon={<Wallet size={13} />} label="Earned, not paid yet" value={inr(s.earned_unpaid)} tone="#B45309" />
+        <Stat icon={<Users size={13} />} label="My referrals" value={s.bookings} />
+        <Stat icon={<CheckCircle2 size={13} />} label="Confirmed refs" value={s.confirmed} tone="#15803D" />
+        <Stat icon={<Wallet size={13} />} label="Earned, unpaid" value={inr(s.earned_unpaid)} tone="#B45309" />
         <Stat icon={<Wallet size={13} />} label="Paid to you" value={inr(s.paid)} tone="#15803D" />
       </div>
 
       {me.status === 'APPROVED' && (
         <>
-          <h2 className="fw-bold fs-5 mb-2" style={{ color: NAVY }}>Your trip links</h2>
-          <div className="text-muted small mb-3">Post these on Instagram (bio, stories, reels). Bookings through your link count for you.</div>
+          <h2 className="fw-bold fs-5 mb-2" style={{ color: NAVY }}>Stranger Trips · Live bookings &amp; your links</h2>
+          <div className="text-muted small mb-3">Track how many travellers have booked each departure, share your personal link, and manage rosters on departures assigned to you as Captain.</div>
           {data.trips.length === 0 && <Alert>No trips are open right now. New trips appear here automatically.</Alert>}
           <div className="row g-3 mb-4">
             {data.trips.map((t) => {
               const link = origin + t.link_path;
+              const rosterOpen = !!openRoster[t.code];
               return (
                 <div className="col-md-6" key={t.code}>
-                  <div className="bg-white rounded-4 shadow-sm h-100 overflow-hidden" data-testid={`inf-trip-${t.code}`}>
-                    {t.image_url ? <img src={t.image_url} alt="" style={{ width: '100%', height: 120, objectFit: 'cover' }} onError={(e) => { e.currentTarget.style.display = 'none'; }} /> : <div style={{ height: 6, background: ORANGE }} />}
-                    <div style={{ padding: '12px 14px' }}>
+                  <div className="bg-white rounded-4 shadow-sm h-100 overflow-hidden d-flex flex-column" data-testid={`inf-trip-${t.code}`}>
+                    <div className="position-relative">
+                      {t.image_url ? (
+                        <div style={{ width: '100%', aspectRatio: '16 / 9', background: '#0D1B2E', overflow: 'hidden' }}>
+                          <img src={t.image_url} alt={t.title} style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} onError={(e) => { e.currentTarget.parentElement.style.display = 'none'; }} />
+                        </div>
+                      ) : (
+                        <div style={{ height: 6, background: ORANGE }} />
+                      )}
+                      {t.is_captain && (
+                        <span className="position-absolute badge rounded-pill d-inline-flex align-items-center gap-1" style={{ top: 8, left: 8, background: '#5B21B6', color: '#fff', fontSize: 11 }}>
+                          <ShieldCheck size={11} /> Assigned Captain
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex-grow-1 d-flex flex-column" style={{ padding: '12px 14px' }}>
                       <div className="fw-bold" style={{ color: NAVY }}>{t.title}</div>
-                      <div className="text-muted small">{fmtDay(t.start_date)} · {t.duration_label} · {t.status_label}{t.from_price ? ` · from ${inr(t.from_price)}` : ''}</div>
+                      <div className="text-muted small">{fmtDay(t.start_date)} · {t.duration_label} · {t.status_label}{(t.private_from_price ?? t.from_price) ? ` · from ${inr(t.private_from_price ?? t.from_price)}` : ''}</div>
+                      {t.hotel_name && <div className="text-muted" style={{ fontSize: 12 }}>{t.hotel_name}{t.hotel_city ? `, ${t.hotel_city}` : ''}</div>}
+
+                      <TripBatchMeter tb={t.trip_bookings} seatsLeft={t.seats_left} maxTravellers={t.group_size_max} />
+
                       <div className="input-group input-group-sm mt-2">
                         <span className="input-group-text"><Link2 size={14} /></span>
                         <input className="form-control" readOnly value={link} aria-label={`Your link for ${t.title}`} onFocus={(e) => e.target.select()} />
                         <button type="button" className="btn btn-dark" onClick={() => copy(link, t.code)}>{copied === t.code ? 'Copied!' : <><Copy size={13} className="me-1" />Copy</>}</button>
                       </div>
                       <div className="d-flex justify-content-between align-items-center mt-2 small">
-                        <span className="text-muted">{t.clicks} click{t.clicks === 1 ? '' : 's'} · {t.bookings} booking{t.bookings === 1 ? '' : 's'} · {t.confirmed} confirmed</span>
-                        <a href={t.link_path} target="_blank" rel="noreferrer" className="d-inline-flex align-items-center gap-1">Open <ExternalLink size={12} /></a>
+                        <span className="text-muted">My refs: {t.clicks} click{t.clicks === 1 ? '' : 's'} · {t.bookings} booking{t.bookings === 1 ? '' : 's'} · {t.confirmed} confirmed</span>
+                        <a href={t.link_path} target="_blank" rel="noreferrer" className="d-inline-flex align-items-center gap-1 flex-shrink-0">Open <ExternalLink size={12} /></a>
                       </div>
+
+                      {t.is_captain && (
+                        <div className="mt-2 pt-2" style={{ borderTop: '1px solid #EEF2F7' }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline-dark rounded-pill"
+                            data-testid={`btn-roster-${t.code}`}
+                            onClick={() => setOpenRoster((prev) => ({ ...prev, [t.code]: !prev[t.code] }))}
+                          >
+                            {rosterOpen ? 'Hide group roster' : `View group roster (${t.captain_roster?.length || 0})`}
+                          </button>
+                          {rosterOpen && <CaptainRosterTable roster={t.captain_roster} />}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -291,9 +415,9 @@ export default function InfluencerPage({ Shell }) {
   const [tab, setTab] = useState('apply');
   const hero = (
     <div className="mb-2">
-      <div className="text-uppercase fw-bold small mb-1" style={{ color: '#FDBA74', letterSpacing: 1 }}>WOWGOA Tribe · Stranger Trips · Influencers</div>
-      <h1 className="fw-bold mb-1" style={{ color: '#fff', fontSize: 'clamp(1.6rem, 4vw, 2.2rem)' }}>Promote Stranger Trips on Instagram and earn</h1>
-      <p className="mb-0" style={{ color: 'rgba(255,255,255,.75)', maxWidth: 640 }}>Get your own link for every trip. Earn a fixed amount for every booking WOW GOA confirms through your link.</p>
+      <div className="text-uppercase fw-bold small mb-1" style={{ color: '#FDBA74', letterSpacing: 1 }}>WOWGOA Tribe · Stranger Trips · Captain &amp; Influencer Portal</div>
+      <h1 className="fw-bold mb-1" style={{ color: '#fff', fontSize: 'clamp(1.6rem, 4vw, 2.2rem)' }}>Lead &amp; promote Stranger Trips and earn</h1>
+      <p className="mb-0" style={{ color: 'rgba(255,255,255,.75)', maxWidth: 640 }}>Track how many travellers are booked on every trip, share your personal link, earn on confirmed seats, and manage groups you lead as Trip Captain.</p>
     </div>
   );
   return (
@@ -303,7 +427,7 @@ export default function InfluencerPage({ Shell }) {
           <div className="col-lg-5">
             <h2 className="fw-bold fs-5 mb-3" style={{ color: NAVY }}>How it works</h2>
             <ol className="list-unstyled small">
-              {[['Apply', 'Fill the form with your Instagram details. No minimum followers.'], ['Get approved', 'Our team reviews your profile and emails you.'], ['Share your links', 'Every Stranger Trip gets your personal link. Post it on Instagram.'], ['Earn', 'A fixed amount for every booking through your link that WOW GOA confirms. Followers pay the normal price.']].map(([t, d], i) => (
+              {[['Apply', 'Fill the form with your Instagram & creator details. No minimum followers.'], ['Get approved', 'Our team reviews your profile and unlocks your portal (and can assign you as Trip Captain).'], ['Track bookings & share', 'See live confirmed bookings on every Stranger Trip and post your personal links.'], ['Lead & earn', 'Earn commission on confirmed link bookings and view the traveller roster on departures you captain.']].map(([t, d], i) => (
                 <li key={t} className="d-flex mb-3" style={{ gap: 10 }}>
                   <span className="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold text-white flex-shrink-0" style={{ width: 28, height: 28, background: ORANGE }}>{i + 1}</span>
                   <span><span className="fw-semibold d-block">{t}</span><span className="text-muted">{d}</span></span>

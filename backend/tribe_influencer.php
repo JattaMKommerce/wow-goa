@@ -158,13 +158,18 @@ function tribeInfluencerStats(PDO $pdo, string $infId): array {
     $clicks = (int)$st->fetchColumn();
     $st = $pdo->prepare("SELECT status, commission_status, COUNT(*) AS n, COALESCE(SUM(commission_amount), 0) AS amt FROM tribe_bookings WHERE influencer_id = ? GROUP BY status, commission_status");
     $st->execute([$infId]);
-    $o = ['clicks' => $clicks, 'bookings' => 0, 'confirmed' => 0, 'earned_unpaid' => 0.0, 'paid' => 0.0];
+    $o = ['clicks' => $clicks, 'bookings' => 0, 'confirmed' => 0, 'earned_unpaid' => 0.0, 'paid' => 0.0, 'captained_trips' => 0];
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
         $o['bookings'] += (int)$r['n'];
         if ($r['status'] === 'CONFIRMED') $o['confirmed'] += (int)$r['n'];
         if ($r['commission_status'] === 'EARNED') $o['earned_unpaid'] += (float)$r['amt'];
         if ($r['commission_status'] === 'PAID') $o['paid'] += (float)$r['amt'];
     }
+    try {
+        $capSt = $pdo->prepare("SELECT COUNT(*) FROM tribe_departures WHERE captain_id = ? AND status IN ('PUBLISHED', 'CLOSED') AND end_date >= ?");
+        $capSt->execute([$infId, tribeTodayIst()]);
+        $o['captained_trips'] = (int)$capSt->fetchColumn();
+    } catch (Throwable $e) {}
     return $o;
 }
 
@@ -306,13 +311,74 @@ function tribeActInfluencerLogin(PDO $pdo, array $p): void {
     tribeJson(['success' => true, 'token' => generateAuthToken(['id' => $inf['id'], 'username' => $inf['email'], 'role' => 'tribe_influencer']), 'influencer' => tribeInfluencerSelfOut($pdo, $inf)]);
 }
 
-/** The influencer's dashboard: status, personal links for every upcoming published trip, results and commission. */
+/** Total headcount & booking status breakdown for one Stranger Trip departure (across all channels). */
+function tribeTripBookingCounts(PDO $pdo, string $departureId): array {
+    $st = $pdo->prepare("SELECT status, room_option, COUNT(*) AS bookings, COALESCE(SUM(adults + children + infants), 0) AS people FROM tribe_bookings WHERE departure_id = ? GROUP BY status, room_option");
+    $st->execute([$departureId]);
+    $out = ['confirmed' => 0, 'held' => 0, 'total' => 0, 'confirmed_bookings' => 0, 'held_bookings' => 0, 'private_seats' => 0, 'shared_seats' => 0];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $p = (int)$r['people'];
+        $n = (int)$r['bookings'];
+        $active = false;
+        if ($r['status'] === 'CONFIRMED') {
+            $out['confirmed'] += $p;
+            $out['confirmed_bookings'] += $n;
+            $active = true;
+        } elseif (in_array($r['status'], ['HELD', 'PAYMENT_SUBMITTED', 'PAYMENT_REJECTED'], true)) {
+            $out['held'] += $p;
+            $out['held_bookings'] += $n;
+            $active = true;
+        }
+        if ($active) {
+            if (($r['room_option'] ?? '') === 'PRIVATE') $out['private_seats'] += $p;
+            elseif (($r['room_option'] ?? '') === 'SHARED') $out['shared_seats'] += $p;
+        }
+    }
+    $out['total'] = $out['confirmed'] + $out['held'];
+    return $out;
+}
+
+/** Guest roster for a departure's assigned Captain only (contacts visible only once CONFIRMED). */
+function tribeCaptainRoster(PDO $pdo, string $departureId): array {
+    $st = $pdo->prepare("SELECT id, code, booking_kind, lead_name, phone, adults, gender, city, room_option, status, created_at FROM tribe_bookings WHERE departure_id = ? AND status IN ('CONFIRMED', 'PAYMENT_SUBMITTED', 'HELD', 'PAYMENT_REJECTED') ORDER BY CASE status WHEN 'CONFIRMED' THEN 0 WHEN 'PAYMENT_SUBMITTED' THEN 1 ELSE 2 END, created_at ASC");
+    $st->execute([$departureId]);
+    $rmSt = $pdo->prepare('SELECT a.room_no, a.alloc_unit, a.status, r.name AS room_type_name FROM tribe_room_allocations a JOIN hotel_room_types r ON r.id = a.room_type_id WHERE a.booking_id = ?');
+    $rows = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $b) {
+        $rmSt->execute([$b['id']]);
+        $allocs = $rmSt->fetchAll(PDO::FETCH_ASSOC);
+        $roomParts = [];
+        foreach ($allocs as $a) {
+            $label = $a['room_type_name'];
+            if ($b['status'] === 'CONFIRMED' && !empty($a['room_no'])) $label .= ' (Room ' . $a['room_no'] . ')';
+            $roomParts[] = $label;
+        }
+        $rows[] = [
+            'code' => $b['code'],
+            'lead_name' => $b['lead_name'],
+            'booking_kind' => $b['booking_kind'] ?? 'STRANGER',
+            'adults' => (int)$b['adults'],
+            'gender' => $b['gender'] ?? null,
+            'city' => $b['city'] ?? null,
+            'room_option' => $b['room_option'] ?? null,
+            'room_summary' => $roomParts ? implode(', ', $roomParts) : 'Pending room allocation',
+            'status' => $b['status'],
+            'status_label' => TRIBE_BOOKING_STATUS_LABELS[$b['status']] ?? $b['status'],
+            'phone' => $b['status'] === 'CONFIRMED' ? ($b['phone'] ?? null) : null,
+        ];
+    }
+    return $rows;
+}
+
+/** The influencer / captain dashboard: status, personal links, total trip bookings, captained rosters, and commission. */
 function tribeActInfluencerMe(PDO $pdo): void {
     $inf = tribeRequireInfluencer($pdo, true);
-    $out = ['success' => true, 'influencer' => tribeInfluencerSelfOut($pdo, $inf), 'stats' => tribeInfluencerStats($pdo, $inf['id']), 'trips' => [], 'bookings' => []];
+    $stats = tribeInfluencerStats($pdo, $inf['id']);
+    $out = ['success' => true, 'influencer' => tribeInfluencerSelfOut($pdo, $inf), 'stats' => $stats, 'trips' => [], 'bookings' => []];
     if ($inf['status'] === 'APPROVED') {
-        $st = $pdo->prepare("SELECT * FROM tribe_departures WHERE status IN ('PUBLISHED', 'CLOSED') AND start_date > ? ORDER BY start_date");
-        $st->execute([tribeTodayIst()]);
+        $today = tribeTodayIst();
+        $st = $pdo->prepare("SELECT * FROM tribe_departures WHERE status IN ('PUBLISHED', 'CLOSED') AND (start_date > ? OR (captain_id = ? AND end_date >= ?)) ORDER BY start_date");
+        $st->execute([$today, $inf['id'], $today]);
         $cl = $pdo->prepare('SELECT COALESCE(SUM(clicks), 0) FROM tribe_influencer_clicks WHERE influencer_id = ? AND departure_id = ?');
         $bk = $pdo->prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN status = 'CONFIRMED' THEN 1 ELSE 0 END) AS c FROM tribe_bookings WHERE influencer_id = ? AND departure_id = ?");
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $d) {
@@ -320,12 +386,21 @@ function tribeActInfluencerMe(PDO $pdo): void {
             $cl->execute([$inf['id'], $d['id']]);
             $bk->execute([$inf['id'], $d['id']]);
             $b = $bk->fetch(PDO::FETCH_ASSOC);
-            $out['trips'][] = [
-                'title' => $d['title'], 'code' => $d['code'], 'start_date' => $d['start_date'], 'end_date' => $d['end_date'], 'duration_label' => $pub['duration_label'],
-                'from_price' => $pub['from_price'], 'seats_left' => $pub['seats_left'], 'status_label' => $pub['status_label'], 'image_url' => $pub['content']['gallery'][0] ?? '',
+            $isCaptain = ((string)($d['captain_id'] ?? '')) === (string)$inf['id'];
+            $tripCounts = tribeTripBookingCounts($pdo, $d['id']);
+            $tripOut = [
+                'title' => $d['title'], 'code' => $d['code'], 'slug' => $d['slug'] ?? '', 'hotel_name' => $pub['hotel_name'] ?? '', 'hotel_city' => $pub['hotel_city'] ?? '',
+                'start_date' => $d['start_date'], 'end_date' => $d['end_date'], 'duration_label' => $pub['duration_label'],
+                'from_price' => $pub['from_price'], 'private_from_price' => $pub['private_from_price'],
+                'group_size_max' => $pub['group_size_max'], 'seats_left' => $pub['seats_left'], 'status_label' => $pub['status_label'],
+                'image_url' => $pub['content']['gallery'][0] ?? '',
                 'link_path' => '/stranger-trips/' . $d['slug'] . '?ref=' . $inf['ref_code'],
                 'clicks' => (int)$cl->fetchColumn(), 'bookings' => (int)$b['n'], 'confirmed' => (int)$b['c'],
+                'is_captain' => $isCaptain,
+                'trip_bookings' => $tripCounts,
             ];
+            if ($isCaptain) $tripOut['captain_roster'] = tribeCaptainRoster($pdo, $d['id']);
+            $out['trips'][] = $tripOut;
         }
     }
     // Bookings through their links: no traveller names or contact details

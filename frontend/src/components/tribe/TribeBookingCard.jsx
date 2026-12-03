@@ -1,14 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Clock, Download, FileText, Loader2, Wallet, X } from 'lucide-react';
+import { Clock, Download, FileText, Loader2, Wallet } from 'lucide-react';
 import * as api from '../../services/api';
 import { CustomerCodeLogin, NAVY } from '../guides/GuideShared';
 import { fmtDay } from '../common/voucherModel';
 import VoucherDocument from '../common/VoucherDocument';
+import VoucherModalShell from '../common/VoucherModalShell';
 
 /**
  * WOWGOA Tribe - "Stranger Trips" booking card, voucher and the customer's trip list.
- * Used on /account/my-trips, after booking (trip page) and in the Customer Portal ("My Stranger Trips" tab).
- * The voucher is the same design as every other WOW GOA service (VoucherDocument on screen, VoucherPdf as PDF).
+ * Rendered in Customer Portal ("My Stranger Trips" tab, also reachable at /account/my-trips) and after booking.
+ * Uses the exact same VoucherModalShell + VoucherDocument + PDF voucher design as every other WOW GOA service.
  */
 
 const inr = (v) => (v === null || v === undefined ? '—' : `₹${Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`);
@@ -56,33 +57,101 @@ async function getVoucherPdf(booking, mode) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
-/** Full-screen voucher (same design as other services) with Download PDF. */
+/** Full-screen WOW GOA corporate voucher modal (identical chrome & buttons as other services). */
 export function TribeVoucherModal({ booking, onClose }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState('');
+
   useEffect(() => {
     let alive = true;
-    api.tribeVoucherData(booking.id).then((r) => { if (!alive) return; if (r.success) setData(r.voucher); else setErr(r.error || 'Could not load the voucher.'); });
-    const esc = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', esc);
-    return () => { alive = false; window.removeEventListener('keydown', esc); };
-  }, [booking.id, onClose]);
+    api.tribeVoucherData(booking.id).then((r) => {
+      if (!alive) return;
+      if (r.success) setData(r.voucher);
+      else setErr(r.error || 'Could not load the voucher.');
+    });
+    return () => { alive = false; };
+  }, [booking.id]);
+
+  const rawStatus = String(booking.status || 'PENDING').toUpperCase();
+  const statusText = String(booking.status_label || rawStatus).toUpperCase();
+  const statusTone =
+    rawStatus === 'CONFIRMED'
+      ? 'success'
+      : (rawStatus === 'CANCELLED' || rawStatus === 'EXPIRED' || rawStatus === 'PAYMENT_REJECTED' ? 'danger' : 'warning');
+
+  const bookedOn = data?.booked_on || (booking.created_at
+    ? new Date(String(booking.created_at).replace(' ', 'T') + 'Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+    : '');
+
+  const handleDownloadPdf = async (e) => {
+    e?.preventDefault?.();
+    e?.stopPropagation?.();
+    if (pdfBusy) return;
+    setPdfBusy('download');
+    await getVoucherPdf(booking, 'download');
+    setPdfBusy('');
+  };
+
+  const handlePrintPdf = async (e) => {
+    e?.preventDefault?.();
+    e?.stopPropagation?.();
+    if (pdfBusy) return;
+    setPdfBusy('print');
+    await getVoucherPdf(booking, 'open');
+    setPdfBusy('');
+  };
+
+  const handleShareWhatsApp = (e) => {
+    e?.preventDefault?.();
+    e?.stopPropagation?.();
+    const digits = String(booking.phone || booking.customer_phone || '').replace(/\D/g, '');
+    const waPhone = digits ? (digits.length === 10 ? `91${digits}` : digits) : '';
+    const dep = booking.departure || {};
+    const title = data?.title || dep.title || 'Stranger Trip';
+    const schedule = dep.start_date ? `${fmtDay(dep.start_date)}${dep.end_date ? ` to ${fmtDay(dep.end_date)}` : ''}` : '';
+    const portalLink = data?.portal_url || (typeof window !== 'undefined' ? `${window.location.origin}/customer?tab=stranger-trips` : 'https://wowgoa.in/customer?tab=stranger-trips');
+
+    const summaryText =
+      `🎟️ *WOW GOA — OFFICIAL RESERVATION VOUCHER*\n\n` +
+      `*Booking ID:* #${booking.code}\n` +
+      `*Guest Name:* ${booking.lead_name || 'Guest'}\n` +
+      `*Service:* Stranger Trips — ${title}\n` +
+      (schedule ? `*Schedule:* ${schedule}\n` : '') +
+      `*Total Amount:* ₹${Number(booking.grand_total || data?.total || 0).toLocaleString('en-IN')}\n` +
+      `*Status:* ${statusText}\n\n` +
+      `View your official A4 Voucher PDF & Track Booking:\n` +
+      `${portalLink}\n\n` +
+      `*WOW GOA Rentals & Stays* • 24x7 Support: +91 9916933476`;
+
+    window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(summaryText)}`, '_blank');
+  };
+
   return (
-    <div role="dialog" aria-modal="true" aria-label={`Voucher ${booking.code}`} data-testid="tribe-voucher-modal"
-      style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,.6)', zIndex: 2000, overflowY: 'auto', padding: '24px 12px' }} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div style={{ maxWidth: 800, margin: '0 auto' }}>
-        <div className="d-flex justify-content-end flex-wrap gap-2 mb-2">
-          <button type="button" className="btn btn-light btn-sm rounded-pill d-inline-flex align-items-center gap-1" disabled={busy || !data} onClick={async () => { setBusy(true); await getVoucherPdf(booking, 'download'); setBusy(false); }}>
-            {busy ? <Loader2 size={14} /> : <Download size={14} />} Download PDF
-          </button>
-          <button type="button" className="btn btn-light btn-sm rounded-pill d-inline-flex align-items-center gap-1" onClick={onClose} aria-label="Close voucher"><X size={14} /> Close</button>
+    <VoucherModalShell
+      bookingId={booking.code || booking.id}
+      serviceLabel="Stranger Trips"
+      createdDate={bookedOn}
+      statusText={statusText}
+      statusTone={statusTone}
+      pdfBusy={pdfBusy}
+      disableActions={!data}
+      ariaLabel={`Voucher ${booking.code}`}
+      testId="tribe-voucher-modal"
+      scrollLockId={`tribe-voucher-${booking.code || booking.id}`}
+      onShareWhatsApp={handleShareWhatsApp}
+      onDownloadPdf={handleDownloadPdf}
+      onPrintPdf={handlePrintPdf}
+      onClose={onClose}
+    >
+      {err && <div className="bg-white rounded-3 p-3 text-danger small">{err}</div>}
+      {!data && !err && (
+        <div className="bg-white rounded-3 p-5 text-center text-muted d-flex align-items-center justify-content-center gap-2">
+          <Loader2 size={18} className="spin" /> Loading voucher…
         </div>
-        {err && <div className="bg-white rounded-3 p-3 text-danger small">{err}</div>}
-        {!data && !err && <div className="bg-white rounded-3 p-5 text-center text-muted"><Loader2 size={18} className="me-2" />Loading voucher…</div>}
-        {data && <VoucherDocument model={toVoucherModel(data)} portalUrl={data.portal_url} />}
-      </div>
-    </div>
+      )}
+      {data && <VoucherDocument model={toVoucherModel(data)} portalUrl={data.portal_url} />}
+    </VoucherModalShell>
   );
 }
 
@@ -92,10 +161,10 @@ function VoucherButtons({ booking }) {
   const close = useCallback(() => setOpen(false), []);
   return (
     <div className="d-flex flex-wrap gap-2 mt-3 pt-3" style={{ borderTop: '1px solid #EEF2F7' }}>
-      <button type="button" className="btn btn-sm btn-outline-dark rounded-pill d-inline-flex align-items-center gap-1" onClick={() => setOpen(true)}>
-        <FileText size={14} /> {booking.status === 'CONFIRMED' ? 'View voucher' : 'View booking'}
+      <button type="button" className="btn btn-sm btn-dark rounded-pill px-3 d-inline-flex align-items-center gap-1 fw-bold" onClick={() => setOpen(true)}>
+        <FileText size={14} /> {booking.status === 'CONFIRMED' ? 'View & Print Voucher' : 'View booking'}
       </button>
-      <button type="button" className="btn btn-sm btn-outline-secondary rounded-pill d-inline-flex align-items-center gap-1" disabled={busy} onClick={async () => { setBusy(true); await getVoucherPdf(booking, 'download'); setBusy(false); }}>
+      <button type="button" className="btn btn-sm btn-outline-secondary rounded-pill px-3 d-inline-flex align-items-center gap-1" disabled={busy} onClick={async () => { setBusy(true); await getVoucherPdf(booking, 'download'); setBusy(false); }}>
         <Download size={14} /> {busy ? 'Preparing…' : 'Download PDF'}
       </button>
       {open && <TribeVoucherModal booking={booking} onClose={close} />}
@@ -159,6 +228,12 @@ export function BookingCard({ booking, onChange, departure }) {
           <div>
             <div className="fw-bold fs-5" style={{ color: NAVY }}>{dep.slug ? <a className="text-reset text-decoration-none" href={`/stranger-trips/${dep.slug}`}>{dep.title}</a> : (dep.title || 'Stranger Trip')}</div>
             <div className="text-muted small">{booking.code} · {dep.start_date ? `${fmtDay(dep.start_date)} to ${fmtDay(dep.end_date)}` : ''}</div>
+            {dep.captain?.name && (
+              <div className="small mt-1" style={{ color: '#5B21B6' }}>
+                Trip Captain: <strong>{dep.captain.name}</strong>{dep.captain.handle ? ` (@${dep.captain.handle})` : ''}
+                {dep.captain.phone ? ` · ${dep.captain.phone}` : ''}
+              </div>
+            )}
           </div>
           <span className="badge rounded-pill" style={{ background: tone.bg, color: tone.fg, fontSize: 12, padding: '6px 12px' }}>{booking.status_label}</span>
         </div>
@@ -172,7 +247,7 @@ export function BookingCard({ booking, onChange, departure }) {
             {booking.rooms.map((r, i) => (
               <div key={r.id}>
                 {r.unit === 'BED'
-                  ? `Shared ${r.room_type_name} with one other traveller (any gender) — arranged by WOW GOA`
+                  ? `Shared ${r.room_type_name} with one ${booking.share_pref === 'ANY_GENDER' ? 'other traveller (any gender)' : 'same-gender traveller'} — arranged by WOW GOA`
                   : <>Room {i + 1}: {r.room_type_name} — {r.adults} adult{r.adults === 1 ? '' : 's'}{r.infants ? `, ${r.infants} infant` : ''}{r.room_no ? ` · Room no. ${r.room_no}` : ''}</>}
               </div>
             ))}

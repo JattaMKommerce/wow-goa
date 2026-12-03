@@ -254,6 +254,9 @@ function tribeEnsureSchema(PDO $pdo): void {
     tribeStrangerEnsureSchema($pdo); // Module 3: tribe_settings + room_option
     tribeContentEnsureSchema($pdo); // trip page content (gallery, itinerary, ...)
     tribeInfluencerEnsureSchema($pdo); // influencers, their link clicks, booking referral + commission columns
+    if (!tribeColumnExists($pdo, 'tribe_departures', 'captain_id')) {
+        $pdo->exec('ALTER TABLE tribe_departures ADD COLUMN captain_id VARCHAR(40) DEFAULT NULL');
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -279,6 +282,15 @@ function tribeAudit(PDO $pdo, ?string $departureId, string $entityType, string $
 function tribeLoadDeparture(PDO $pdo, string $id, bool $lock = false): ?array {
     if ($id === '') return null;
     $st = $pdo->prepare('SELECT * FROM tribe_departures WHERE id = ?' . ($lock ? tribeLock($pdo) : ''));
+    $st->execute([$id]);
+    $row = $st->fetch(PDO::FETCH_ASSOC);
+    return $row ?: null;
+}
+
+function tribeLoadCaptain(PDO $pdo, ?string $captainId): ?array {
+    $id = trim((string)$captainId);
+    if ($id === '') return null;
+    $st = $pdo->prepare('SELECT id, full_name, instagram_handle, instagram_url, city, phone, status FROM tribe_influencers WHERE id = ? LIMIT 1');
     $st->execute([$id]);
     $row = $st->fetch(PDO::FETCH_ASSOC);
     return $row ?: null;
@@ -346,7 +358,7 @@ function tribeMaxHoldable(PDO $pdo, string $hotelId, string $roomTypeId, string 
 // Output shapes
 // ---------------------------------------------------------------------------
 
-function tribeDepartureOut(array $d, ?array $hotel = null, array $blocks = []): array {
+function tribeDepartureOut(array $d, ?array $hotel = null, array $blocks = [], ?array $captain = null): array {
     $today = tribeTodayIst();
     $roomsHeld = 0;
     foreach ($blocks as $b) if (($b['status'] ?? '') === 'ACTIVE') $roomsHeld += (int)$b['rooms_blocked'];
@@ -362,6 +374,9 @@ function tribeDepartureOut(array $d, ?array $hotel = null, array $blocks = []): 
         'hotel_id' => $d['hotel_id'],
         'hotel_name' => $hotel['name'] ?? null,
         'hotel_city' => $hotel['city'] ?? null,
+        'captain_id' => $d['captain_id'] ?? null,
+        'captain_name' => $captain['full_name'] ?? null,
+        'captain_handle' => $captain['instagram_handle'] ?? null,
         'start_date' => $d['start_date'],
         'end_date' => $d['end_date'],
         'nights' => tribeNights($d['start_date'], $d['end_date']),
@@ -418,6 +433,15 @@ function tribeCleanDepartureInput(PDO $pdo, array $p, ?array $existing): array {
         if (!$st->fetchColumn()) tribeFail('The linked trip package was not found.');
     }
 
+    $captainId = array_key_exists('captain_id', $p)
+        ? tribeText($p['captain_id'], 40)
+        : trim((string)($existing['captain_id'] ?? ''));
+    if ($captainId !== '') {
+        $st = $pdo->prepare("SELECT id FROM tribe_influencers WHERE id = ? AND status = 'APPROVED'");
+        $st->execute([$captainId]);
+        if (!$st->fetchColumn()) tribeFail('The selected Trip Captain must be an approved Captain / Influencer.');
+    }
+
     $price = array_key_exists('trip_price_per_person', $p) ? tribeMoney($p['trip_price_per_person'], 'Trip price per person')
         : ($existing && $existing['trip_price_per_person'] !== null ? (float)$existing['trip_price_per_person'] : null);
     $upgrade = array_key_exists('private_upgrade_price', $p) ? tribeMoney($p['private_upgrade_price'], 'Private room upgrade')
@@ -455,6 +479,7 @@ function tribeCleanDepartureInput(PDO $pdo, array $p, ?array $existing): array {
         'image_url' => $image !== '' ? $image : null,
         'package_id' => $packageId !== '' ? $packageId : null,
         'hotel_id' => $hotelId,
+        'captain_id' => $captainId !== '' ? $captainId : null,
         'start_date' => $start,
         'end_date' => $end,
         'trip_price_per_person' => $price,
@@ -572,12 +597,13 @@ function tribeActOptions(PDO $pdo): void {
         ];
     }
     $pkgs = $pdo->query("SELECT id, name, duration, status FROM packages ORDER BY name")->fetchAll(PDO::FETCH_ASSOC);
-    tribeJson(['success' => true, 'hotels' => $out, 'packages' => $pkgs, 'today_ist' => tribeTodayIst(), 'statuses' => TRIBE_STATUS_LABELS]);
+    $captains = $pdo->query("SELECT id, full_name, instagram_handle, city, ref_code FROM tribe_influencers WHERE status = 'APPROVED' ORDER BY full_name ASC")->fetchAll(PDO::FETCH_ASSOC);
+    tribeJson(['success' => true, 'hotels' => $out, 'packages' => $pkgs, 'captains' => $captains, 'today_ist' => tribeTodayIst(), 'statuses' => TRIBE_STATUS_LABELS]);
 }
 
 function tribeActList(PDO $pdo, array $p): void {
     $status = strtoupper(trim((string)($p['status'] ?? '')));
-    $sql = 'SELECT d.*, h.name AS hotel_name, h.city AS hotel_city FROM tribe_departures d LEFT JOIN hotels h ON h.id = d.hotel_id';
+    $sql = 'SELECT d.*, h.name AS hotel_name, h.city AS hotel_city, c.full_name AS captain_name, c.instagram_handle AS captain_handle FROM tribe_departures d LEFT JOIN hotels h ON h.id = d.hotel_id LEFT JOIN tribe_influencers c ON c.id = d.captain_id';
     $params = [];
     if (in_array($status, TRIBE_STATUSES, true)) { $sql .= ' WHERE d.status = ?'; $params[] = $status; }
     $sql .= ' ORDER BY d.start_date DESC, d.created_at DESC';
@@ -602,7 +628,8 @@ function tribeActList(PDO $pdo, array $p): void {
     $out = [];
     foreach ($rows as $d) {
         $fakeBlocks = isset($held[$d['id']]) ? [['status' => 'ACTIVE', 'rooms_blocked' => $held[$d['id']]]] : [];
-        $o = tribeDepartureOut($d, ['name' => $d['hotel_name'], 'city' => $d['hotel_city']], $fakeBlocks);
+        $cap = !empty($d['captain_id']) ? ['full_name' => $d['captain_name'] ?? null, 'instagram_handle' => $d['captain_handle'] ?? null] : null;
+        $o = tribeDepartureOut($d, ['name' => $d['hotel_name'], 'city' => $d['hotel_city']], $fakeBlocks, $cap);
         $o['booking_counts'] = $counts[$d['id']] ?? ['travellers' => 0, 'to_verify' => 0, 'awaiting_payment' => 0, 'confirmed' => 0];
         unset($o['content']); // the list does not need photos / itinerary
         $out[] = $o;
@@ -697,7 +724,7 @@ function tribeDepartureDetail(PDO $pdo, array $dep): array {
                 'share_size' => tribeBlockShare($b, $rt),
                 'beds_taken' => count(tribeBlockBeds($pdo, $b['id'])),
                 'private_rooms_taken' => tribeBlockWholeRooms($pdo, $b['id']),
-                'sharers_waiting' => (function () use ($pdo, $b, $rt) { $k = tribeBlockShare($b, $rt); $n = count(tribeBlockBeds($pdo, $b['id'])); return $k > 1 ? $n % $k : 0; })(),
+                'sharers_waiting' => (function () use ($pdo, $b, $rt) { $k = tribeBlockShare($b, $rt); return $k > 1 ? count(tribeSharedRoomStats(tribeBlockBeds($pdo, $b['id']), $k)['waiting_ids']) : 0; })(),
                 'places_total' => $b['status'] === 'ACTIVE' ? (int)$b['rooms_blocked'] * tribeBlockShare($b, $rt) : 0,
                 'places_left' => tribeBlockPlacesLeft($pdo, $b, $rt),
                 'hotel_cost_per_night' => $b['hotel_cost_per_night'] !== null ? (float)$b['hotel_cost_per_night'] : null,
@@ -733,7 +760,7 @@ function tribeDepartureDetail(PDO $pdo, array $dep): array {
     $capacity = 0; $roomsHeld = 0;
     foreach ($roomTypes as $r) { $capacity += $r['block']['places_total'] ?? 0; $roomsHeld += $r['held_by_this_departure']; }
     $warnings = [];
-    $out = tribeDepartureOut($dep, $hotel, $blocks);
+    $out = tribeDepartureOut($dep, $hotel, $blocks, tribeLoadCaptain($pdo, $dep['captain_id'] ?? null));
     if ($out['max_travellers'] !== null && $capacity > 0 && $out['max_travellers'] > $capacity) {
         $warnings[] = "Maximum group size ({$out['max_travellers']}) is more than the held rooms can take even if everyone shares ({$capacity}). Only {$capacity} seat(s) can be sold.";
     }

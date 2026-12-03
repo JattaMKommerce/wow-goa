@@ -170,28 +170,56 @@ function tribeBlockShare(array $block, ?array $rt = null): int {
 }
 
 /**
- * Fewest shared rooms that can hold these travellers, respecting consent. Each traveller: ['gender', 'share_pref'].
- * Same-gender-only travellers (older bookings) are grouped by gender; travellers who consented to any-gender sharing
- * fill free beds first, and the rest share rooms among themselves.
+ * Shared-room statistics for a block's active BED allocations.
+ * Same-gender sharers are grouped strictly by gender; legacy ANY_GENDER rows fill leftover beds if present.
  */
-function tribeSharedRoomsNeeded(array $beds, int $k): int {
+function tribeSharedRoomStats(array $beds, int $k): array {
     $k = max(1, $k);
-    $same = []; $any = [];
+    $same = [];
+    $any = [];
     foreach ($beds as $b) {
         $g = strtoupper((string)($b['gender'] ?? 'OTHER')) ?: 'OTHER';
-        if (($b['share_pref'] ?? '') === 'ANY_GENDER') $any[$g] = ($any[$g] ?? 0) + 1;
-        else $same[$g] = ($same[$g] ?? 0) + 1;
+        if (($b['share_pref'] ?? '') === 'ANY_GENDER') $any[$g][] = $b;
+        else $same[$g][] = $b;
     }
-    $rooms = 0; $leftover = 0;
+    $rooms = 0;
+    $leftover = 0;
+    $sameFreeByGender = [];
+    $waitingIds = [];
     foreach (array_unique(array_merge(array_keys($same), array_keys($any))) as $g) {
-        $s = $same[$g] ?? 0;
-        $a = $any[$g] ?? 0;
+        $sameList = $same[$g] ?? [];
+        $s = count($sameList);
+        $a = count($any[$g] ?? []);
         $r = (int)ceil($s / $k);
         $free = $r * $k - $s;
         $rooms += $r;
+        $usedByAny = min($free, $a);
+        $remFree = $free - $usedByAny;
+        if ($remFree > 0) $sameFreeByGender[$g] = $remFree;
+        if ($s > 0 && $free > 0 && $usedByAny === 0) {
+            foreach (array_slice($sameList, -($s % $k)) as $row) $waitingIds[$row['booking_id']] = true;
+        }
         $leftover += max(0, $a - $free);
     }
-    return $rooms + (int)ceil($leftover / $k);
+    if ($leftover > 0 && ($leftover % $k) !== 0) {
+        $allAny = array_values(array_filter($beds, fn($b) => ($b['share_pref'] ?? '') === 'ANY_GENDER'));
+        if ($allAny) {
+            foreach (array_slice($allAny, -($leftover % $k)) as $row) $waitingIds[$row['booking_id']] = true;
+        }
+    }
+    $rooms += (int)ceil($leftover / $k);
+    $halfFree = $k > 1 ? max(0, $rooms * $k - count($beds)) : 0;
+    return [
+        'rooms_needed' => $rooms,
+        'half_free' => $halfFree,
+        'same_free_by_gender' => $sameFreeByGender,
+        'waiting_ids' => $waitingIds,
+    ];
+}
+
+/** Fewest shared rooms that can hold these travellers, grouping same-gender sharers by gender. */
+function tribeSharedRoomsNeeded(array $beds, int $k): int {
+    return tribeSharedRoomStats($beds, $k)['rooms_needed'];
 }
 
 /** Active (held / confirmed) BED allocations of a block with each traveller's gender and share preference. */
@@ -216,15 +244,21 @@ function tribeBlockRoomPrice(array $block): ?float {
 }
 
 /**
- * What a block can still sell: whole free rooms (for a private booking) and free shared places
- * (an empty bed next to a sharer who has no roommate yet, or a free room for two).
+ * What a block can still sell: whole free rooms (for a private booking) and free shared places.
+ * When $forGender is supplied, counts same-gender empty beds specifically for that gender.
  */
-function tribeBlockAvailability(PDO $pdo, array $block, ?array $rt = null, bool $lock = false): array {
+function tribeBlockAvailability(PDO $pdo, array $block, ?array $rt = null, bool $lock = false, ?string $forGender = null): array {
     if ($block['status'] !== 'ACTIVE' || (int)$block['rooms_blocked'] < 1) return ['rooms_free' => 0, 'shared_places' => 0, 'places' => 0];
     $k = tribeBlockShare($block, $rt);
     $beds = tribeBlockBeds($pdo, $block['id'], $lock);
-    $roomsFree = max(0, (int)$block['rooms_blocked'] - tribeBlockWholeRooms($pdo, $block['id'], $lock) - tribeSharedRoomsNeeded($beds, $k));
-    $halfFree = $k > 1 ? (tribeSharedRoomsNeeded($beds, $k) * $k - count($beds)) : 0; // empty beds in rooms that already have a sharer
+    $stats = tribeSharedRoomStats($beds, $k);
+    $roomsFree = max(0, (int)$block['rooms_blocked'] - tribeBlockWholeRooms($pdo, $block['id'], $lock) - $stats['rooms_needed']);
+    if ($forGender !== null && $k > 1) {
+        $g = strtoupper(trim($forGender)) ?: 'OTHER';
+        $halfFree = $stats['same_free_by_gender'][$g] ?? 0;
+    } else {
+        $halfFree = $k > 1 ? $stats['half_free'] : 0;
+    }
     return ['rooms_free' => $roomsFree, 'shared_places' => $k > 1 ? $roomsFree * $k + $halfFree : 0, 'places' => $roomsFree * max(1, $k) + $halfFree];
 }
 
@@ -323,13 +357,19 @@ function tribeStrangerQuote(PDO $pdo, array $dep, array $p, bool $lock = false):
 
     // Seats (group size) - counted with the lock held when booking
     if ((int)$dep['max_travellers'] - tribeSeatsTaken($pdo, $dep['id']) < 1) return ['ok' => false, 'errors' => ['This trip is full.']];
-    $av = tribeBlockAvailability($pdo, $block, $rt, $lock);
+    $rawGender = strtoupper(trim((string)($p['gender'] ?? '')));
+    $forGender = isset(TRIBE_GENDERS[$rawGender]) ? $rawGender : null;
+    $av = tribeBlockAvailability($pdo, $block, $rt, $lock, $forGender);
     if ($option === 'PRIVATE' && $av['rooms_free'] < 1) return ['ok' => false, 'errors' => ["No private {$rt['name']} is left on this trip." . ($av['shared_places'] > 0 ? ' A shared room is still available.' : '')]];
-    if ($option === 'SHARED' && $av['shared_places'] < 1) return ['ok' => false, 'errors' => ["No shared place is left in {$rt['name']} on this trip."]];
+    if ($option === 'SHARED' && $av['shared_places'] < 1) {
+        return ['ok' => false, 'errors' => [$forGender ? "No same-gender shared place is left in {$rt['name']} right now." : "No shared place is left in {$rt['name']} on this trip."]];
+    }
 
     $trip = round((float)$dep['trip_price_per_person'], 2);
     $roomShare = $option === 'SHARED' ? round($price / $k, 2) : $price;
-    $waiting = $option === 'SHARED' && (count(tribeBlockBeds($pdo, $block['id'], $lock)) % $k) === 0; // nobody is waiting for a roommate: this traveller starts a new shared room
+    $waiting = $option === 'SHARED' && ($forGender
+        ? (count(array_filter(tribeBlockBeds($pdo, $block['id'], $lock), fn($b) => ($b['share_pref'] ?? '') !== 'ANY_GENDER' && strtoupper((string)($b['gender'] ?? '')) === $forGender)) % $k) === 0
+        : (count(tribeBlockBeds($pdo, $block['id'], $lock)) % $k) === 0); // nobody is waiting for a same-gender roommate yet
     return ['ok' => true, 'errors' => [], 'quote' => [
         'departure_id' => $dep['id'],
         'booking_kind' => 'STRANGER',
@@ -404,16 +444,12 @@ function tribeActStrangerBook(PDO $pdo, array $p): void {
             if (($wantBlock !== '' && $b['id'] === $wantBlock) || ($wantBlock === '' && $wantType !== '' && $b['room_type_id'] === $wantType)) $blockRow = $b;
         }
         if (!$blockRow) { tribeRollback($pdo); tribeFail('Choose a room option.'); }
-        // Private room by default. Sharing (half the room price) has no same-gender guarantee, so it needs explicit consent.
+        // Private room by default; shared rooms pair same-gender travellers only.
         $option = strtoupper(trim((string)($p['room_option'] ?? 'PRIVATE'))) ?: 'PRIVATE';
         $shared = $option === 'SHARED';
-        $pref = null;
-        if ($shared) {
-            if (empty($p['mixed_gender_consent'])) { tribeRollback($pdo); tribeFail('To share a room, please confirm that you understand your roommate may be of any gender.'); }
-            $pref = 'ANY_GENDER';
-        }
+        $pref = $shared ? 'SAME_GENDER' : null;
 
-        $q = tribeStrangerQuote($pdo, $dep, array_merge($p, ['block_id' => $blockRow['id'], 'room_option' => $option]), true); // re-checked and re-priced inside the transaction
+        $q = tribeStrangerQuote($pdo, $dep, array_merge($p, ['block_id' => $blockRow['id'], 'room_option' => $option, 'gender' => $gender]), true); // re-checked and re-priced inside the transaction
         if (!$q['ok']) { tribeRollback($pdo); tribeFail(implode(' ', $q['errors']), 409, ['errors' => $q['errors']]); }
         $quote = $q['quote'];
         if (isset($p['expected_total']) && $p['expected_total'] !== '' && abs((float)$p['expected_total'] - $quote['total']) > 0.009) {
@@ -426,7 +462,7 @@ function tribeActStrangerBook(PDO $pdo, array $p): void {
         $code = tribeNewBookingCode($pdo);
         $travellers = ['lead' => $name, 'names' => [$name], 'adults' => 1, 'infants' => 0, 'date_of_birth' => $dob, 'age_on_start' => $age,
             'gender' => $gender, 'city' => $city, 'share_pref' => $pref,
-            'mixed_gender_consent' => $pref === 'ANY_GENDER' ? ['given' => true, 'at' => $now, 'terms_version' => TRIBE_TERMS_VERSION] : null];
+            'same_gender_sharing' => $shared, 'mixed_gender_consent' => null];
         $roomPart = $quote['room_charge']['price'];
         $pdo->prepare('INSERT INTO tribe_bookings (id, code, departure_id, booking_kind, room_option, customer_id, customer_email, lead_name, phone, email, adults, children, infants, travellers_json, preferences, trip_total, room_total, grand_total, price_snapshot_json, status, hold_expires_at, terms_accepted_at, terms_version, gender, city, share_pref, idempotency_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
             ->execute([$id, $code, $dep['id'], 'STRANGER', $quote['room_option'], $actor['id'], $actor['tribe_email'], $name, $contactPhone, $actor['tribe_email'],

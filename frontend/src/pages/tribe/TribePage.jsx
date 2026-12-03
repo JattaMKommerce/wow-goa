@@ -4,7 +4,8 @@ import {
   ShieldCheck, Sparkles, User, Users, Wallet, XCircle,
 } from 'lucide-react';
 import ImageCarousel from '../../components/common/ImageCarousel';
-import { BookingCard, CustomerTribeTrips } from '../../components/tribe/TribeBookingCard';
+import { BookingCard } from '../../components/tribe/TribeBookingCard';
+import TribeHotelModal from '../../components/tribe/TribeHotelModal';
 import InfluencerPage from './InfluencerPage';
 import * as api from '../../services/api';
 import { CustomerCodeLogin, NAVY, ORANGE } from '../../components/guides/GuideShared';
@@ -14,7 +15,7 @@ import { fmtDay } from '../../components/common/voucherModel';
  * WOWGOA Tribe - "Stranger Trips" customer pages (PDF developer handover v1.0, section 5):
  *   /stranger-trips            hero, upcoming departures, how it works, safety, FAQ
  *   /stranger-trips/<slug>     one departure: room choice, traveller details, seat hold
- *   /account/my-trips          the signed-in traveller's bookings (pay / submit UTR / cancel before payment)
+ *   /customer?tab=stranger-trips  the signed-in traveller's bookings in Customer Portal (/account/my-trips also opens here)
  * Old /tribe links are redirected here. Every price comes from the server; nothing is calculated in the browser.
  * Listing cards show live seats only and the true departure status - never invented scarcity or reviews.
  */
@@ -54,13 +55,13 @@ function Shell({ children, title, subtitle, hero }) {
           <a className="text-white text-decoration-none d-flex align-items-center fw-bold text-nowrap" style={{ gap: 8 }} href="/"><ArrowLeft size={16} /> WOW GOA</a>
           <div className="d-flex" style={{ gap: 8 }}>
             <a className="btn btn-sm btn-outline-light rounded-pill px-3 d-none d-sm-inline-block text-nowrap" href="/stranger-trips">All trips</a>
-            <a className="btn btn-sm btn-light rounded-pill px-3 text-nowrap" href="/account/my-trips">My trips</a>
+            <a className="btn btn-sm btn-light rounded-pill px-3 text-nowrap" href="/customer?tab=stranger-trips">My trips</a>
           </div>
         </div>
         <div className="container pb-4 text-white">
           {hero}
           {title && <h1 className="fw-bold fs-2 mb-1" style={{ color: '#fff' }}>{title}</h1>}
-          {subtitle && <p className="mb-0" style={{ color: 'rgba(255,255,255,.7)' }}>{subtitle}</p>}
+          {subtitle && <div className="mb-0" style={{ color: 'rgba(255,255,255,.7)' }}>{subtitle}</div>}
         </div>
       </div>
       <div className="container py-4">{children}</div>
@@ -101,7 +102,7 @@ const HOW_IT_WORKS = [
 ];
 const SAFETY = [
   'Adults only: every traveller must be 18 or older on the start date.',
-  'Rooms are private by default. You share only if you choose to, and only with another traveller who also chose to share. We do not match roommates by gender, so both of you give clear consent.',
+  'Rooms are private by default. Shared rooms pair you strictly with one other traveller of the same gender who also chose to share.',
   'Your phone number and email are never shown to other travellers.',
   'WOW GOA operations approve every room allocation and stay in touch before the trip.',
 ];
@@ -113,22 +114,87 @@ const FAQ = [
   ['When is my seat confirmed?', 'Your seat is held while you pay. It is confirmed once WOW GOA verifies your payment.'],
 ];
 
-function TripCard({ d }) {
+/** Clickable hotel name trigger opening full hotel details without leaving Stranger Trips. */
+function HotelNameTrigger({ name, city, onClick, light = false, showHint = false, inlineSpan = false, testId }) {
+  if (!name) return null;
+  const label = `${name}${city ? `, ${city}` : ''}`;
+  const fire = (e) => { e.preventDefault(); e.stopPropagation(); onClick?.(); };
+  const style = {
+    color: light ? 'rgba(255,255,255,.94)' : NAVY,
+    textDecoration: 'underline',
+    textDecorationStyle: 'dotted',
+    textUnderlineOffset: '3px',
+    fontWeight: light ? 500 : 600,
+    fontSize: 'inherit',
+    lineHeight: 'inherit',
+    cursor: 'pointer',
+  };
+  const body = (
+    <>
+      <span>{label}</span>
+      {showHint && (
+        <span className="badge rounded-pill fw-semibold ms-1" style={{ background: '#FFF7ED', color: '#C2410C', border: '1px solid #FED7AA', fontSize: 11, textDecoration: 'none' }}>
+          View hotel details
+        </span>
+      )}
+    </>
+  );
+  if (inlineSpan) {
+    return (
+      <span
+        role="button"
+        tabIndex={0}
+        onClick={fire}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') fire(e); }}
+        data-testid={testId}
+        title="View hotel photos, amenities & details"
+        style={style}
+      >
+        {body}
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={fire}
+      data-testid={testId}
+      title="View hotel photos, amenities & details"
+      className="btn btn-link p-0 border-0 text-start d-inline-flex align-items-center flex-wrap gap-1 align-baseline"
+      style={style}
+    >
+      {body}
+    </button>
+  );
+}
+
+function TripCard({ d, onOpenHotel }) {
   return (
     <a href={tripHref(d)} className="card border-0 shadow-sm rounded-4 h-100 text-decoration-none text-dark overflow-hidden" data-testid={`trip-card-${d.code}`}>
-      {d.image_url ? <img src={d.image_url} alt="" style={{ height: 160, objectFit: 'cover' }} onError={(e) => { e.currentTarget.style.display = 'none'; }} /> : <div style={{ height: 8, background: ORANGE }} />}
+      {d.image_url ? (
+        <div style={{ width: '100%', aspectRatio: '16 / 9', background: '#0D1B2E', overflow: 'hidden' }}>
+          <img src={d.image_url} alt={d.title} style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} onError={(e) => { e.currentTarget.parentElement.style.display = 'none'; }} />
+        </div>
+      ) : (
+        <div style={{ height: 8, background: ORANGE }} />
+      )}
       <div className="card-body">
         <div className="d-flex justify-content-between align-items-start" style={{ gap: 8 }}>
           <div className="fw-bold fs-5" style={{ color: NAVY }}>{d.title}</div>
           <span className="badge rounded-pill text-nowrap" style={{ background: d.bookable ? '#DCFCE7' : '#F1F5F9', color: d.bookable ? '#15803D' : '#475569' }}>{d.status_label}</span>
         </div>
         <div className="text-muted small mb-1"><CalendarDays size={13} className="me-1" />{fmtDay(d.start_date)} · {d.duration_label}</div>
-        <div className="text-muted small mb-2"><Hotel size={13} className="me-1" />{d.hotel_name}{d.hotel_city ? `, ${d.hotel_city}` : ''}</div>
+        <div className="text-muted small mb-2 d-flex align-items-start gap-1">
+          <Hotel size={13} className="flex-shrink-0 mt-1" />
+          <HotelNameTrigger name={d.hotel_name} city={d.hotel_city} onClick={() => onOpenHotel?.(d)} inlineSpan testId={`card-hotel-${d.code}`} />
+        </div>
         <div className="small">
-          {d.from_price !== null && d.from_price !== undefined
-            ? <div>From <strong className="fs-6">{inr(d.from_price)}</strong> per person <span className="text-muted">(sharing, incl. taxes)</span></div>
+          {(d.private_from_price ?? d.from_price) !== null && (d.private_from_price ?? d.from_price) !== undefined
+            ? <div>From <strong className="fs-6">{inr(d.private_from_price ?? d.from_price)}</strong> per person <span className="text-muted">({d.private_from_price !== null && d.private_from_price !== undefined ? 'private room' : 'sharing'}, incl. taxes)</span></div>
             : <div><strong className="fs-6">{inr(d.price_per_person)}</strong> per person + room</div>}
-          {d.private_from_price !== null && d.private_from_price !== undefined && <div className="text-muted">Private room from {inr(d.private_from_price)}</div>}
+          {d.from_price !== null && d.from_price !== undefined && d.private_from_price !== null && d.private_from_price !== undefined && d.from_price < d.private_from_price && (
+            <div className="text-muted">Shared room (same gender): from {inr(d.from_price)}</div>
+          )}
           {(d.group_size_max || d.room_types?.length > 0) && (
             <div className="text-muted mt-1"><Users size={13} className="me-1" />{[d.group_size_max ? `Group of up to ${d.group_size_max}` : '', (d.room_types || []).join(', ')].filter(Boolean).join(' · ')}</div>
           )}
@@ -140,7 +206,7 @@ function TripCard({ d }) {
   );
 }
 
-function TripList() {
+function TripList({ onOpenHotel }) {
   const [rows, setRows] = useState(null);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -160,7 +226,7 @@ function TripList() {
       {!rows && !error && <div className="text-muted py-5 text-center"><Loader2 size={18} className="me-2" />Loading trips…</div>}
       {rows && rows.length === 0 && <Alert>No Stranger Trips are open right now. Please check back soon.</Alert>}
       <div className="row g-3 mb-5">
-        {(rows || []).map((d) => <div className="col-md-6 col-lg-4" key={d.id}><TripCard d={d} /></div>)}
+        {(rows || []).map((d) => <div className="col-md-6 col-lg-4" key={d.id}><TripCard d={d} onOpenHotel={onOpenHotel} /></div>)}
       </div>
 
       <div className="row g-4">
@@ -185,10 +251,10 @@ function TripList() {
 
       <div className="rounded-4 mt-5 d-flex flex-wrap align-items-center justify-content-between gap-3" style={{ background: 'linear-gradient(135deg,#FFF7ED,#FFEDD5)', border: '1px solid #FED7AA', padding: '16px 20px' }}>
         <div>
-          <div className="fw-bold" style={{ color: NAVY }}>Are you an Instagram creator?</div>
-          <div className="small text-muted">Promote Stranger Trips with your own link and earn for every confirmed booking.</div>
+          <div className="fw-bold" style={{ color: NAVY }}>Trip Captain or Instagram creator?</div>
+          <div className="small text-muted">Track live Stranger Trip bookings, lead departures as Captain, and earn on confirmed seats.</div>
         </div>
-        <a href="/stranger-trips/influencers" className="btn text-white fw-bold rounded-pill px-4" style={{ background: ORANGE }}>Become an influencer</a>
+        <a href="/stranger-trips/captain" className="btn text-white fw-bold rounded-pill px-4" style={{ background: ORANGE }}>Captain &amp; Influencer Portal</a>
       </div>
 
       <h2 className="fw-bold fs-5 mt-5 mb-3" style={{ color: NAVY }}>Questions</h2>
@@ -406,7 +472,7 @@ function RoomOptions({ options, sel, onPick, compact }) {
           </span>
           <span className="text-muted d-block" style={{ fontSize: 12 }}>
             {compact ? `${o.room_type_name} · ` : ''}
-            {o.room_option === 'PRIVATE' ? `Your own room · room ${inr(o.room_share)}` : `Share with 1 other traveller (any gender) · half the room ${inr(o.room_share)}`}
+            {o.room_option === 'PRIVATE' ? `Your own room · room ${inr(o.room_share)}` : `Share with 1 same-gender traveller · half the room ${inr(o.room_share)}`}
             {!compact && o.bed_type ? ` · ${o.bed_type}` : ''}{!compact && o.view_type ? ` · ${o.view_type}` : ''}
             {' · '}{full ? 'Full' : o.room_option === 'PRIVATE' ? `${o.places_left} room${o.places_left === 1 ? '' : 's'} left` : `${o.places_left} place${o.places_left === 1 ? '' : 's'} left`}
           </span>
@@ -416,14 +482,17 @@ function RoomOptions({ options, sel, onPick, compact }) {
   });
 }
 
-function TripSummary({ dep, quote, children }) {
+function TripSummary({ dep, quote, onOpenHotel, children }) {
   return (
     <div className="card border-0 shadow-sm rounded-4" style={{ position: 'sticky', top: 16 }} data-testid="trip-summary">
       <div className="card-body">
         <div className="text-uppercase fw-bold small text-muted mb-1">Your trip</div>
         <div className="fw-bold fs-5 mb-1" style={{ color: NAVY }}>{dep.title}</div>
         <div className="small text-muted mb-1"><CalendarDays size={13} className="me-1" />{fmtDay(dep.start_date)} to {fmtDay(dep.end_date)} · {dep.duration_label}</div>
-        <div className="small text-muted mb-2"><Hotel size={13} className="me-1" />{dep.hotel_name}{dep.hotel_city ? `, ${dep.hotel_city}` : ''}</div>
+        <div className="small text-muted mb-2 d-flex align-items-start gap-1">
+          <Hotel size={13} className="flex-shrink-0 mt-1" />
+          <HotelNameTrigger name={dep.hotel_name} city={dep.hotel_city} onClick={() => onOpenHotel?.(dep)} testId="summary-hotel-link" />
+        </div>
         {quote ? (
           <div className="rounded-3 mb-2" style={{ background: '#F8FAFC', padding: '10px 12px', fontSize: 14 }} data-testid="seat-quote">
             <div className="d-flex justify-content-between"><span>Trip price</span><span>{inr(quote.package.price_per_person)}</span></div>
@@ -432,7 +501,7 @@ function TripSummary({ dep, quote, children }) {
             <div className="d-flex justify-content-between fw-bold fs-5 mt-2 pt-2" style={{ borderTop: '1px solid #CBD5E1' }}><span>Total (incl. taxes)</span><span data-testid="seat-total">{inr(quote.total)}</span></div>
           </div>
         ) : (
-          <div className="mb-2">{dep.from_price ? <>From <span className="fw-bold fs-4" style={{ color: ORANGE }}>{inr(dep.from_price)}</span> <span className="small text-muted">per person, incl. taxes</span></> : <span className="small text-muted">Trip {inr(dep.price_per_person)} per person + room</span>}</div>
+          <div className="mb-2">{(dep.private_from_price ?? dep.from_price) ? <>From <span className="fw-bold fs-4" style={{ color: ORANGE }}>{inr(dep.private_from_price ?? dep.from_price)}</span> <span className="small text-muted">per person, incl. taxes</span></> : <span className="small text-muted">Trip {inr(dep.price_per_person)} per person + room</span>}</div>
         )}
         {children}
       </div>
@@ -440,15 +509,24 @@ function TripSummary({ dep, quote, children }) {
   );
 }
 
-function TripPage({ slug }) {
+const readCustomerSummary = () => {
+  try {
+    if (!api.getCustomerToken()) return null;
+    const u = JSON.parse(localStorage.getItem('customerUser') || 'null');
+    return u ? { name: u.name || '', email: u.email || '', phone: u.phone || '' } : {};
+  } catch {
+    return null;
+  }
+};
+
+function TripPage({ slug, onOpenHotel }) {
   const [dep, setDep] = useState(null);
   const [error, setError] = useState('');
-  const [customer, setCustomer] = useState(() => (api.getCustomerToken() ? true : null));
+  const [customer, setCustomer] = useState(() => readCustomerSummary());
   const [step, setStepRaw] = useState('details');
   const [mode, setMode] = useState('seat'); // 'seat' | 'family' (family only when Super Admin switched it on)
   const [sel, setSel] = useState(''); // `${block_id}:${PRIVATE|SHARED}`
   const [form, setForm] = useState({ full_name: '', date_of_birth: '', gender: '', city: '', contact_phone: '' });
-  const [consent, setConsent] = useState(false);
   const [terms, setTerms] = useState(false);
   const [quote, setQuote] = useState(null);
   const [qError, setQError] = useState('');
@@ -461,6 +539,16 @@ function TripPage({ slug }) {
 
   const setStep = (s) => { setStepRaw(s); setErr(''); window.scrollTo({ top: 0, behavior: 'smooth' }); };
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const switchCustomerAccount = () => {
+    try {
+      localStorage.removeItem('customerUser');
+      window.dispatchEvent(new Event('customer-session-updated'));
+    } catch { /* storage blocked */ }
+    setCustomer(null);
+    setBooking(null);
+    setErr('');
+    setStep('travellers');
+  };
 
   useEffect(() => {
     const fromLink = rememberRefFromUrl();
@@ -485,19 +573,24 @@ function TripPage({ slug }) {
   const blockId = option?.block_id || '';
   const shared = option?.room_option === 'SHARED';
 
-  // Live price and availability from the server; gender + roommate choice matter for shared rooms
+  // Live price and availability from the server; gender matters for same-gender shared rooms
   useEffect(() => {
     if (!dep || !info.enabled || !blockId || booking) return undefined;
     const my = ++seq.current;
     setQLoading(true);
     const t = setTimeout(async () => {
-      const r = await api.tribeStrangerQuote({ departure_id: dep.id, block_id: blockId, room_option: option?.room_option || 'PRIVATE' });
+      const r = await api.tribeStrangerQuote({
+        departure_id: dep.id,
+        block_id: blockId,
+        room_option: option?.room_option || 'PRIVATE',
+        ...(form.gender ? { gender: form.gender } : {}),
+      });
       if (my !== seq.current) return;
       setQLoading(false);
       if (r.success) { setQuote(r.quote); setQError(''); } else { setQuote(null); setQError(r.error || 'Could not price this choice.'); }
     }, 250);
     return () => clearTimeout(t);
-  }, [dep, sel, info.enabled, booking]);
+  }, [dep, sel, form.gender, info.enabled, booking]);
 
   if (error) return <Shell title="Stranger Trips"><Alert kind="error">{error} <a href="/stranger-trips">See all trips</a>.</Alert></Shell>;
   if (!dep) return <Shell title="Stranger Trips"><div className="text-muted py-5 text-center"><Loader2 size={18} className="me-2" />Loading…</div></Shell>;
@@ -506,8 +599,7 @@ function TripPage({ slug }) {
   const photos = c.gallery?.length ? c.gallery : (dep.image_url ? [dep.image_url] : []);
   const familyOn = !!dep.family?.enabled;
   const maxDob = (() => { const d = new Date(`${dep.start_date}T00:00:00Z`); d.setUTCFullYear(d.getUTCFullYear() - (info.min_age || 18)); return d.toISOString().slice(0, 10); })();
-  const detailsOk = form.full_name.trim().length >= 2 && form.date_of_birth && form.date_of_birth <= maxDob && form.gender && form.city.trim().length >= 2 && form.contact_phone.trim().length >= 10
-    && (!shared || consent);
+  const detailsOk = form.full_name.trim().length >= 2 && form.date_of_birth && form.date_of_birth <= maxDob && form.gender && form.city.trim().length >= 2 && form.contact_phone.trim().length >= 10;
 
   const hold = async () => {
     if (!quote) return;
@@ -515,7 +607,6 @@ function TripPage({ slug }) {
     const r = await api.tribeStrangerBook({
       departure_id: dep.id, block_id: blockId, room_option: option?.room_option || 'PRIVATE',
       full_name: form.full_name.trim(), date_of_birth: form.date_of_birth, gender: form.gender, city: form.city.trim(), contact_phone: form.contact_phone.trim(),
-      mixed_gender_consent: shared && consent ? 1 : 0,
       accept_terms: terms ? 1 : 0, expected_total: quote.total, idempotency_key: keyRef.current, ref_code: currentRef(),
     });
     setBusy(false);
@@ -526,7 +617,17 @@ function TripPage({ slug }) {
     setErr(r.error || 'Could not book. Please try again.');
   };
   const onBookingChange = (nb) => { setBooking(nb); if (nb.status === 'PAYMENT_SUBMITTED' || nb.status === 'CONFIRMED') setStep('confirmation'); };
-  const subtitle = `${fmtDay(dep.start_date)} to ${fmtDay(dep.end_date)} · ${dep.duration_label} · ${dep.hotel_name}${dep.hotel_city ? `, ${dep.hotel_city}` : ''}`;
+  const subtitle = (
+    <span>
+      {fmtDay(dep.start_date)} to {fmtDay(dep.end_date)} · {dep.duration_label}
+      {dep.hotel_name && (
+        <>
+          {' · '}
+          <HotelNameTrigger name={dep.hotel_name} city={dep.hotel_city} onClick={() => onOpenHotel?.(dep)} light testId="header-hotel-link" />
+        </>
+      )}
+    </span>
+  );
 
   // ---- Family Booking (only when Super Admin switched it on): the older one-page flow ----
   if (familyOn && mode === 'family') {
@@ -551,6 +652,7 @@ function TripPage({ slug }) {
                 <span className="badge rounded-pill" style={{ background: dep.bookable ? '#DCFCE7' : '#F1F5F9', color: dep.bookable ? '#15803D' : '#475569', fontSize: 12, padding: '6px 12px' }}>{dep.status_label}</span>
                 <span className="badge rounded-pill bg-white text-dark border" style={{ fontSize: 12, padding: '6px 12px' }}><CalendarDays size={12} className="me-1" />{dep.duration_label}</span>
                 {dep.group_size_max && <span className="badge rounded-pill bg-white text-dark border" style={{ fontSize: 12, padding: '6px 12px' }}><Users size={12} className="me-1" />Group of up to {dep.group_size_max}</span>}
+                {dep.captain?.name && <span className="badge rounded-pill bg-white border" style={{ fontSize: 12, padding: '6px 12px', color: '#5B21B6' }}>Trip Captain: {dep.captain.name}{dep.captain.handle ? ` (@${dep.captain.handle})` : ''}</span>}
                 {dep.bookable && <span className="badge rounded-pill bg-white border" style={{ fontSize: 12, padding: '6px 12px', color: '#15803D' }}>{dep.seats_left} seat{dep.seats_left === 1 ? '' : 's'} left</span>}
                 <span className="badge rounded-pill bg-white text-muted border" style={{ fontSize: 12, padding: '6px 12px' }}><Clock size={12} className="me-1" />Bookings close {fmtDay(dep.booking_close_date)}</span>
               </div>
@@ -563,7 +665,9 @@ function TripPage({ slug }) {
             )}
             {c.itinerary?.length > 0 && <Section icon={<CalendarDays size={18} />} title="Day-by-day itinerary" testid="sec-itinerary"><Itinerary days={c.itinerary} /></Section>}
             <Section icon={<BedDouble size={18} />} title="Your stay" testid="sec-stay">
-              <div className="fw-semibold">{dep.hotel_name}{dep.hotel_city ? `, ${dep.hotel_city}` : ''}</div>
+              <div className="mb-1">
+                <HotelNameTrigger name={dep.hotel_name} city={dep.hotel_city} onClick={() => onOpenHotel?.(dep)} showHint testId="stay-hotel-link" />
+              </div>
               <div className="small text-muted mb-2">{dep.nights} night{dep.nights === 1 ? '' : 's'} · your own private room, or share with one other traveller and pay half the room price</div>
               {info.options?.length ? <RoomOptions options={info.options} sel={sel} onPick={setSel} /> : <div className="small text-muted">Room options will appear when booking opens.</div>}
             </Section>
@@ -587,7 +691,7 @@ function TripPage({ slug }) {
             </Section>
           </div>
           <div className="col-lg-4">
-            <TripSummary dep={dep} quote={quote}>
+            <TripSummary dep={dep} quote={quote} onOpenHotel={onOpenHotel}>
               {!dep.bookable ? <Alert kind="info">{dep.not_bookable_reason}</Alert> : (
                 <>
                   <div className="small fw-semibold mt-1">Your room</div>
@@ -607,9 +711,17 @@ function TripPage({ slug }) {
           <div className="col-lg-8">
             <Section icon={<User size={18} />} title="Traveller details" testid="sec-traveller">
               {!customer ? (
-                <div style={{ maxWidth: 520 }}><CustomerCodeLogin title="Sign in to continue" onLoggedIn={() => setCustomer(true)} /></div>
+                <div style={{ maxWidth: 520 }}><CustomerCodeLogin title="Sign in to continue" onLoggedIn={(u) => setCustomer(u || readCustomerSummary() || {})} /></div>
               ) : (
                 <form onSubmit={(e) => { e.preventDefault(); if (detailsOk && quote && !qError) setStep('payment'); }}>
+                  <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 rounded-3 bg-light border px-3 py-2 mb-3 small">
+                    <span>
+                      Signed in as <strong>{customer.email || customer.phone || customer.name || 'your account'}</strong>
+                    </span>
+                    <button type="button" className="btn btn-link btn-sm p-0 fw-semibold" onClick={switchCustomerAccount}>
+                      Use a different account
+                    </button>
+                  </div>
                   <div className="text-muted small mb-3">One seat per traveller. Enter your details exactly as on your photo ID.</div>
                   <div className="mb-2">
                     <label className="form-label small fw-semibold" htmlFor="seat-name">Full name (as on your ID)</label>
@@ -641,16 +753,12 @@ function TripPage({ slug }) {
                   </div>
                   {shared && (
                     <div className="rounded-3 mb-3" style={{ background: '#FFF7ED', border: '1px solid #FED7AA', padding: '12px 14px' }} data-testid="share-consent-box">
-                      <div className="fw-semibold small mb-1"><HeartHandshake size={15} className="me-1" />You chose to share your room</div>
-                      <ul className="small text-muted mb-2 ps-3">
-                        <li>You share with one other traveller on this trip who also chose to share. <strong>We do not match roommates by gender.</strong></li>
-                        <li>If nobody else shares, you keep the whole room. Our team will contact you to pay the other half or cancel with a refund. Nothing is charged automatically.</li>
-                        <li>Want your own room instead? Go back and choose a private room.</li>
+                      <div className="fw-semibold small mb-1"><HeartHandshake size={15} className="me-1" />Same-gender shared room</div>
+                      <ul className="small text-muted mb-0 ps-3">
+                        <li>You share strictly with one other traveller of the <strong>same gender</strong> who also chose to share.</li>
+                        <li>If nobody else of the same gender shares, you keep the whole room. Our team will contact you to pay the other half or cancel with a refund. Nothing is charged automatically.</li>
+                        <li>Want your own private room instead? Go back and choose Private room.</li>
                       </ul>
-                      <div className="form-check">
-                        <input className="form-check-input" type="checkbox" id="share-consent" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-                        <label className="form-check-label small" htmlFor="share-consent">I understand my roommate may be of any gender, and I agree to share a room.</label>
-                      </div>
                     </div>
                   )}
                   {qError && <Alert kind="warn">{qError}</Alert>}
@@ -662,7 +770,7 @@ function TripPage({ slug }) {
               )}
             </Section>
           </div>
-          <div className="col-lg-4"><TripSummary dep={dep} quote={quote} /></div>
+          <div className="col-lg-4"><TripSummary dep={dep} quote={quote} onOpenHotel={onOpenHotel} /></div>
         </div>
       )}
 
@@ -677,7 +785,7 @@ function TripPage({ slug }) {
                   <div className="col-sm-6"><span className="text-muted">City: </span>{form.city}</div>
                   <div className="col-sm-6"><span className="text-muted">Mobile: </span>{form.contact_phone}</div>
                   <div className="col-sm-6"><span className="text-muted">Room: </span>{option?.label} · {option?.room_type_name}</div>
-                  {shared && <div className="col-sm-6"><span className="text-muted">Roommate: </span>any gender (consent given)</div>}
+                  {shared && <div className="col-sm-6"><span className="text-muted">Roommate: </span>same gender</div>}
                 </div>
                 <div className="rounded-3 small mb-2" style={{ background: '#F8FAFC', padding: '10px 12px' }}>
                   <div className="fw-semibold mb-1"><Info size={13} className="me-1" />Booking terms</div>
@@ -685,7 +793,7 @@ function TripPage({ slug }) {
                     <li>One seat per traveller, at least {info.min_age || 18} years old on the start date. Carry a valid photo ID.</li>
                     <li>Your seat is held for {dep.hold_hours} hours. Pay the full amount by UPI or bank transfer and submit the UTR within that time.</li>
                     <li>Your seat is confirmed once WOW GOA verifies the payment. Prices include taxes.</li>
-                    {shared ? <li>Shared room: you share with one other traveller who also chose to share; roommates are not matched by gender. If nobody else shares, our team contacts you to pay the other half or cancel with a refund.</li> : <li>Private room: the whole room is yours.</li>}
+                    {shared ? <li>Shared room: you share strictly with one other traveller of the same gender who also chose to share. If nobody else shares, our team contacts you to pay the other half or cancel with a refund.</li> : <li>Private room: the whole room is yours.</li>}
                     {c.policies ? <li>The trip policies shown on the trip page apply.</li> : <li>To change or cancel after paying, contact our helpline.</li>}
                   </ul>
                 </div>
@@ -693,7 +801,19 @@ function TripPage({ slug }) {
                   <input className="form-check-input" type="checkbox" id="seat-terms" checked={terms} onChange={(e) => setTerms(e.target.checked)} />
                   <label className="form-check-label small" htmlFor="seat-terms">I have read and accept the booking terms.</label>
                 </div>
-                {err && <Alert kind="error">{err}</Alert>}
+                {err && (
+                  <Alert kind="error">
+                    <div>{err}</div>
+                    {/already have a seat/i.test(err) && (
+                      <div className="d-flex flex-wrap gap-3 mt-2 pt-2 border-top border-danger border-opacity-25">
+                        <a className="fw-semibold text-decoration-underline text-reset" href="/customer?tab=stranger-trips">Open My Stranger Trips</a>
+                        <button type="button" className="btn btn-link btn-sm p-0 fw-semibold text-decoration-underline text-reset" onClick={switchCustomerAccount}>
+                          Booking for another person? Sign in with their email
+                        </button>
+                      </div>
+                    )}
+                  </Alert>
+                )}
                 <div className="d-flex justify-content-between flex-wrap gap-2">
                   <button type="button" className="btn btn-outline-secondary rounded-pill" onClick={() => setStep('travellers')} disabled={busy}><ArrowLeft size={15} className="me-1" />Back</button>
                   <button type="button" className="btn text-white fw-bold rounded-pill px-4" style={{ background: ORANGE }} disabled={busy || !terms || !quote} onClick={hold}>
@@ -708,7 +828,7 @@ function TripPage({ slug }) {
               </>
             )}
           </div>
-          <div className="col-lg-4"><TripSummary dep={dep} quote={booking ? null : quote}>{booking && <div className="small"><div className="d-flex justify-content-between fw-bold"><span>To pay</span><span>{inr(booking.grand_total)}</span></div></div>}</TripSummary></div>
+          <div className="col-lg-4"><TripSummary dep={dep} quote={booking ? null : quote} onOpenHotel={onOpenHotel}>{booking && <div className="small"><div className="d-flex justify-content-between fw-bold"><span>To pay</span><span>{inr(booking.grand_total)}</span></div></div>}</TripSummary></div>
         </div>
       )}
 
@@ -722,7 +842,7 @@ function TripPage({ slug }) {
             </div>
             <BookingCard booking={booking} onChange={setBooking} departure={{ title: dep.title, start_date: dep.start_date, end_date: dep.end_date, slug: dep.slug }} />
             <div className="d-flex justify-content-center flex-wrap gap-2">
-              <a className="btn btn-dark rounded-pill px-4" href="/account/my-trips">Go to My trips</a>
+              <a className="btn btn-dark rounded-pill px-4" href="/customer?tab=stranger-trips">Go to My trips</a>
               <a className="btn btn-outline-secondary rounded-pill px-4" href="/stranger-trips">See other trips</a>
             </div>
           </div>
@@ -736,28 +856,38 @@ function TripPage({ slug }) {
 // Booking card (payment + status) and My trips
 // ---------------------------------------------------------------------------
 
-function MyTrips() {
-  return <Shell title="My Stranger Trips"><CustomerTribeTrips compact /></Shell>;
-}
-
-/** Old /tribe addresses -> the PDF addresses (/stranger-trips, /account/my-trips). */
+/** Old /tribe addresses -> /stranger-trips and Customer Portal My Stranger Trips. */
 function oldTribeTarget(pathname) {
   const rest = pathname.replace(/^\/tribe\/?/i, '').replace(/\/+$/, '');
   if (!rest) return '/stranger-trips';
-  if (rest.toLowerCase() === 'my-bookings') return '/account/my-trips';
+  if (rest.toLowerCase() === 'my-bookings') return '/customer?tab=stranger-trips';
   return `/stranger-trips/${rest.split('/')[0]}`;
 }
 
 export default function TribePage({ path }) {
+  const [hotelModal, setHotelModal] = useState(null);
+  const openHotel = (d) => d && setHotelModal({ code: d.code || d.id, name: d.hotel_name || '', city: d.hotel_city || '' });
   // App.jsx lower-cases its path; the real address bar is used so trip codes keep their case
   const real = typeof window !== 'undefined' ? window.location.pathname : String(path || '');
   const lower = real.toLowerCase();
   const isOld = lower === '/tribe' || lower.startsWith('/tribe/');
-  useEffect(() => { if (isOld) window.location.replace(oldTribeTarget(real)); }, [isOld, real]);
-  if (isOld) return <Shell title="Stranger Trips"><div className="text-muted py-5 text-center"><Loader2 size={18} className="me-2" />Opening…</div></Shell>;
-  if (lower.startsWith('/account/my-trips')) return <MyTrips />;
+  const isLegacyMyTrips = lower.startsWith('/account/my-trips');
+  useEffect(() => {
+    if (isOld) window.location.replace(oldTribeTarget(real));
+    else if (isLegacyMyTrips) window.location.replace('/customer?tab=stranger-trips');
+  }, [isOld, isLegacyMyTrips, real]);
+  if (isOld || isLegacyMyTrips) return <Shell title="Stranger Trips"><div className="text-muted py-5 text-center"><Loader2 size={18} className="me-2" />Opening…</div></Shell>;
   const rest = real.replace(/^\/stranger-trips\/?/i, '').replace(/\/+$/, '');
-  if (!rest) return <TripList />;
-  if (rest.toLowerCase() === 'influencers') return <InfluencerPage Shell={Shell} />;
-  return <TripPage slug={decodeURIComponent(rest.split('/')[0])} />;
+  const modal = hotelModal ? (
+    <TribeHotelModal
+      departureCode={hotelModal.code}
+      fallbackName={hotelModal.name}
+      fallbackCity={hotelModal.city}
+      onClose={() => setHotelModal(null)}
+    />
+  ) : null;
+  if (!rest) return <><TripList onOpenHotel={openHotel} />{modal}</>;
+  const subRoute = rest.toLowerCase();
+  if (subRoute === 'influencers' || subRoute === 'captain' || subRoute === 'captains') return <InfluencerPage Shell={Shell} />;
+  return <><TripPage slug={decodeURIComponent(rest.split('/')[0])} onOpenHotel={openHotel} />{modal}</>;
 }

@@ -141,7 +141,7 @@ export default function App() {
       if (p.startsWith('/admin') || p === '/portal' || p.startsWith('/sub-admin') || p.startsWith('/subadmin') || p.startsWith('/superadmin') || p.startsWith('/super-admin') || p === '/vendor' || p === '/hotel-vendor' || p === '/flight-vendor' || p === '/activity-vendor' || p === '/taxi-vendor' || p.startsWith('/taxi-vendor') || p === '/vehicle/login' || p === '/hotel/login' || p === '/flight/login' || p === '/activity/login' || p === '/taxi/login' || p === '/guide-portal' || p === '/guide/login' || p === '/guide/register') return 'portal';
       if (p.startsWith('/b2b') || p === '/register' || p.startsWith('/vendor/register')) return 'b2b';
       if (p.startsWith('/driver')) return 'driver';
-      if (p.startsWith('/customer')) return 'customer';
+      if (p.startsWith('/customer') || p.startsWith('/account/my-trips')) return 'customer';
       if (p.startsWith('/dashboard')) return 'dashboard';
       if (p.startsWith('/activities') || p.startsWith('/sightseeing-activities') || p.startsWith('/sightseeing')) {
         const urlParams = new URLSearchParams(window.location.search);
@@ -1891,12 +1891,22 @@ export default function App() {
     );
   }
 
+  // ─── WOWGOA TRIBE "Stranger Trips" (standalone module: /stranger-trips, /stranger-trips/influencers,
+  //     /stranger-trips/{slug}) — always render even when opened from Instagram/social WebViews ───
+  if (path === '/stranger-trips' || path.startsWith('/stranger-trips/') || path === '/tribe' || path.startsWith('/tribe/')) {
+    return <TribePage path={path} />;
+  }
+
   // ─── DEDICATED TAXI APP SHELL (STRICTLY CABS ONLY, NO WEBSITE PAGES) ───────
   // Isolated ride-hailing interface for APK installations and direct cab bookers
+  const ua = typeof window !== 'undefined' && window.navigator ? (window.navigator.userAgent || '') : '';
   const isMobileDevice = typeof window !== 'undefined' && (
     window.innerWidth <= 768 ||
-    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent || '')
+    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua)
   );
+  // Social/messaging in-app browsers on Android also include "Android" + "wv"/"Version/4.0"
+  // and must never be mistaken for the Taxi APK.
+  const isSocialInAppBrowser = /Instagram|FBAN|FBAV|FBA4A|WhatsApp|Snapchat|Twitter|LinkedInApp/i.test(ua);
 
   const isNativeApp = typeof window !== 'undefined' && (
     Boolean(window.Capacitor?.isNativePlatform?.()) ||
@@ -1913,10 +1923,11 @@ export default function App() {
     window.location.pathname === '/cabs/app' ||
     ((path.startsWith('/cabs') || path.startsWith('/taxi')) && isMobileDevice) ||
     (window.location.hostname === 'localhost' && window.location.protocol === 'https:') ||
-    (window.navigator && window.navigator.userAgent && (
-      window.navigator.userAgent.includes('Capacitor') ||
-      window.navigator.userAgent.includes('wowgoa.cabs') ||
-      (window.navigator.userAgent.includes('Android') && (window.navigator.userAgent.includes('wv') || window.navigator.userAgent.includes('Version/4.0')))
+    (!isSocialInAppBrowser && (
+      ua.includes('Capacitor') ||
+      ua.includes('wowgoa.cabs') ||
+      ((path === '/' || path.startsWith('/cabs') || path.startsWith('/taxi')) &&
+        ua.includes('Android') && (ua.includes('wv') || ua.includes('Version/4.0')))
     ))
   );
 
@@ -1982,7 +1993,7 @@ export default function App() {
   }
 
   // ─── CUSTOMER PORTAL & DASHBOARD ─────────────────────────────────────────
-  if (path.startsWith('/customer') || activeTab === 'customer') {
+  if (path.startsWith('/customer') || path.startsWith('/account/my-trips') || activeTab === 'customer') {
     return (
       <CustomerPortalPage
         currentUser={currentUser}
@@ -1995,6 +2006,7 @@ export default function App() {
         flights={flights}
         activities={activities}
         markups={markups}
+        initialTab={path.startsWith('/account/my-trips') ? 'stranger-trips' : undefined}
         onNavigateHome={() => {
           handleTabChange('selfdrive');
         }}
@@ -2004,12 +2016,6 @@ export default function App() {
   }
 
   // ─── TOUR GUIDES for customers: optional, separately charged service ──────────
-  // ─── WOWGOA TRIBE "Stranger Trips" (separate module, PDF handover §5): /stranger-trips, /stranger-trips/{slug},
-  //     /account/my-trips. Old /tribe links are redirected by TribePage. ───
-  if (path === '/stranger-trips' || path.startsWith('/stranger-trips/') || path === '/account/my-trips' || path === '/tribe' || path.startsWith('/tribe/')) {
-    return <TribePage path={path} />;
-  }
-
   if (path === '/hire-guide' || path === '/hire-a-guide' || path === '/guides') {
     return <HireGuidePage onNavigateHome={() => { window.location.href = '/'; }} />;
   }
