@@ -836,6 +836,7 @@ export default function App() {
     if (normalizedTab === 'craft' || normalizedTab === 'craft-my-trip') normalizedTab = 'craftmytrip';
     if (normalizedTab === 'my-trips' || normalizedTab === 'track-booking' || normalizedTab === 'my-bookings') normalizedTab = 'customer';
     if (normalizedTab === 'sightseeing' || normalizedTab === 'sightseeing-activities') normalizedTab = 'activities';
+    if (normalizedTab === 'stranger trip' || normalizedTab === 'stranger trips' || normalizedTab === 'tribe') normalizedTab = 'stranger-trips';
 
     if (activeTab === 'customize' && normalizedTab !== 'customize') {
       setSelectedBookingItem(null);
@@ -853,6 +854,7 @@ export default function App() {
 
     const pathMap = {
       'packages': '/packages',
+      'stranger-trips': '/stranger-trips',
       'selfdrive': '/self-drive',
       'cabs': '/cabs',
       'taxi': '/cabs',
@@ -873,7 +875,9 @@ export default function App() {
     window.history.pushState({}, '', targetPath);
     setCurrentPath(targetPath.toLowerCase());
 
-    if (['hotels', 'flights', 'craftmytrip', 'activities'].includes(normalizedTab)) {
+    if (normalizedTab === 'stranger-trips') {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    } else if (['hotels', 'flights', 'craftmytrip', 'activities'].includes(normalizedTab)) {
       setSearchTriggered(true);
     } else if (['selfdrive', 'packages', 'cars', 'home', 'taxi'].includes(normalizedTab)) {
       setSearchTriggered(false);

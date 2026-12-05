@@ -718,7 +718,7 @@ export default function Hero({
           color: rgba(255, 255, 255, 0.75);
           font-size: 12.5px;
           font-weight: 600;
-          padding: 6px 16px;
+          padding: 6px 13px;
           border-radius: 100px;
           cursor: pointer;
           transition: all 0.2s ease;
@@ -1072,6 +1072,19 @@ export default function Hero({
               >
                 <Compass size={14} />
                 <span>Trip Packages</span>
+              </button>
+
+              <button
+                type="button"
+                className="hero-tab-btn"
+                data-testid="hero-tab-stranger-trips"
+                onClick={() => {
+                  if (onNavigateTab) onNavigateTab('stranger-trips');
+                  else window.location.assign('/stranger-trips');
+                }}
+              >
+                <Users size={14} />
+                <span>Stranger Trips</span>
               </button>
 
               <button

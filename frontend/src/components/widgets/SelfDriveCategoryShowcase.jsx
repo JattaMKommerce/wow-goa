@@ -1,6 +1,7 @@
 import React, { useRef, useMemo, useEffect } from 'react';
 import { ChevronLeft, ChevronRight, Bike, Car, Crown, Sparkles, Star, Camera } from 'lucide-react';
 import { getMarkupPrice } from '../../utils/pricingHelper';
+import SelfDriveSpotlight from './SelfDriveSpotlight';
 
 // ─── CURATED VEHICLE FLEET DATA (Matching Reference Layout & Fallbacks) ────────
 const DEFAULT_TWO_WHEELERS = [
@@ -315,6 +316,7 @@ function isLuxuryCar(item) {
 
 // ─── INDIVIDUAL CATEGORY ROW ──────────────────────────────────────────────────
 function CategoryRow({
+  rowId,
   badgeGradient,
   badgeIcon: BadgeIcon,
   badgeTitle,
@@ -457,6 +459,7 @@ function CategoryRow({
 
   return (
     <div 
+      id={rowId}
       className="sd-category-row-card shadow-sm mb-4"
       onMouseEnter={() => { isInteractingRef.current = true; }}
       onMouseLeave={() => { 
@@ -823,6 +826,7 @@ export default function SelfDriveCategoryShowcase({
   return (
     <section className="sd-category-showcase-section" id="self-drive-categories">
       <div className="container px-md-3">
+        <SelfDriveSpotlight twoWheelers={twoWheelers} luxuryCars={luxuryCars} />
         {!hasAnyMatches ? (
           <div className="text-center py-5 bg-white rounded-4 shadow-sm border p-4 my-4">
             <h5 className="fw-bold text-dark mb-2">No Vehicles Match Your Selected Filters</h5>
@@ -842,6 +846,7 @@ export default function SelfDriveCategoryShowcase({
             {/* Row 1: Two Wheelers (Orange gradient) */}
             {twoWheelers.length > 0 && (
               <CategoryRow
+                rowId="sd-row-two-wheelers"
                 badgeGradient="linear-gradient(135deg, #FF6026 0%, #FF833E 100%)"
                 badgeIcon={Bike}
                 badgeTitle="Two Wheelers"
@@ -870,6 +875,7 @@ export default function SelfDriveCategoryShowcase({
             {/* Row 3: Luxury Cars (Purple / Violet gradient) */}
             {luxuryCars.length > 0 && (
               <CategoryRow
+                rowId="sd-row-luxury-cars"
                 badgeGradient="linear-gradient(135deg, #7C3AED 0%, #9333EA 100%)"
                 badgeIcon={Crown}
                 badgeTitle="Luxury Cars"

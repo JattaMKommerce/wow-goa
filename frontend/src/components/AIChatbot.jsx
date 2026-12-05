@@ -40,6 +40,138 @@ const DEFAULT_SUGGESTIONS = [
   '🤖 Craft My Trip with AI'
 ];
 
+const BG_WHITE_MIN = 232;
+const BG_WHITE_SPREAD = 28;
+const FRINGE_WHITE_MIN = 155;
+const FRINGE_WHITE_SPREAD = 45;
+
+function isNeutralWhite(r, g, b, minChannel, maxSpread) {
+  const min = r < g ? (r < b ? r : b) : (g < b ? g : b);
+  if (min < minChannel) return false;
+  const max = r > g ? (r > b ? r : b) : (g > b ? g : b);
+  return max - min <= maxSpread;
+}
+
+/**
+ * Draws the current video frame onto `#ai-avatar-canvas` and removes any opaque
+ * white rectangle (from `.mp4` fallback or Windows GPU VP9 alpha-drop) using a
+ * border-seeded BFS flood-fill so internal whites (blouse/flower) stay intact.
+ */
+function drawTransparentAvatarFrame(video, canvas, scratch) {
+  if (!video || !canvas || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+    return false;
+  }
+  const w = canvas.width;
+  const h = canvas.height;
+  const ctx = canvas.getContext('2d', { alpha: true, willReadFrequently: true });
+  if (!ctx) return false;
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.drawImage(video, 0, 0, w, h);
+
+  try {
+    const tl = ctx.getImageData(0, 0, 1, 1).data;
+    const tr = ctx.getImageData(w - 1, 0, 1, 1).data;
+    // Fast path: native VP9 alpha leaves corners transparent; keep frames untouched.
+    if (tl[3] < 30 && tr[3] < 30) {
+      return true;
+    }
+    const tlWhite = tl[3] >= 180 && isNeutralWhite(tl[0], tl[1], tl[2], 230, 28);
+    const trWhite = tr[3] >= 180 && isNeutralWhite(tr[0], tr[1], tr[2], 230, 28);
+    if (!tlWhite && !trWhite) {
+      return true;
+    }
+
+    const total = w * h;
+    if (!scratch.visited || scratch.visited.length !== total) {
+      scratch.visited = new Uint8Array(total);
+      scratch.queue = new Int32Array(total);
+    }
+    const { visited, queue } = scratch;
+    visited.fill(0);
+
+    const frame = ctx.getImageData(0, 0, w, h);
+    const d = frame.data;
+    let head = 0;
+    let tail = 0;
+
+    const trySeed = (idx) => {
+      if (visited[idx]) return;
+      const o = idx * 4;
+      const a = d[o + 3];
+      if (a === 0 || (a >= 180 && isNeutralWhite(d[o], d[o + 1], d[o + 2], BG_WHITE_MIN, BG_WHITE_SPREAD))) {
+        visited[idx] = 1;
+        d[o + 3] = 0;
+        queue[tail++] = idx;
+      }
+    };
+
+    // Seed top and side borders only; the lower corners connect into bottom-left/right
+    // margins without seeding from where Tara's blouse reaches the bottom edge.
+    for (let x = 0; x < w; x++) trySeed(x);
+    for (let y = 1; y < h; y++) {
+      trySeed(y * w);
+      trySeed(y * w + (w - 1));
+    }
+
+    while (head < tail) {
+      const idx = queue[head++];
+      const x = idx % w;
+      const y = (idx - x) / w;
+      if (x > 0) trySeed(idx - 1);
+      if (x + 1 < w) trySeed(idx + 1);
+      if (y > 0) trySeed(idx - w);
+      if (y + 1 < h) trySeed(idx + w);
+    }
+
+    // Soften 2px anti-aliased fringe beside the cleared exterior against white matte.
+    const fringeRing = [];
+    const softenEdge = (nIdx, minThresh, maxSpread, markVal, pushNext) => {
+      if (visited[nIdx]) return;
+      visited[nIdx] = markVal;
+      const o = nIdx * 4;
+      const r = d[o], g = d[o + 1], b = d[o + 2], a = d[o + 3];
+      if (a === 0 || !isNeutralWhite(r, g, b, minThresh, maxSpread)) return;
+      const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      const factor = Math.max(0, Math.min(1, (BG_WHITE_MIN - minC) / (BG_WHITE_MIN - minThresh)));
+      const newAlpha = Math.round(a * factor * factor);
+      if (newAlpha > 0 && newAlpha < 255) {
+        const inv = 255 - newAlpha;
+        d[o] = Math.max(0, Math.min(255, Math.round(((r - inv) * 255) / newAlpha)));
+        d[o + 1] = Math.max(0, Math.min(255, Math.round(((g - inv) * 255) / newAlpha)));
+        d[o + 2] = Math.max(0, Math.min(255, Math.round(((b - inv) * 255) / newAlpha)));
+      }
+      d[o + 3] = newAlpha;
+      if (pushNext) fringeRing.push(nIdx);
+    };
+
+    for (let i = 0; i < tail; i++) {
+      const idx = queue[i];
+      const x = idx % w;
+      const y = (idx - x) / w;
+      if (x > 0) softenEdge(idx - 1, FRINGE_WHITE_MIN, FRINGE_WHITE_SPREAD, 2, true);
+      if (x + 1 < w) softenEdge(idx + 1, FRINGE_WHITE_MIN, FRINGE_WHITE_SPREAD, 2, true);
+      if (y > 0) softenEdge(idx - w, FRINGE_WHITE_MIN, FRINGE_WHITE_SPREAD, 2, true);
+      if (y + 1 < h) softenEdge(idx + w, FRINGE_WHITE_MIN, FRINGE_WHITE_SPREAD, 2, true);
+    }
+
+    for (let i = 0; i < fringeRing.length; i++) {
+      const idx = fringeRing[i];
+      const x = idx % w;
+      const y = (idx - x) / w;
+      if (x > 0) softenEdge(idx - 1, 200, 32, 3, false);
+      if (x + 1 < w) softenEdge(idx + 1, 200, 32, 3, false);
+      if (y > 0) softenEdge(idx - w, 200, 32, 3, false);
+      if (y + 1 < h) softenEdge(idx + w, 200, 32, 3, false);
+    }
+
+    ctx.putImageData(frame, 0, 0);
+  } catch {
+    // Fallback if canvas pixel reads are restricted
+  }
+  return true;
+}
+
 export default function AIChatbot() {
   const [isChatbotEnabled, setIsChatbotEnabled] = useState(true);
   const [isOpen, setIsOpen] = useState(false);
@@ -63,6 +195,7 @@ export default function AIChatbot() {
   // avatar picture is shown until then, so the first page load stays light and smooth.
   const avatarVideoAllowed = useIntroDone(2000);
   const canvasRef = useRef(null);
+  const avatarScratchRef = useRef({ visited: null, queue: null });
   const chatWindowRef = useRef(null);
   const chatBodyRef = useRef(null);
   const inputRef = useRef(null);
@@ -366,35 +499,74 @@ export default function AIChatbot() {
     };
   }, []);
 
-      // Silky-smooth hardware-accelerated 60 FPS video playback with zero CPU overhead
+  // Render Luzia avatar frames through `<canvas>` so Windows GPU video-overlay
+  // compositors never slap an opaque white box behind her (and clean up `.mp4` matte).
   useEffect(() => {
+    if (!isChatbotEnabled) return undefined;
     const video = avatarVideoRef.current;
-    if (!video) return;
+    const canvas = canvasRef.current;
+    if (!video || !canvas) return undefined;
+
+    let cancelled = false;
+    let vfcId = 0;
+    let rafId = 0;
+    let lastDrawTs = 0;
+
+    const renderFrame = () => {
+      if (cancelled || isOpen || document.hidden) return;
+      if (drawTransparentAvatarFrame(video, canvas, avatarScratchRef.current)) {
+        setVideoLoaded((prev) => (prev ? prev : true));
+      }
+    };
 
     const startPlayback = () => {
-      video.play().then(() => {
-        setVideoLoaded(true);
-      }).catch(() => {
-        // Autoplay policy or user interaction needed
-        setVideoLoaded(true);
-      });
+      if (cancelled || isOpen) return;
+      video.play().catch(() => { /* Autoplay policy: frame 0 still renders */ });
+      renderFrame();
     };
 
     if (video.readyState >= 2) {
       startPlayback();
-    } else {
-      video.addEventListener('canplay', startPlayback, { once: true });
-      video.addEventListener('loadeddata', startPlayback, { once: true });
+    }
+    video.addEventListener('canplay', startPlayback);
+    video.addEventListener('loadeddata', renderFrame);
+
+    const hasRVFC = typeof video.requestVideoFrameCallback === 'function';
+    const pumpVideoFrame = () => {
+      if (cancelled) return;
+      renderFrame();
+      vfcId = video.requestVideoFrameCallback(pumpVideoFrame);
+    };
+    const pumpRaf = (ts) => {
+      if (cancelled) return;
+      if (ts - lastDrawTs >= 32) {
+        lastDrawTs = ts;
+        renderFrame();
+      }
+      rafId = requestAnimationFrame(pumpRaf);
+    };
+
+    if (!isOpen) {
+      if (hasRVFC) {
+        vfcId = video.requestVideoFrameCallback(pumpVideoFrame);
+      } else {
+        rafId = requestAnimationFrame(pumpRaf);
+      }
     }
 
     return () => {
+      cancelled = true;
       video.removeEventListener('canplay', startPlayback);
-      video.removeEventListener('loadeddata', startPlayback);
+      video.removeEventListener('loadeddata', renderFrame);
+      if (hasRVFC && vfcId) {
+        try { video.cancelVideoFrameCallback(vfcId); } catch { /* ignore */ }
+      }
+      if (rafId) cancelAnimationFrame(rafId);
     };
-  }, []);
+  }, [isChatbotEnabled, isOpen, avatarVideoAllowed]);
 
   // Sources are added a little after page load (see avatarVideoAllowed): ask the
-  // browser to pick them up now; the 'canplay' listener above then starts playback.
+  // browser to pick them up now so the renderer hook above starts drawing frames.
   useEffect(() => {
     if (!avatarVideoAllowed || !avatarVideoRef.current) return;
     try { avatarVideoRef.current.load(); } catch (e) { /* ignore */ }
@@ -1243,7 +1415,7 @@ export default function AIChatbot() {
           </span>
         </div>
 
-        {/* 3D Animated Luzia Concierge Avatar Wrapper (Hardware Alpha WebM) */}
+        {/* 3D Animated Luzia Concierge Avatar Wrapper (Canvas Alpha Compositor) */}
         <div className="sophia-avatar-wrapper ai-avatar-wrapper">
           <video
             ref={avatarVideoRef}
@@ -1253,14 +1425,16 @@ export default function AIChatbot() {
             muted
             playsInline
             preload="auto"
-            onCanPlay={() => setVideoLoaded(true)}
-            onLoadedData={() => setVideoLoaded(true)}
+            aria-hidden="true"
             style={{
               width: '240px',
               height: '168px',
               objectFit: 'contain',
-              display: videoLoaded ? 'block' : 'none',
-              filter: 'drop-shadow(0 6px 14px rgba(0, 0, 0, 0.12))',
+              display: 'block',
+              position: 'absolute',
+              inset: 0,
+              zIndex: 1,
+              opacity: 0.001,
               pointerEvents: 'none',
               background: 'transparent'
             }}
@@ -1268,6 +1442,23 @@ export default function AIChatbot() {
             {avatarVideoAllowed && <source src={chatbotAnimationWebm} type="video/webm" />}
             {avatarVideoAllowed && <source src={chatbotAnimationVideo} type="video/mp4" />}
           </video>
+          <canvas
+            ref={canvasRef}
+            id="ai-avatar-canvas"
+            width={480}
+            height={336}
+            style={{
+              width: '240px',
+              height: '168px',
+              objectFit: 'contain',
+              display: videoLoaded ? 'block' : 'none',
+              position: 'relative',
+              zIndex: 10,
+              filter: 'drop-shadow(0 6px 14px rgba(0, 0, 0, 0.12))',
+              pointerEvents: 'none',
+              background: 'transparent'
+            }}
+          />
           {!videoLoaded && (
             <img
               src={tara3dAvatar}
