@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Sparkles, AlertCircle, Building, MapPin, Calendar, Upload, X } from 'lucide-react';
-import { API_BASE, uploadImage, updateHotelAvailability, updateBookingStatus } from '../../services/api';
+import { API_BASE, apiFetch, uploadImage, updateHotelAvailability, updateBookingStatus } from '../../services/api';
 import WalletRechargeRequiredModal from '../../components/vendor/WalletRechargeRequiredModal';
 import VendorMinimumBalanceAlertModal from '../../components/vendor/VendorMinimumBalanceAlertModal';
 
@@ -43,7 +43,7 @@ export default function HotelVendorDashboard({
     const vId = currentUser?.vendor_id || currentUser?.id;
     if (!vId) return;
 
-    fetch(`${API_BASE}?resource=vendor_wallet_info&vendor_id=${encodeURIComponent(vId)}`)
+    apiFetch(`${API_BASE}?resource=vendor_wallet_info&vendor_id=${encodeURIComponent(vId)}`)
       .then(res => res.json())
       .then(info => {
         if (info && info.active_portal_alert && info.active_portal_alert.active) {

@@ -60,10 +60,18 @@ jobs:
           cd ..
 
       - name: 🚀 Send Deployment to cPanel
+        env:
+          # Stored in GitHub: Settings > Secrets and variables > Actions > DEPLOY_SECRET.
+          # Must equal DEPLOY_SECRET in the server's backend/.env. Never write it in this file.
+          DEPLOY_SECRET: ${{ secrets.DEPLOY_SECRET }}
         run: |
+          if [ -z "$DEPLOY_SECRET" ]; then
+            echo "❌ DEPLOY_SECRET is not set in the repository's GitHub Actions secrets. Deployment stopped."
+            exit 1
+          fi
           echo "Uploading deploy package to cPanel (Binary Stream)..."
           RESPONSE=$(curl -s -w "\n%{http_code}" -X POST \
-            -H "X-Deploy-Secret: WowGoaDeploySecret_2026_SecureKey" \
+            -H "X-Deploy-Secret: ${DEPLOY_SECRET}" \
             -H "Content-Type: application/octet-stream" \
             --data-binary "@deploy_bundle.zip" \
             "https://wowgoa.in/backend/deploy_receiver.php")

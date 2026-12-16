@@ -154,6 +154,71 @@ function StatusBadge({ status }) {
 }
 
 // ─── MODAL WRAPPER ───────────────────────────────────────────────────────────
+// ─── RESET PASSWORD (Phase 0: replaces "show password") ─────────────────────
+// Passwords are stored only as hashes and can never be displayed. A reset creates a random
+// temporary password that is shown ONCE here; closing the dialog forgets it.
+function ResetPasswordButton({ user }) {
+  const [busy, setBusy] = useState(false);
+  const [temp, setTemp] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [linkNote, setLinkNote] = useState('');
+
+  const doReset = async () => {
+    const who = user.username || user.email || user.id;
+    if (!window.confirm(`Reset the password for "${who}"?\n\nTheir current password will stop working immediately. You will see a temporary password once, to give to them.`)) return;
+    setBusy(true);
+    try {
+      const res = await api.superadminResetPassword(user.id);
+      setTemp(res.temporary_password || '');
+      setLinkNote(res.set_link_emailed ? 'A set-password link (valid 24 hours) was emailed to them, so they can also choose their password from the email.' : 'No link email was sent (no email address, or email is not set up): give them the temporary password yourself.');
+      setCopied(false);
+    } catch (e) {
+      alert(e.message || 'Password reset failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const close = () => { setTemp(''); setCopied(false); setLinkNote(''); };
+
+  return (
+    <>
+      <button
+        type="button"
+        className="btn btn-sm px-2 py-1 rounded-2 d-inline-flex align-items-center gap-1"
+        style={{ background: '#fff7ed', color: '#c2410c', border: '1px solid #fed7aa', fontSize: '0.72rem', fontWeight: 700 }}
+        onClick={doReset}
+        disabled={busy}
+        title="Create a new temporary password for this account"
+      >
+        <Key size={12} /> {busy ? 'Resetting…' : 'Reset password'}
+      </button>
+      {temp && (
+        <Modal title={`Temporary password — ${user.username || user.email || user.id}`} onClose={close}>
+          <p className="small mb-2" style={{ color: '#475569' }}>
+            Give this temporary password to the account holder now. <b>It will not be shown again</b> — if it is lost, reset again.
+            They must choose their own password at their first sign-in (staff, vendor and partner accounts).
+          </p>
+          {linkNote && <p className="small mb-2" style={{ color: '#475569' }} data-testid="reset-link-note">{linkNote}</p>}
+          <div className="d-flex align-items-center gap-2 p-2 rounded-3 mb-3" style={{ background: '#f8fafc', border: '1px dashed #cbd5e1' }}>
+            <span className="font-monospace fw-bold flex-grow-1" style={{ fontSize: '1rem', color: '#0f172a', userSelect: 'all' }}>{temp}</span>
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1"
+              onClick={() => { try { navigator.clipboard.writeText(temp); setCopied(true); } catch (e) {} }}
+            >
+              {copied ? <Check size={13} /> : <FileText size={13} />} {copied ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+          <div className="text-end">
+            <button type="button" className="btn btn-sm px-4 fw-bold text-white" style={{ background: '#0D1B2E' }} onClick={close}>Done</button>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+
 function Modal({ title, onClose, children, size = '480px' }) {
   return (
     <div
@@ -334,15 +399,12 @@ function AddAdminModal({ show, onClose, onAddUser }) {
       alert('Please fill in all required fields.');
       return;
     }
-    const newPass = form.password;
-    try {
-      const map = JSON.parse(localStorage.getItem('user_passwords') || '{}');
-      if (form.username) map[form.username] = newPass;
-      if (form.email) map[form.email] = newPass;
-      localStorage.setItem('user_passwords', JSON.stringify(map));
-    } catch (err) {}
-
-    onAddUser({ ...form, billing_price: parseInt(form.billing_price, 10) || 0, password: newPass, plain_password: newPass, role: 'admin' });
+    if (String(form.password).length < 8) {
+      alert('Please use a password of at least 8 characters.');
+      return;
+    }
+    // Phase 0: the password goes to the server once (stored there as a hash only) and is never kept here.
+    onAddUser({ ...form, billing_price: parseInt(form.billing_price, 10) || 0, password: form.password, role: 'admin' });
     onClose();
   };
 
@@ -418,22 +480,12 @@ function EditAdminModal({ editing, onClose, onUpdateUser }) {
 
   useEffect(() => {
     if (editing) {
-      const userPassMap = JSON.parse(localStorage.getItem('user_passwords') || '{}');
-      const storedPass = userPassMap[editing.id] || userPassMap[editing.username] || userPassMap[editing.email];
-      let defaultEditPass = 'Admin@Goa2026';
-      if (editing.username === 'superadmin') defaultEditPass = 'superadmin';
-      else if (editing.username === 'goa_operations') defaultEditPass = 'Ops@Goa2026';
-      else if (editing.username) defaultEditPass = `${editing.username}@2026`;
-
-      const displayPass = (storedPass && storedPass !== 'admin@2026')
-        ? storedPass
-        : (editing.plain_password && editing.plain_password !== 'admin@2026' ? editing.plain_password : defaultEditPass);
+      // Phase 0: the current password is never shown. The field starts empty; typing a new one changes it.
       setEditForm({
         username: editing.username || '',
         email: editing.email || '',
         role: editing.role || 'admin',
-        password: displayPass,
-        plain_password: displayPass,
+        password: '',
         billing_price: editing.billing_price || 0,
         status: editing.status || 'active'
       });
@@ -448,19 +500,15 @@ function EditAdminModal({ editing, onClose, onUpdateUser }) {
     // Only a newly typed password changes it; an empty field keeps the current password
     // (the server ignores an empty password). Never fall back to a shared default.
     const updatedPass = editForm.password || '';
-    if (updatedPass) try {
-      const map = JSON.parse(localStorage.getItem('user_passwords') || '{}');
-      if (editing.id) map[editing.id] = updatedPass;
-      if (editing.username) map[editing.username] = updatedPass;
-      if (editing.email) map[editing.email] = updatedPass;
-      localStorage.setItem('user_passwords', JSON.stringify(map));
-    } catch (err) {}
-
+    if (updatedPass && updatedPass.length < 8) {
+      alert('A new password must have at least 8 characters (or leave the field empty to keep the current one).');
+      return;
+    }
+    const { plain_password, password, ...rest } = editing; // eslint-disable-line no-unused-vars
     onUpdateUser({
-      ...editing,
+      ...rest,
       ...editForm,
-      password: updatedPass,
-      plain_password: updatedPass || editing.plain_password || ''
+      password: updatedPass
     });
     onClose();
   };
@@ -473,7 +521,7 @@ function EditAdminModal({ editing, onClose, onUpdateUser }) {
         
         <div className="mb-3">
           <label className="form-label fw-bold" style={{ fontSize: '0.78rem', color: '#475569' }}>
-            Password
+            New password (optional)
           </label>
           <div className="position-relative">
             <input
@@ -482,7 +530,8 @@ function EditAdminModal({ editing, onClose, onUpdateUser }) {
               style={{ fontSize: '0.85rem', borderRadius: '8px', paddingRight: '38px' }}
               value={editForm.password || ''}
               onChange={e => setEditForm(prev => ({ ...prev, password: e.target.value }))}
-              placeholder="Enter password"
+              placeholder="Leave empty to keep the current password"
+              autoComplete="new-password"
             />
             <button
               type="button"
@@ -518,7 +567,6 @@ function AdminManagementTab({ usersList = [], onAddUser, onUpdateUser, onDeleteU
   const [search, setSearch] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [editing, setEditing] = useState(null);
-  const [visiblePassMap, setVisiblePassMap] = useState({});
 
   const admins = usersList.filter(u => {
     const role = String(u.role || '').toLowerCase().trim();
@@ -559,36 +607,13 @@ function AdminManagementTab({ usersList = [], onAddUser, onUpdateUser, onDeleteU
 
       <DataTable headers={['#', 'Username', 'Email Address', 'Password', 'Role', 'Status', 'Monthly Billing', 'Actions']} empty={admins.length === 0 ? 'No administrator accounts found' : null}>
         {admins.map((u, i) => {
-          const userPassMap = JSON.parse(localStorage.getItem('user_passwords') || '{}');
-          const storedPass = userPassMap[u.id] || userPassMap[u.username] || userPassMap[u.email];
-          let defaultAdminPass = 'Admin@Goa2026';
-          if (u.username === 'superadmin') defaultAdminPass = 'superadmin';
-          else if (u.username === 'goa_operations') defaultAdminPass = 'Ops@Goa2026';
-          else if (u.username) defaultAdminPass = `${u.username}@2026`;
-
-          const displayPass = (storedPass && storedPass !== 'admin@2026')
-            ? storedPass
-            : (u.plain_password && u.plain_password !== 'admin@2026' ? u.plain_password : defaultAdminPass);
           return (
             <tr key={u.id}>
               <td className="px-3 py-2 text-muted" style={{ fontSize: '0.75rem' }}>{i + 1}</td>
               <td className="px-3 py-2 fw-bold" style={{ color: '#0D1B2E' }}>{u.username}</td>
               <td className="px-3 py-2" style={{ color: '#475569' }}>{u.email}</td>
               <td className="px-3 py-2">
-                <div className="d-flex align-items-center gap-1.5">
-                  <span className="font-monospace fw-bold" style={{ fontSize: '0.78rem', color: visiblePassMap[u.id] ? '#FF6333' : '#0f172a' }}>
-                    {visiblePassMap[u.id] ? displayPass : '••••••••'}
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-sm p-0 text-muted border-0 ms-1"
-                    style={{ background: 'transparent' }}
-                    onClick={() => setVisiblePassMap(prev => ({ ...prev, [u.id]: !prev[u.id] }))}
-                    title={visiblePassMap[u.id] ? "Hide password" : "Show password"}
-                  >
-                    {visiblePassMap[u.id] ? <EyeOff size={13} /> : <Eye size={13} />}
-                  </button>
-                </div>
+                <ResetPasswordButton user={u} />
               </td>
               <td className="px-3 py-2"><StatusBadge status={u.role} /></td>
               <td className="px-3 py-2"><StatusBadge status={u.status || 'active'} /></td>
@@ -647,7 +672,6 @@ function AdminManagementTab({ usersList = [], onAddUser, onUpdateUser, onDeleteU
 function UserManagementTab({ usersList = [] }) {
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
-  const [visibleUserPassMap, setVisibleUserPassMap] = useState({});
   const roles = ['all', 'superadmin', 'admin', 'hotel_vendor', 'vendor', 'customer'];
   
   const filtered = usersList.filter(u => {
@@ -685,24 +709,8 @@ function UserManagementTab({ usersList = [] }) {
       </div>
       <DataTable headers={['#', 'Username', 'Email Address', 'Password', 'Role', 'Account Status', 'KYC Status']} empty={filtered.length === 0 ? 'No users found' : null}>
         {filtered.map((u, i) => {
-          const userPassMap = JSON.parse(localStorage.getItem('user_passwords') || '{}');
-          const storedPass = userPassMap[u.id] || userPassMap[u.username] || userPassMap[u.email];
-          const isCustomer = u.role === 'customer';
-
-          let defaultUserPass = `${u.username || 'User'}@2026`;
-          if (u.username === 'superadmin') defaultUserPass = 'superadmin';
-          else if (u.username === 'admin') defaultUserPass = 'Admin@Goa2026';
-          else if (u.username === 'goa_operations') defaultUserPass = 'Ops@Goa2026';
-          else if (u.role === 'hotel_vendor') defaultUserPass = 'Hotel@Goa2026';
-          else if (u.role === 'flight_vendor') defaultUserPass = 'Flight@Goa2026';
-          else if (u.role === 'vendor') defaultUserPass = 'Vendor@Fleet26';
-          else if (u.role === 'b2b') defaultUserPass = `Partner@${String(u.username || u.id || '').slice(-4)}`;
-
-          const displayPass = isCustomer
-            ? ((storedPass && storedPass !== 'admin@2026' && storedPass !== 'Pass@123') ? storedPass : (u.plain_password && u.plain_password !== 'admin@2026' ? u.plain_password : 'OTP Login'))
-            : ((storedPass && storedPass !== 'admin@2026') ? storedPass : (u.plain_password && u.plain_password !== 'admin@2026' ? u.plain_password : defaultUserPass));
-
-          const isOtpAuth = isCustomer && (displayPass === 'OTP Login' || displayPass === 'OTP-Auth');
+          // Phase 0: customers sign in with phone OTP; every other account gets "Reset password".
+          const isOtpAuth = u.role === 'customer';
 
           return (
             <tr key={u.id}>
@@ -715,20 +723,7 @@ function UserManagementTab({ usersList = [] }) {
                     📱 Phone / OTP Login
                   </span>
                 ) : (
-                  <div className="d-flex align-items-center gap-1.5">
-                    <span className="font-monospace fw-bold" style={{ fontSize: '0.78rem', color: visibleUserPassMap[u.id] ? '#FF6333' : '#0f172a' }}>
-                      {visibleUserPassMap[u.id] ? displayPass : '••••••••'}
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-sm p-0 text-muted border-0 ms-1"
-                      style={{ background: 'transparent' }}
-                      onClick={() => setVisibleUserPassMap(prev => ({ ...prev, [u.id]: !prev[u.id] }))}
-                      title={visibleUserPassMap[u.id] ? "Hide password" : "Show password"}
-                    >
-                      {visibleUserPassMap[u.id] ? <EyeOff size={13} /> : <Eye size={13} />}
-                    </button>
-                  </div>
+                  <ResetPasswordButton user={u} />
                 )}
               </td>
               <td className="px-3 py-2">{renderRoleBadge(u.role)}</td>
@@ -2964,7 +2959,7 @@ function CommissionTab({ vendors = [] }) {
   const saveGlobal = async (vendorType) => {
     setSaving(true);
     try {
-      const r = await fetch(api.API_BASE, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'save_commission_rule', vendor_type: vendorType, vendor_id: 'all', ...globalRates[vendorType] }) });
+      const r = await api.apiFetch(api.API_BASE, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'save_commission_rule', vendor_type: vendorType, vendor_id: 'all', ...globalRates[vendorType] }) });
       const d = await r.json();
       setMsg(d.message || 'Global commission saved!');
       setTimeout(() => setMsg(''), 3000);
@@ -2977,7 +2972,7 @@ function CommissionTab({ vendors = [] }) {
     e.preventDefault();
     setSaving(true);
     try {
-      const r = await fetch(api.API_BASE, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'save_commission_rule', ...overrideForm }) });
+      const r = await api.apiFetch(api.API_BASE, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'save_commission_rule', ...overrideForm }) });
       const d = await r.json();
       setMsg(d.message || 'Override saved!');
       setTimeout(() => setMsg(''), 3000);
@@ -2989,7 +2984,7 @@ function CommissionTab({ vendors = [] }) {
 
   const deleteOverride = async (id) => {
     if (!window.confirm('Remove this vendor commission override?')) return;
-    await fetch(api.API_BASE, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'delete_commission_rule', id }) });
+    await api.apiFetch(api.API_BASE, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'delete_commission_rule', id }) });
     load();
   };
 
@@ -3212,7 +3207,7 @@ function GlobalSettingsTab({ currentUser }) {
   }, []);
 
   const handleSave = () => {
-    fetch(api.API_BASE, {
+    api.apiFetch(api.API_BASE, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'update_global_settings', ...settings })

@@ -512,7 +512,7 @@ export default function AdminCustomerManagement({ usersList = [], bookings = [],
         phone: newUser.phone.trim(),
         city: newUser.city.trim() || 'Goa',
         role: newUser.role,
-        password: newUser.password.trim() || 'Pass@123',
+        password: newUser.password.trim(), // no shared default (Phase 0): blank = random, use Reset password later
         status: newUser.status
       };
       const res = await api.addUser(payload);
@@ -2326,7 +2326,7 @@ export default function AdminCustomerManagement({ usersList = [], bookings = [],
                       <input
                         type="password"
                         className="form-control form-control-sm text-xs"
-                        placeholder="Pass@123"
+                        placeholder="Set a password (customers can leave blank: OTP login)"
                         value={newUser.password}
                         onChange={e => setNewUser({ ...newUser, password: e.target.value })}
                       />

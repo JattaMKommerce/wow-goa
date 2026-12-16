@@ -36,6 +36,12 @@ Thumbs.db
 .vscode/
 .idea/
 
+# Hannah's voice cache + rate-limit files (made by backend/hannah.php; never in git)
+.hannah-cache/
+**/.hannah-cache/
+# Hannah's AI key file must never be in the project (it lives in the cPanel home folder)
+hannah-secrets.php
+
 # Scratch debug scripts
 scratch/
 
@@ -52,3 +58,23 @@ backend/*.sqlite-wal
 # Deploys already skip backend/uploads; the live site keeps its own files.
 backend/uploads/
 backend/backend/uploads/
+
+# --- Phase 0 security: never commit databases, database copies or data dumps ---
+# (the files stay on disk; they are only no longer tracked by Git)
+*.sqlite
+*.sqlite3
+*.sqlite.*
+*.db
+!Thumbs.db
+backend/backups/
+backend/tripgalileo_mysql.sql
+archive_scratch/*.sql
+!archive_scratch/setup_crm.sql
+*.sql.gz
+*.dump
+# keep schema migrations tracked
+!backend/migrations/*.sql
+
+# Temporary browser profiles from local testing (may hold cookies / logins): never in git.
+.tmp_chrome_verify/
+.tmp_chrome*/

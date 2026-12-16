@@ -25,13 +25,11 @@ const GOA_LOCATIONS = [
   'Hotel / Resort Doorstep Delivery'
 ];
 
-const FLIGHT_ORIGINS = [
-  'Mumbai (BOM)', 'New Delhi (DEL)', 'Bengaluru (BLR)', 
-  'Hyderabad (HYD)', 'Chennai (MAA)', 'Pune (PNQ)', 
-  'Ahmedabad (AMD)', 'Kolkata (CCU)'
-];
+// Part 2B pre-fix: a flight inside Craft My Trip is a typed-in estimate the server cannot check (Part 1.3 refuses it),
+// so agents are told up front and book flights from the Flights page instead.
+export const CRAFT_FLIGHT_MESSAGE = 'Flights must be booked from the Flights page. Craft My Trip can include hotels, cars and activities.';
 
-export default function B2BCraftMyTripFlow({ partner, activeMode, onBookingSuccess, onNavigateToBookings }) {
+export default function B2BCraftMyTripFlow({ partner, activeMode, onBookingSuccess, onNavigateToBookings, onOpenFlights }) {
   const mode = activeMode || (partner?.allow_commission ? 'COMMISSION' : 'NON_COMMISSION');
   const commRate = parseFloat(partner?.default_commission_rate || 10.00);
   const netDiscountRate = parseFloat(partner?.default_net_discount_rate || 10.00);
@@ -97,11 +95,6 @@ export default function B2BCraftMyTripFlow({ partner, activeMode, onBookingSucce
   const [activityFilter, setActivityFilter] = useState('all');
 
   // Step 4: Flight Selection
-  const [includeFlight, setIncludeFlight] = useState(false);
-  const [flightOrigin, setFlightOrigin] = useState(FLIGHT_ORIGINS[0]);
-  const [flightAirline, setFlightAirline] = useState('IndiGo Premium');
-  const [flightClass, setFlightClass] = useState('Economy');
-  const [flightPricePerPerson, setFlightPricePerPerson] = useState(4800);
 
   // Step 5: Guest Details & Booking State
   const [guestDetails, setGuestDetails] = useState({
@@ -156,16 +149,11 @@ export default function B2BCraftMyTripFlow({ partner, activeMode, onBookingSucce
     return Math.round(pricePerNight * nights * hotelRooms);
   }, [skipHotel, selectedHotel, nights, hotelRooms]);
 
-  const flightCost = useMemo(() => {
-    if (!includeFlight) return 0;
-    return Math.round(flightPricePerPerson * memberCount);
-  }, [includeFlight, flightPricePerPerson, memberCount]);
-
   const activitiesCost = useMemo(() => {
     return (selectedActivities || []).reduce((sum, act) => sum + (parseFloat(act.price) || 0) * memberCount, 0);
   }, [selectedActivities, memberCount]);
 
-  const retailSellingPrice = vehicleCost + hotelCost + flightCost + activitiesCost;
+  const retailSellingPrice = vehicleCost + hotelCost + activitiesCost;
 
   const financialSnapshot = useMemo(() => {
     if (mode === 'COMMISSION') {
@@ -202,7 +190,7 @@ export default function B2BCraftMyTripFlow({ partner, activeMode, onBookingSucce
       return;
     }
     if (retailSellingPrice <= 0) {
-      setBookingError('Please select at least one service (Vehicle, Hotel, Sightseeing/Activity, or Flight) to craft your trip.');
+      setBookingError('Please select at least one service (vehicle, hotel or activity) to craft your trip.');
       return;
     }
 
@@ -213,8 +201,7 @@ export default function B2BCraftMyTripFlow({ partner, activeMode, onBookingSucce
     const tripTitle = [
       selectedVehicle ? selectedVehicle.name : null,
       selectedHotel ? selectedHotel.name : null,
-      actSummary.length > 0 ? `${actSummary.length} Experiences (${actSummary.slice(0, 2).join(', ')})` : null,
-      includeFlight ? `${flightAirline} (${flightOrigin} → GOA)` : null
+      actSummary.length > 0 ? `${actSummary.length} Experiences (${actSummary.slice(0, 2).join(', ')})` : null
     ].filter(Boolean).join(' + ') || 'Bespoke Goa Holiday Package';
 
     const payload = {
@@ -261,7 +248,6 @@ export default function B2BCraftMyTripFlow({ partner, activeMode, onBookingSucce
           nights: nights
         } : null,
         activities: (selectedActivities || []).map(a => ({ id: a.id, name: a.title || a.name, type: a.type, price: a.price })),
-        flight: includeFlight ? { airline: flightAirline, origin: flightOrigin, cost: flightCost, pax: memberCount } : null,
         pax: memberCount,
         duration: `${nights}N / ${days}D`
       }
@@ -368,12 +354,6 @@ export default function B2BCraftMyTripFlow({ partner, activeMode, onBookingSucce
               <span className="fw-semibold text-dark text-xs">{selectedActivities.map(a => a.title || a.name).join(', ')}</span>
             </div>
           )}
-          {includeFlight && (
-            <div className="d-flex justify-content-between align-items-center mb-2">
-              <span className="text-muted text-xs">✈️ Flight:</span>
-              <span className="fw-semibold text-dark text-xs">{flightAirline} ({flightOrigin} → GOA)</span>
-            </div>
-          )}
           <hr className="my-2" />
           <div className="d-flex justify-content-between align-items-center text-sm fw-bold">
             <span className="text-dark">Amount Debited from Wallet:</span>
@@ -430,7 +410,6 @@ export default function B2BCraftMyTripFlow({ partner, activeMode, onBookingSucce
               setSelectedVehicle(null);
               setSelectedHotel(null);
               setSelectedActivities([]);
-              setIncludeFlight(false);
               setGuestDetails({ name: '', phone: '', email: '', special_requests: '', payment_method: 'Prepaid Agent Wallet' });
             }}
           >
@@ -457,8 +436,13 @@ export default function B2BCraftMyTripFlow({ partner, activeMode, onBookingSucce
             </div>
             <h4 className="fw-black text-dark font-heading mb-1">Craft My Trip (Custom Itinerary Builder)</h4>
             <p className="text-muted text-xs mb-0">
-              Build custom packages for your agency guests by combining verified vehicles, resort stays, sightseeing & activities, and flights into one single B2B booking.
+              Build custom packages for your agency guests by combining verified vehicles, resort stays, sightseeing & activities into one single B2B booking.
             </p>
+            <div className="alert alert-info py-2 px-3 mt-2 mb-0 text-xs d-flex align-items-center gap-2 flex-wrap" role="note" data-testid="craft-flight-note">
+              <Plane size={14} className="flex-shrink-0" />
+              <span>{CRAFT_FLIGHT_MESSAGE}</span>
+              {onOpenFlights && <button type="button" className="btn btn-link btn-sm p-0 text-xs fw-bold" onClick={onOpenFlights}>Open Flights</button>}
+            </div>
           </div>
 
           {/* Quick Dates & Guests Bar */}
@@ -493,7 +477,7 @@ export default function B2BCraftMyTripFlow({ partner, activeMode, onBookingSucce
             { num: 1, label: '1. Choose Ride', icon: Car, active: step === 1, done: step > 1, summary: selectedVehicle ? selectedVehicle.name : (vehicleTab === 'skip' ? 'No Ride' : 'Pending') },
             { num: 2, label: '2. Pick Resort', icon: Hotel, active: step === 2, done: step > 2, summary: selectedHotel ? selectedHotel.name : (skipHotel ? 'No Stay' : 'Pending') },
             { num: 3, label: '3. Experiences', icon: Sparkles, active: step === 3, done: step > 3, summary: selectedActivities.length > 0 ? `${selectedActivities.length} Added` : 'None' },
-            { num: 4, label: '4. Add Flight', icon: Plane, active: step === 4, done: step > 4, summary: includeFlight ? `${flightAirline}` : 'No Flight' },
+            { num: 4, label: '4. Flights', icon: Plane, active: step === 4, done: step > 4, summary: 'Flights page' },
             { num: 5, label: '5. Guest & Confirm', icon: ShieldCheck, active: step === 5, done: false, summary: `₹${financialSnapshot.netPayable.toLocaleString()} Net` }
           ].map((s) => {
             const Icon = s.icon;
@@ -1229,116 +1213,35 @@ export default function B2BCraftMyTripFlow({ partner, activeMode, onBookingSucce
 
       {/* ─── STEP 4: OPTIONAL FLIGHT ─────────────────────────────────────────── */}
       {step === 4 && (
-        <div className="card border-0 shadow-sm rounded-4 p-4 bg-white mb-4 animate-fade-in">
-          <div className="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom flex-wrap gap-2">
-            <div>
-              <h5 className="fw-bold mb-0 text-dark font-heading d-flex align-items-center gap-2">
-                <Plane size={18} className="text-primary" /> Step 4: Optional Flights Addition
-              </h5>
-              <p className="text-muted text-xs mb-0">Add domestic / international flights for your guest or skip if self-arranged.</p>
-            </div>
-
-            <div className="form-check form-switch cursor-pointer">
-              <input 
-                className="form-check-input cursor-pointer" 
-                type="checkbox" 
-                role="switch" 
-                id="flightSwitch"
-                checked={includeFlight}
-                onChange={e => setIncludeFlight(e.target.checked)}
-              />
-              <label className="form-check-label text-xs fw-bold text-dark cursor-pointer ms-1" htmlFor="flightSwitch">
-                {includeFlight ? '✈️ Flights Included' : 'Flights Optional'}
-              </label>
-            </div>
+        <div className="card border-0 shadow-sm rounded-4 p-4 bg-white mb-4 animate-fade-in" data-testid="craft-step-flights">
+          <div className="mb-3 pb-2 border-bottom">
+            <h5 className="fw-bold mb-0 text-dark font-heading d-flex align-items-center gap-2">
+              <Plane size={18} className="text-primary" /> Step 4: Flights
+            </h5>
           </div>
-
-          {!includeFlight ? (
-            <div className="p-4 rounded-4 bg-light text-center my-3 border">
-              <Plane size={32} className="text-muted mb-2 mx-auto" />
-              <h6 className="fw-bold text-dark">No Flights Added</h6>
-              <p className="text-muted text-xs mb-3">Guest will arrange their own flights to Goa. Only ground services will be booked.</p>
-              <button 
-                type="button" 
-                className="btn btn-primary rounded-pill px-4 py-2 text-xs fw-bold"
-                onClick={() => setStep(5)}
-              >
+          <div className="p-4 rounded-4 bg-light text-center my-3 border">
+            <Plane size={32} className="text-muted mb-2 mx-auto" />
+            <h6 className="fw-bold text-dark" data-testid="craft-flight-message">{CRAFT_FLIGHT_MESSAGE}</h6>
+            <p className="text-muted text-xs mb-3">This trip will be booked without a flight. Book the guest's flight separately from the Flights page.</p>
+            <div className="d-flex justify-content-center gap-2 flex-wrap">
+              {onOpenFlights && (
+                <button type="button" className="btn btn-outline-primary rounded-pill px-4 py-2 text-xs fw-bold" onClick={onOpenFlights} data-testid="craft-open-flights">
+                  Open Flights page
+                </button>
+              )}
+              <button type="button" className="btn btn-primary rounded-pill px-4 py-2 text-xs fw-bold" onClick={() => setStep(5)}>
                 Continue to Final Confirmation →
               </button>
             </div>
-          ) : (
-            <div className="p-3 bg-light rounded-4 border mb-3">
-              <div className="row g-3">
-                <div className="col-12 col-md-4">
-                  <label className="form-label text-xxs fw-bold text-muted mb-1">Departure City</label>
-                  <select 
-                    className="form-select form-select-sm text-xs"
-                    value={flightOrigin}
-                    onChange={e => setFlightOrigin(e.target.value)}
-                  >
-                    {FLIGHT_ORIGINS.map(o => <option key={o} value={o}>{o}</option>)}
-                  </select>
-                </div>
-                <div className="col-12 col-md-4">
-                  <label className="form-label text-xxs fw-bold text-muted mb-1">Preferred Airline</label>
-                  <select 
-                    className="form-select form-select-sm text-xs"
-                    value={flightAirline}
-                    onChange={e => setFlightAirline(e.target.value)}
-                  >
-                    <option value="IndiGo Premium">IndiGo Premium</option>
-                    <option value="Air India">Air India</option>
-                    <option value="Vistara">Vistara</option>
-                    <option value="Akasa Air">Akasa Air</option>
-                  </select>
-                </div>
-                <div className="col-12 col-md-4">
-                  <label className="form-label text-xxs fw-bold text-muted mb-1">Cabin Class</label>
-                  <select 
-                    className="form-select form-select-sm text-xs"
-                    value={flightClass}
-                    onChange={e => setFlightClass(e.target.value)}
-                  >
-                    <option value="Economy">Economy Class</option>
-                    <option value="Premium Economy">Premium Economy</option>
-                    <option value="Business">Business Class</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="mt-3 p-3 bg-white rounded-3 border d-flex align-items-center justify-content-between flex-wrap gap-2">
-                <div>
-                  <span className="badge bg-primary bg-opacity-10 text-primary text-3xs fw-bold px-2 py-0.5 rounded-pill mb-1">
-                    RETURN AIRFARE INCLUDED
-                  </span>
-                  <div className="fw-bold text-dark text-xs">{flightAirline} • {flightOrigin} ⇄ GOA</div>
-                  <div className="text-3xs text-muted">{memberCount} Passenger(s) • Standard Luggage Included</div>
-                </div>
-                <div className="text-end">
-                  <div className="text-xs text-muted">₹{flightPricePerPerson.toLocaleString()} / person</div>
-                  <div className="text-sm fw-black text-dark font-monospace">₹{flightCost.toLocaleString()} Total</div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className="d-flex justify-content-between align-items-center mt-4 pt-3 border-top">
+          </div>
+          <div className="d-flex justify-content-start mt-4 pt-3 border-top">
             <button type="button" className="btn btn-outline-secondary rounded-pill px-3 py-1.5 text-xs" onClick={() => setStep(3)}>
               ← Back to Experiences
-            </button>
-            <button 
-              type="button" 
-              className="btn btn-primary rounded-pill px-4 py-2 text-xs fw-bold d-flex align-items-center gap-1"
-              onClick={() => setStep(5)}
-            >
-              <span>Review & Confirm B2B Reservation</span>
-              <ArrowRight size={14} />
             </button>
           </div>
         </div>
       )}
 
-      {/* ─── STEP 5: GUEST DETAILS & CONFIRMATION ────────────────────────────── */}
       {step === 5 && (
         <form onSubmit={handleConfirmB2BBooking} className="animate-fade-in">
           <div className="row g-4 mb-4">
@@ -1555,11 +1458,11 @@ export default function B2BCraftMyTripFlow({ partner, activeMode, onBookingSucce
                       <div className="d-flex align-items-center gap-2">
                         <Plane size={16} className="text-primary flex-shrink-0" />
                         <div>
-                          <div className="fw-bold text-dark text-xs">{includeFlight ? `${flightAirline} Flight` : 'No Flight Included'}</div>
-                          <div className="text-3xs text-muted">{includeFlight ? `${flightOrigin} ⇄ GOA • ${memberCount} pax` : 'Skipped'}</div>
+                          <div className="fw-bold text-dark text-xs">No flight in this trip</div>
+                          <div className="text-3xs text-muted">Book flights from the Flights page</div>
                         </div>
                       </div>
-                      <span className="text-xs fw-bold text-dark">₹{flightCost.toLocaleString()}</span>
+                      <span className="text-xs fw-bold text-dark">₹0</span>
                     </div>
                   </div>
 

@@ -188,19 +188,30 @@ export const DEFAULT_CONFIG = {
 };
 
 // ─── CONTEXT ─────────────────────────────────────────────────────────────────
-const SiteConfigContext = createContext();
+const DEFAULT_SITE_CONTEXT = {
+  siteConfig: DEFAULT_CONFIG,
+  liveConfig: DEFAULT_CONFIG
+};
+
+// Reuse one context identity across Vite HMR updates so Provider and Consumers
+// never split across module timestamps (`?t=...`), and always fall back safely.
+const SITE_CONFIG_CTX_KEY = '__WOWGOA_SITE_CONFIG_CONTEXT__';
+const SiteConfigContext =
+  (typeof globalThis !== 'undefined' && globalThis[SITE_CONFIG_CTX_KEY]) ||
+  createContext(DEFAULT_SITE_CONTEXT);
+
+if (typeof globalThis !== 'undefined' && !globalThis[SITE_CONFIG_CTX_KEY]) {
+  globalThis[SITE_CONFIG_CTX_KEY] = SiteConfigContext;
+}
 
 export function SiteConfigProvider({ children }) {
   return (
-    <SiteConfigContext.Provider value={{
-      siteConfig: DEFAULT_CONFIG,
-      liveConfig: DEFAULT_CONFIG
-    }}>
+    <SiteConfigContext.Provider value={DEFAULT_SITE_CONTEXT}>
       {children}
     </SiteConfigContext.Provider>
   );
 }
 
 export function useSiteConfig() {
-  return useContext(SiteConfigContext);
+  return useContext(SiteConfigContext) || DEFAULT_SITE_CONTEXT;
 }

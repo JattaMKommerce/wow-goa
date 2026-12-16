@@ -1,4 +1,11 @@
 <?php
+// Phase 0 safety: this script imports SQL and seeds accounts with known passwords. It may only be
+// run from the command line on a developer machine, never through a web request.
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('Forbidden: run from the command line only.');
+}
+
 error_reporting(E_ALL);
 ini_set('display_errors', 1);
 

@@ -2,6 +2,16 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Plane, Calendar, MapPin, ChevronRight, Check, Clock, AlertTriangle } from 'lucide-react';
 import * as api from '../../services/api';
 import { getFlightDefaultImage } from '../../utils/bookingImageHelper';
+import LiteApiFlightsSection from '../../components/liteapi/LiteApiFlightsSection';
+
+// "2h 30m", "1h 00m", "59m", "3h" → { h, m }. Missing/unreadable → 2h 30m (the old default).
+function parseFlightDuration(d) {
+  const s = String(d || '');
+  const h = s.match(/(\d+)\s*h/i);
+  const m = s.match(/(\d+)\s*m/i);
+  if (!h && !m) return { h: 2, m: 30 };
+  return { h: h ? parseInt(h[1], 10) : 0, m: m ? parseInt(m[1], 10) : 0 };
+}
 
 export default function FlightsPage({
   searchQuery,
@@ -247,7 +257,10 @@ export default function FlightsPage({
     offers.sort((a, b) => {
       if (sortOption === 'price_asc') return parseFloat(a.price) - parseFloat(b.price);
       if (sortOption === 'price_desc') return parseFloat(b.price) - parseFloat(a.price);
-      if (sortOption === 'duration') return parseInt(a.duration?.split('h')[0] || '2') - parseInt(b.duration?.split('h')[0] || '2');
+      if (sortOption === 'duration') {
+        const da = parseFlightDuration(a.duration), db = parseFlightDuration(b.duration);
+        return (da.h * 60 + da.m) - (db.h * 60 + db.m);
+      }
       if (sortOption === 'earliest') return (a.departure || '').localeCompare(b.departure || '');
       return 0;
     });
@@ -360,8 +373,7 @@ export default function FlightsPage({
                   const price = parseFloat(offer.price).toLocaleString(undefined, { maximumFractionDigits: 0 });
                   const currency = '₹';
 
-                  const durationHours = offer.duration ? parseInt(offer.duration.split('h')[0]) : 2;
-                  const durationMins = offer.duration ? parseInt(offer.duration.split('h')[1]?.replace('m', '')) : 30;
+                  const { h: durationHours, m: durationMins } = parseFlightDuration(offer.duration);
 
                   const handleFlightAction = () => {
                     const fromIata = offer.departure?.iata || offer.from || (pickupLoc ? pickupLoc.split(' - ')[0].trim() : 'DEL');
@@ -471,6 +483,9 @@ export default function FlightsPage({
           </div>
         </div>
       </div>
+
+      {/* Live flights from Nuitee (only when backend/.env has LITEAPI_KEY) */}
+      <LiteApiFlightsSection pickupLoc={pickupLoc} dropLoc={dropLoc} pickupDate={pickupDate} flightAdults={flightAdults} flightClass={flightClass} />
     </div>
   );
 }

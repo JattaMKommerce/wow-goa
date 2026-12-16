@@ -7,26 +7,58 @@ import {
 import { lockScroll, unlockScroll } from '../utils/scrollLock';
 import ForgotPasswordModal from './ForgotPasswordModal';
 
-// ── TESTING ONLY: quick-login panel. REMOVE BEFORE PUBLIC LAUNCH. ─────────────────
-// Quick Access Demo Accounts — available on both local and live site
+// ── Quick Access demo accounts: LOCAL DEVELOPMENT ONLY (Phase 0 security). ─────────
+// Shown only when running `npm run dev`; never in the live build. No passwords are kept in the code.
+// Optional: put the passwords in the local file frontend/.env.development.local (git ignores *.local,
+// and a live build never reads .development files), one line, as JSON:
+//   VITE_DEMO_LOGINS=[{"key":"superadmin","user":"superadmin@gmail.com","pass":"..."},{"key":"sales_head","user":"...","pass":"..."}]
+// "key" matches an entry below (or give "label" to add a new one); a button then fills username AND password.
 const WG_DEMO_LOGINS = [
-  { label: 'Superadmin (Full Access)', user: 'superadmin@gmail.com', pass: 'superadmin123' },
-  { label: 'Admin (Operators)', user: 'admin@gmail.com', pass: 'admin@2026' },
-  { label: 'Vehicle Vendor (Fleet Listings)', user: 'vendor@tripgalileo.com', pass: 'Vendor@Goa2026' },
-  { label: 'Hotel Vendor (Hotel PMS)', user: 'hotel_vendor@tripgalileo.com', pass: 'Hotel@Goa2026' },
-  { label: 'Flight Vendor (Flight PMS)', user: 'flight_vendor@tripgalileo.com', pass: 'Flight@Goa2026' },
-  { label: '🧭 Activities & Sightseeing Vendor', user: 'activity_vendor@tripgalileo.com', pass: 'Activity@Goa2026' },
-  { label: '🛡️ Sub-Admin Portal (Account: aaaa)', user: 'aaaa', pass: 'aaaa@2004' },
-  { label: '🛡️ Sub-Admin Portal (Lead Operations)', user: 'subadmin@tripgalileo.com', pass: 'admin@2026' },
-  { label: '💼 B2B Portal (Travel Partner Agency)', user: 'partner_a@agency.com', pass: 'Partner@Goa2026' },
-  { label: '🚗 Driver Portal (WOW GOA Fleet)', user: 'driver@gmail.com', pass: 'Driver@2004' },
+  { key: 'superadmin', label: 'Superadmin (Full Access)', user: 'superadmin@gmail.com' },
+  { key: 'admin', label: 'Admin (Operators)', user: 'admin@gmail.com' },
+  { key: 'vendor', label: 'Vehicle Vendor (Fleet Listings)', user: 'vendor@tripgalileo.com' },
+  { key: 'hotel_vendor', label: 'Hotel Vendor (Hotel PMS)', user: 'hotel_vendor@tripgalileo.com' },
+  { key: 'flight_vendor', label: 'Flight Vendor (Flight PMS)', user: 'flight_vendor@tripgalileo.com' },
+  { key: 'activity_vendor', label: '🧭 Activities & Sightseeing Vendor', user: 'activity_vendor@tripgalileo.com' },
+  { key: 'subadmin_aaaa', label: '🛡️ Sub-Admin Portal (Account: aaaa)', user: 'aaaa' },
+  { key: 'subadmin', label: '🛡️ Sub-Admin Portal (Lead Operations)', user: 'subadmin@tripgalileo.com' },
+  { key: 'b2b', label: '💼 B2B Portal (Travel Partner Agency)', user: 'partner_a@agency.com' },
+  { key: 'driver', label: '🚗 Driver Portal (WOW GOA Fleet)', user: 'driver@gmail.com' },
+  // Online Sales accounts are made in Super Admin → Online Sales, so their usernames come from the local file
+  { key: 'sales_head', label: '📈 Sales Head (Online Sales portal)', user: '' },
+  { key: 'sales_executive', label: '📞 Sales Executive (Online Sales portal)', user: '' },
 ];
 
 function wgDemoPanelEnabled() {
-  return true;
+  return true; // the drawer also holds the Taxi Dispatch hub link, which stays on the live site
 }
 
-export default function LoginModal({ isOpen, onClose, onLogin }) {
+function wgDemoAccountsEnabled() {
+  return Boolean(import.meta.env.DEV); // demo account buttons: local development only
+}
+
+/** The demo list with any usernames / passwords from the local file merged in (development only). */
+function wgDemoLogins() {
+  if (!import.meta.env.DEV) return [];
+  let local = [];
+  try { local = JSON.parse(import.meta.env.VITE_DEMO_LOGINS || '[]'); } catch (e) { local = []; }
+  const list = WG_DEMO_LOGINS.map((d) => ({ ...d, pass: '' }));
+  (Array.isArray(local) ? local : []).forEach((l) => {
+    if (!l || typeof l !== 'object') return;
+    const k = String(l.key || '').trim();
+    const u = String(l.user || '').trim();
+    const hit = list.find((d) => (k && d.key === k) || (!k && u && d.user.toLowerCase() === u.toLowerCase()));
+    if (hit) { if (u) hit.user = u; hit.pass = String(l.pass || ''); }
+    else if (u) list.push({ key: k || u, label: String(l.label || u), user: u, pass: String(l.pass || '') });
+  });
+  return list;
+}
+
+// onClose runs after a successful sign-in and when the box is closed. onDismiss (optional) runs instead of
+// onClose only when the visitor closes the box themselves (X button, click outside), e.g. to leave a
+// staff page; it must not run after a successful sign-in, or the visitor is sent away from their portal.
+export default function LoginModal({ isOpen, onClose, onLogin, onDismiss }) {
+  const dismiss = onDismiss || onClose;
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
@@ -108,7 +140,7 @@ export default function LoginModal({ isOpen, onClose, onLogin }) {
         overflowY: 'auto',
         overflowX: 'hidden'
       }} 
-      onClick={onClose}
+      onClick={dismiss}
     >
       <div 
         className="login-split-card animate-fade-in-up" 
@@ -200,7 +232,7 @@ export default function LoginModal({ isOpen, onClose, onLogin }) {
         {/* RIGHT COLUMN: LOGIN FORM */}
         <div className="login-right-form" data-scrollable="true">
           {/* Close Button */}
-          <button type="button" className="login-close-btn" onClick={onClose} aria-label="Close">
+          <button type="button" className="login-close-btn" onClick={dismiss} aria-label="Close">
             <X size={18} />
           </button>
 
@@ -321,8 +353,8 @@ export default function LoginModal({ isOpen, onClose, onLogin }) {
                   <span style={{ fontSize: '16px' }}>🪄</span>
                 </div>
                 <div>
-                  <h6 className="mb-0 fw-bold text-primary small">Quick Access Demo Accounts</h6>
-                  <span className="text-xxs text-muted d-block" style={{ fontSize: '10px' }}>Explore the partner portal with demo access</span>
+                  <h6 className="mb-0 fw-bold text-primary small">{wgDemoAccountsEnabled() ? 'Quick Access Demo Accounts' : 'Other Portals'}</h6>
+                  <span className="text-xxs text-muted d-block" style={{ fontSize: '10px' }}>{wgDemoAccountsEnabled() ? (wgDemoLogins().some((d) => d.pass) ? 'Development only: one click fills username and password' : 'Development only: fills in the username') : 'Taxi dispatch and fleet hub'}</span>
                 </div>
               </div>
               <div className="text-muted">
@@ -336,16 +368,18 @@ export default function LoginModal({ isOpen, onClose, onLogin }) {
                 data-scrollable="true"
                 style={{ background: '#fcfdfe' }}
               >
-                {WG_DEMO_LOGINS.map((d) => (
+                {wgDemoAccountsEnabled() && wgDemoLogins().map((d) => (
                   <button
-                    key={d.user}
+                    key={d.key}
                     type="button"
+                    disabled={!d.user}
+                    title={d.user ? (d.pass ? 'Fills username and password' : 'Fills the username; type the password') : 'Add this account to frontend/.env.development.local'}
                     className="btn btn-xs btn-outline-secondary text-start d-flex justify-content-between align-items-center py-1.5 px-2.5 rounded-2 border-0 small text-dark"
                     style={{ background: '#f1f5f9' }}
-                    onClick={() => handleQuickLogin(d.user, d.pass)}
+                    onClick={() => { setUsername(d.user); setPassword(d.pass || ''); setErrorMsg(''); }}
                   >
                     <span className="fw-bold small" style={{ fontSize: '11px' }}>{d.label}</span>
-                    <span className="text-xxs text-muted">{d.user} / {d.pass}</span>
+                    <span className="text-xxs text-muted">{d.user || 'set in .env.development.local'}{d.pass ? ' 🔑' : ''}</span>
                   </button>
                 ))}
                 <button

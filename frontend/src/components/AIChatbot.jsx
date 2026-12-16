@@ -13,6 +13,7 @@ import { chatWithAI, createAiLead, updateAiLeadChat, getAIChatbotSettings } from
 import { lockScroll, unlockScroll } from '../utils/scrollLock';
 import { normalizeUrl } from '../utils/bookingImageHelper';
 import { useIntroDone } from '../utils/introGate';
+import { HANNAH_AVATAR } from './HannahLauncher';
 
 const aiMessages = [
   "Hi! I'm Luzia 👋",
@@ -23,6 +24,10 @@ const aiMessages = [
   "Scuba & Water Sports 🌊",
   "Secret Beaches & Resorts 🏖️"
 ];
+// shown 2nd in the speech pill when Hannah (video) is on the page, so visitors know video help exists
+const HANNAH_PILL_MESSAGE = "Chat or Video Call? 🎥";
+// WhatsApp Chat option in the help box (this replaced the old floating green WhatsApp button)
+const WHATSAPP_CHAT_URL = "https://wa.me/917676573476?text=" + encodeURIComponent("Hi Wow Goa Concierge, I would like to inquire about holiday services, airport cabs, and vehicle rentals.");
 
 const CRAFT_SUGGESTIONS = [
   'Plan trip for 4 people',
@@ -189,6 +194,15 @@ export default function AIChatbot() {
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [dragDeltaY, setDragDeltaY] = useState(0);
+  // "How would you like help?" box, opened on every page: WhatsApp Chat, Live Interact (Hannah, video)
+  // and Chat with Luzia. Live Interact is listed only when HannahLauncher is on the page (not on staff portals).
+  const [hannahAvailable, setHannahAvailable] = useState(() => typeof window !== 'undefined' && !!window.__wgHannahAvailable);
+  const [chooserOpen, setChooserOpen] = useState(false);
+  const triggerRef = useRef(null);
+  const chooserRef = useRef(null);
+  const pillMessages = hannahAvailable ? [aiMessages[0], HANNAH_PILL_MESSAGE, ...aiMessages.slice(1)] : aiMessages;
+  const pillCountRef = useRef(pillMessages.length);
+  pillCountRef.current = pillMessages.length;
 
   const avatarVideoRef = useRef(null);
   // The animated avatar (2+ MB) is fetched ~2s after the brand intro has gone; the still
@@ -485,6 +499,70 @@ export default function AIChatbot() {
     };
   }, []);
 
+  // ── Live Interact (Hannah) / Chat choice box ─────────────────────────────
+  // HannahLauncher says whether Hannah is on this page
+  useEffect(() => {
+    const onAvailable = (e) => {
+      const ok = !!e.detail?.available;
+      setHannahAvailable(ok);
+    };
+    window.addEventListener('wg:hannah-available', onAvailable);
+    setHannahAvailable(!!window.__wgHannahAvailable);
+    return () => window.removeEventListener('wg:hannah-available', onAvailable);
+  }, []);
+
+  // tell HannahLauncher whether the Luzia character is on screen (if the admin switches the chatbot off,
+  // HannahLauncher shows its own "Live Interact" button instead)
+  useEffect(() => {
+    const announce = (active) => {
+      window.__wgLuziaChooser = active;
+      window.dispatchEvent(new CustomEvent('wg:luzia-chooser', { detail: { active } }));
+    };
+    announce(isChatbotEnabled);
+    return () => announce(false);
+  }, [isChatbotEnabled]);
+
+  // the box closes when the chat opens, on Escape, or on a click/tap anywhere else
+  useEffect(() => { if (isOpen) setChooserOpen(false); }, [isOpen]);
+  useEffect(() => {
+    if (!chooserOpen) return undefined;
+    const focusTimer = setTimeout(() => {
+      const first = chooserRef.current && chooserRef.current.querySelector('.luzia-choice');
+      if (first) first.focus();
+    }, 60);
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setChooserOpen(false);
+        if (triggerRef.current) triggerRef.current.focus();
+      }
+    };
+    const onPointer = (e) => {
+      if (chooserRef.current && chooserRef.current.contains(e.target)) return;
+      if (triggerRef.current && triggerRef.current.contains(e.target)) return;   // the trigger toggles it itself
+      setChooserOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onPointer, true);
+    return () => {
+      clearTimeout(focusTimer);
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onPointer, true);
+    };
+  }, [chooserOpen]);
+
+  const handleTriggerClick = () => {
+    // the help box opens on every page: WhatsApp + Luzia chat, plus Live Interact where Hannah is on the page
+    setChooserOpen((open) => !open);
+  };
+  const chooseChat = () => {
+    setChooserOpen(false);
+    handleOpenChat();
+  };
+  const chooseLive = () => {
+    setChooserOpen(false);
+    window.dispatchEvent(new CustomEvent('wg:hannah-open'));
+  };
+
   // Load available browser voices for TTS
   useEffect(() => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -578,7 +656,7 @@ export default function AIChatbot() {
     const intervalId = setInterval(() => {
       setFade(false);
       setTimeout(() => {
-        setMsgIndex((prev) => (prev + 1) % aiMessages.length);
+        setMsgIndex((prev) => (prev + 1) % pillCountRef.current);
         setFade(true);
       }, 500);
     }, 4000);
@@ -1383,17 +1461,69 @@ export default function AIChatbot() {
     <>
             {/* ─── FLOATING 3D TARA AI CONCIERGE TRIGGER (WOW GOA) ─────────── */}
 
+      {/* "How would you like help?" box, opened by a click on the Luzia character (when Hannah is on the page) */}
+      {chooserOpen && !isOpen && (
+        <div className="luzia-chooser" ref={chooserRef} role="dialog" aria-label="How would you like help?" data-testid="luzia-chooser">
+          <div className="luzia-chooser-head">
+            <strong>How would you like help?</strong>
+            <button type="button" className="luzia-chooser-close" onClick={() => setChooserOpen(false)} aria-label="Close">
+              <X size={16} />
+            </button>
+          </div>
+          <a
+            href={WHATSAPP_CHAT_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="luzia-choice is-whatsapp"
+            onClick={() => setChooserOpen(false)}
+            data-testid="choice-whatsapp"
+          >
+            <span className="luzia-choice-face">
+              <span className="luzia-choice-wa-icon">
+                <svg viewBox="0 0 24 24" width="36" height="36" fill="#fff" aria-hidden="true">
+                  <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" />
+                </svg>
+              </span>
+              <span className="luzia-choice-dot" />
+            </span>
+            <span className="luzia-choice-text">
+              <span className="luzia-choice-title">WhatsApp Chat</span>
+              <span className="luzia-choice-sub">Message our team directly on WhatsApp</span>
+            </span>
+          </a>
+          {hannahAvailable && (
+            <button type="button" className="luzia-choice is-live" onClick={chooseLive} data-testid="choice-live">
+              <span className="luzia-choice-face"><img src={HANNAH_AVATAR} alt="" width="68" height="68" /><span className="luzia-choice-dot" /></span>
+              <span className="luzia-choice-text">
+                <span className="luzia-choice-title"><span className="luzia-live-dot" aria-hidden="true" />Live Interact</span>
+                <span className="luzia-choice-sub">Video call with Hannah, face to face</span>
+              </span>
+            </button>
+          )}
+          <button type="button" className="luzia-choice is-chat" onClick={chooseChat} data-testid="choice-chat">
+            <span className="luzia-choice-face"><img src={chatbotAvatar} alt="" width="68" height="68" /><span className="luzia-choice-dot" /></span>
+            <span className="luzia-choice-text">
+              <span className="luzia-choice-title">Chat with Luzia</span>
+              <span className="luzia-choice-sub">Type your question, get instant answers</span>
+            </span>
+          </button>
+        </div>
+      )}
+
 
       <div
-        onClick={() => handleOpenChat()}
+        ref={triggerRef}
+        onClick={handleTriggerClick}
         role="button"
         tabIndex={0}
-        aria-label="Open Luzia AI Travel Concierge"
+        aria-label={hannahAvailable ? 'Get help: WhatsApp, video call with Hannah or chat with Luzia' : 'Get help: WhatsApp or chat with Luzia'}
+        aria-haspopup="dialog"
+        aria-expanded={chooserOpen}
         className={`sophia-floating-trigger ai-floating-trigger ${isOpen ? 'is-hidden' : 'is-visible'}`}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            handleOpenChat();
+            handleTriggerClick();
           }
         }}
       >
@@ -1411,7 +1541,7 @@ export default function AIChatbot() {
               whiteSpace: 'nowrap'
             }}
           >
-            {aiMessages[msgIndex]}
+            {pillMessages[msgIndex % pillMessages.length]}
           </span>
         </div>
 
@@ -1479,6 +1609,85 @@ export default function AIChatbot() {
       </div>
 
       <style>{`
+        /* 0. "How would you like help?" box above the character: two choices, same size */
+        .luzia-chooser {
+          position: fixed;
+          right: 18px;
+          bottom: 196px;
+          z-index: 1046;
+          width: 420px;
+          max-width: calc(100vw - 24px);
+          max-height: calc(100vh - 220px);
+          overflow-y: auto;
+          padding: 22px;
+          border-radius: 24px;
+          background: #fff;
+          box-shadow: 0 22px 55px rgba(0, 0, 0, 0.3);
+          font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+          animation: luziaChooserIn 0.18s ease-out;
+        }
+        @keyframes luziaChooserIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+        .luzia-chooser-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+        .luzia-chooser-head strong { font-size: 19px; font-weight: 800; color: #0f172a; }
+        .luzia-chooser-close {
+          width: 34px; height: 34px; border: 0; border-radius: 50%; background: #f1f5f9; color: #475569;
+          display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0;
+        }
+        .luzia-chooser-close:hover { background: #e2e8f0; }
+        .luzia-choice {
+          display: flex; align-items: center; gap: 16px; width: 100%; margin-top: 12px; padding: 16px;
+          border: 1.5px solid #e2e8f0; border-radius: 18px; background: #fff; text-align: left; cursor: pointer;
+          text-decoration: none; box-sizing: border-box;
+          transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+        }
+        .luzia-choice.is-whatsapp:hover, .luzia-choice.is-whatsapp:focus-visible { border-color: #25D366; box-shadow: 0 8px 20px rgba(37, 211, 102, 0.22); }
+        .luzia-choice.is-whatsapp .luzia-choice-face { background: linear-gradient(135deg, #25D366, #128C7E); }
+        .luzia-choice-wa-icon {
+          width: 100%; height: 100%; border-radius: 50%; border: 2px solid #fff; box-sizing: border-box;
+          background: #25D366; display: flex; align-items: center; justify-content: center;
+        }
+        .luzia-choice.is-live:hover, .luzia-choice.is-live:focus-visible { border-color: #f2612e; box-shadow: 0 8px 20px rgba(242, 97, 46, 0.18); }
+        .luzia-choice.is-chat:hover, .luzia-choice.is-chat:focus-visible { border-color: #2f80ed; box-shadow: 0 8px 20px rgba(47, 128, 237, 0.18); }
+        .luzia-choice:focus-visible { outline: 3px solid #F5B82E; outline-offset: 2px; }
+        .luzia-choice:active { transform: scale(0.98); }
+        .luzia-choice-face {
+          position: relative; width: 68px; height: 68px; flex-shrink: 0; border-radius: 50%; padding: 2px; box-sizing: border-box;
+          background: linear-gradient(135deg, #ff8a3d, #f2612e);
+        }
+        .luzia-choice.is-chat .luzia-choice-face { background: linear-gradient(135deg, #2f80ed, #1e40af); }
+        .luzia-choice-face img {
+          width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block;
+          border: 2px solid #fff; background: #eef4ff; box-sizing: border-box;
+        }
+        .luzia-choice-dot {
+          position: absolute; right: 1px; bottom: 1px; width: 15px; height: 15px; border-radius: 50%;
+          background: #10b981; border: 2px solid #fff;
+        }
+        .luzia-choice-text { display: flex; flex-direction: column; min-width: 0; }
+        .luzia-choice-title { display: inline-flex; align-items: center; gap: 6px; font-size: 18px; font-weight: 800; color: #0f172a; }
+        .luzia-choice-sub { font-size: 14.5px; line-height: 1.4; color: #64748b; margin-top: 3px; }
+        .luzia-live-dot {
+          width: 8px; height: 8px; border-radius: 50%; background: #ef4444; flex-shrink: 0;
+          animation: luziaLive 1.8s ease-out infinite;
+        }
+        @keyframes luziaLive {
+          0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); }
+          70% { box-shadow: 0 0 0 6px rgba(239, 68, 68, 0); }
+          100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+        @media (max-width: 600px) {
+          .luzia-chooser { right: 12px; bottom: 156px; width: 360px; padding: 18px; max-height: calc(100vh - 176px); }
+          .luzia-chooser-head strong { font-size: 17px; }
+          .luzia-choice { padding: 14px; gap: 13px; margin-top: 10px; }
+          .luzia-choice-face { width: 60px; height: 60px; }
+          .luzia-choice-wa-icon svg { width: 32px; height: 32px; }
+          .luzia-choice-title { font-size: 16px; }
+          .luzia-choice-sub { font-size: 13.5px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .luzia-chooser, .luzia-live-dot { animation: none; }
+        }
+
         /* 1. Main Floating Trigger Container */
         .sophia-floating-trigger,
         .ai-floating-trigger {

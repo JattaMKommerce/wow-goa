@@ -5,11 +5,23 @@ error_reporting(0);
 ini_set('memory_limit', '512M');
 ini_set('max_execution_time', '300');
 
-$SECRET_KEY = 'WowGoaDeploySecret_2026_SecureKey';
+// Phase 0: the deploy secret is NOT stored in code. It is read from DEPLOY_SECRET in
+// backend/.env on the server (not in Git, never shipped in the deploy bundle) and must
+// match the GitHub Actions secret DEPLOY_SECRET. Missing or short secret = deploys refused.
+require_once __DIR__ . '/config.php';
+$SECRET_KEY = (string)($_ENV['DEPLOY_SECRET'] ?? (getenv('DEPLOY_SECRET') ?: ''));
 
-$providedKey = $_SERVER['HTTP_X_DEPLOY_SECRET'] ?? $_GET['secret'] ?? '';
+// Header only: a secret in the URL ends up in server access logs.
+$providedKey = (string)($_SERVER['HTTP_X_DEPLOY_SECRET'] ?? '');
 
-if (empty($providedKey) || !hash_equals($SECRET_KEY, $providedKey)) {
+if (strlen($SECRET_KEY) < 32) {
+    error_log('WOWGOA: DEPLOY_SECRET is missing or shorter than 32 characters in backend/.env - deploys are refused.');
+    http_response_code(403);
+    echo json_encode(['error' => 'Unauthorized']);
+    exit;
+}
+
+if ($providedKey === '' || !hash_equals($SECRET_KEY, $providedKey)) {
     http_response_code(403);
     echo json_encode(['error' => 'Unauthorized']);
     exit;

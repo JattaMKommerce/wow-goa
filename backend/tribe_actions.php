@@ -32,6 +32,7 @@ const TRIBE_STATUSES = ['DRAFT', 'PUBLISHED', 'CLOSED', 'CANCELLED'];
 const TRIBE_STATUS_LABELS = ['DRAFT' => 'Draft', 'PUBLISHED' => 'Published', 'CLOSED' => 'Sales closed', 'CANCELLED' => 'Cancelled'];
 const TRIBE_MAX_NIGHTS = 30;
 const TRIBE_MAX_BLOCK_ROOMS = 200;
+const TRIBE_MAX_SEATS = 50; // a Stranger Trip group (the bus) is at most 50 seats; a full trip can be increased up to this
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -450,8 +451,11 @@ function tribeCleanDepartureInput(PDO $pdo, array $p, ?array $existing): array {
     $maxTrav = $p['max_travellers'] ?? ($existing['max_travellers'] ?? null);
     if ($maxTrav === '' || $maxTrav === null) $maxTrav = null;
     else {
-        if (!is_numeric($maxTrav) || (int)$maxTrav != $maxTrav || (int)$maxTrav < 1 || (int)$maxTrav > 500) tribeFail('Maximum travellers must be a whole number from 1 to 500, or left empty.');
+        if (!is_numeric($maxTrav) || (int)$maxTrav != $maxTrav || (int)$maxTrav < 1) tribeFail('Maximum travellers must be a whole number from 1 to ' . TRIBE_MAX_SEATS . ', or left empty.');
         $maxTrav = (int)$maxTrav;
+        // At most 50 seats. An older departure saved with more keeps its number as long as it is not changed.
+        $unchanged = $existing && $existing['max_travellers'] !== null && $existing['max_travellers'] !== '' && (int)$existing['max_travellers'] === $maxTrav;
+        if ($maxTrav > TRIBE_MAX_SEATS && !$unchanged) tribeFail('Maximum travellers must be a whole number from 1 to ' . TRIBE_MAX_SEATS . ', or left empty.');
     }
 
     $close = $p['booking_close_date'] ?? ($existing['booking_close_date'] ?? null);
@@ -576,6 +580,7 @@ function tribeDispatch(PDO $pdo, string $action, array $p): void {
         case 'tribe_admin_release_block':    tribeActReleaseBlock($pdo, $p, $actor); break;
         case 'tribe_admin_package_content':  tribeActPackageContent($pdo, $p); break;
         case 'tribe_admin_all_bookings':     tribeActAllBookings($pdo, $p); break;
+        case 'tribe_admin_increase_seats':   tribeActIncreaseSeats($pdo, $p, $actor); break;
     }
     tribeFail('Unknown Tribe action.', 404);
 }
@@ -631,6 +636,8 @@ function tribeActList(PDO $pdo, array $p): void {
         $cap = !empty($d['captain_id']) ? ['full_name' => $d['captain_name'] ?? null, 'instagram_handle' => $d['captain_handle'] ?? null] : null;
         $o = tribeDepartureOut($d, ['name' => $d['hotel_name'], 'city' => $d['hotel_city']], $fakeBlocks, $cap);
         $o['booking_counts'] = $counts[$d['id']] ?? ['travellers' => 0, 'to_verify' => 0, 'awaiting_payment' => 0, 'confirmed' => 0];
+        // seats that can really be sold now (fewer than the group size when the held rooms are short)
+        $o['seats_left'] = in_array($d['status'], ['DRAFT', 'PUBLISHED', 'CLOSED'], true) ? tribeSeatsLeft($pdo, $d, tribeBlocksFor($pdo, $d['id'])) : null;
         unset($o['content']); // the list does not need photos / itinerary
         $out[] = $o;
     }
@@ -674,6 +681,96 @@ function tribeActAllBookings(PDO $pdo, array $p): void {
 }
 
 /** One departure with its blocks, live availability per room type, publish checklist and history. */
+/**
+ * Adds $add rooms of one room type to this departure's hold, inside the caller's open transaction.
+ * Same rules as tribeActSaveBlock when it raises a hold (active room type, free at the hotel for these dates).
+ * A room price for the stay is needed for every held room type: the given one, or the one already set.
+ * Any refusal (tribeFail) rolls back the whole transaction.
+ */
+function tribeAddRoomsInTx(PDO $pdo, array $dep, string $rtId, int $add, ?float $roomPrice, array $actor): void {
+    if ($add < 1) return;
+    $st = $pdo->prepare('SELECT * FROM hotel_room_types WHERE id = ? AND hotel_id = ?');
+    $st->execute([$rtId, $dep['hotel_id']]);
+    $rt = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$rt) tribeFail('That room type does not belong to this departure\'s hotel.');
+    if (strcasecmp((string)$rt['status'], 'Active') !== 0 || (int)$rt['stop_sell'] === 1) tribeFail("Room type '{$rt['name']}' is not active or is on stop-sell.");
+
+    $block = null;
+    foreach (tribeBlocksFor($pdo, $dep['id'], true) as $b) if ($b['room_type_id'] === $rtId) $block = $b;
+    $current = $block && $block['status'] === 'ACTIVE' ? (int)$block['rooms_blocked'] : 0;
+    $total = $current + $add;
+    if ($total > TRIBE_MAX_BLOCK_ROOMS) tribeFail('At most ' . TRIBE_MAX_BLOCK_ROOMS . " rooms of '{$rt['name']}' can be held.");
+    $res = tribeCheckHold($pdo, $dep['hotel_id'], $rtId, $dep['start_date'], $dep['end_date'], $total, $block ? [$block['id']] : [], true);
+    if (empty($res['available'])) tribeFail("Cannot hold $add more '{$rt['name']}' room(s): " . ($res['reason'] ?? 'not available for these dates.'), 409);
+
+    $oldPrice = $block ? tribeBlockRoomPrice($block) : null;
+    $price = $roomPrice ?? $oldPrice;
+    if ($price === null || $price <= 0) tribeFail("Enter the room price for the stay for '{$rt['name']}'.");
+
+    $now = tribeNowUtc();
+    if ($block) {
+        $pdo->prepare("UPDATE tribe_room_blocks SET rooms_blocked = ?, status = 'ACTIVE', room_price = ?, updated_by = ?, updated_at = ? WHERE id = ?")
+            ->execute([$total, $price, $actor['id'], $now, $block['id']]);
+        $blockId = $block['id'];
+    } else {
+        $blockId = tribeId('tblk');
+        $pdo->prepare("INSERT INTO tribe_room_blocks (id, departure_id, hotel_id, room_type_id, rooms_blocked, rooms_released, hotel_cost_per_night, notes, status, room_price, created_by, updated_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, NULL, '', 'ACTIVE', ?, ?, ?, ?, ?)")
+            ->execute([$blockId, $dep['id'], $dep['hotel_id'], $rtId, $total, $price, $actor['id'], $actor['id'], $now, $now]);
+    }
+    $details = ['room_type_id' => $rtId, 'room_type' => $rt['name'], 'from_rooms' => $current, 'to_rooms' => $total, 'with_seat_increase' => true];
+    if ((string)$price !== (string)$oldPrice) $details['room_price'] = ['from' => $oldPrice, 'to' => $price];
+    tribeAudit($pdo, $dep['id'], 'room_block', $blockId, 'ROOMS_HELD', $details, $actor);
+}
+
+/**
+ * "Trip full" → Increase seats: raises the group size (never lowers it) up to TRIBE_MAX_SEATS and,
+ * in the same step, can hold more hotel rooms for the new travellers:
+ *   rooms: [{room_type_id, add, room_price?}, ...]
+ * Seats and rooms are saved together or not at all. The answer carries the departure's room warnings.
+ */
+function tribeActIncreaseSeats(PDO $pdo, array $p, array $actor): void {
+    $id = (string)($p['id'] ?? '');
+    $new = $p['max_travellers'] ?? null;
+    if (!is_numeric($new) || (int)$new != $new) tribeFail('Enter the new number of seats.');
+    $new = (int)$new;
+    $roomLines = [];
+    foreach (is_array($p['rooms'] ?? null) ? $p['rooms'] : [] as $r) {
+        if (!is_array($r)) continue;
+        $rtId = trim((string)($r['room_type_id'] ?? ''));
+        $add = $r['add'] ?? 0;
+        if ($rtId === '' || $add === '' || $add === null || (int)$add === 0) continue;
+        if (!is_numeric($add) || (int)$add != $add || (int)$add < 0) tribeFail('Rooms to add must be a whole number.');
+        $price = isset($r['room_price']) && $r['room_price'] !== '' ? tribeMoney($r['room_price'], 'Room price for the stay') : null;
+        $roomLines[$rtId] = ['add' => (int)$add, 'price' => $price];
+    }
+    tribeBegin($pdo);
+    try {
+        $dep = tribeLoadDeparture($pdo, $id, true);
+        if (!$dep) { tribeRollback($pdo); tribeFail('Departure not found.', 404); }
+        if ($dep['status'] === 'CANCELLED') { tribeRollback($pdo); tribeFail('This departure is cancelled.'); }
+        if ($dep['start_date'] <= tribeTodayIst()) { tribeRollback($pdo); tribeFail('This departure has already started.'); }
+        $old = $dep['max_travellers'] !== null && $dep['max_travellers'] !== '' ? (int)$dep['max_travellers'] : null;
+        if ($old === null) { tribeRollback($pdo); tribeFail('Set the group size on the departure first.'); }
+        // Same number of seats is allowed when rooms are added (seats greyed out for lack of rooms)
+        if ($new === $old && !$roomLines) { tribeRollback($pdo); tribeFail("Enter more than $old seats, or add rooms."); }
+        if ($new < $old) { tribeRollback($pdo); tribeFail("The number of seats cannot go below $old here."); }
+        if ($new > $old && $old >= TRIBE_MAX_SEATS) { tribeRollback($pdo); tribeFail('This trip already has the maximum of ' . TRIBE_MAX_SEATS . ' seats.'); }
+        if ($new > $old && $new > TRIBE_MAX_SEATS) { tribeRollback($pdo); tribeFail('A trip can have at most ' . TRIBE_MAX_SEATS . ' seats.'); }
+        if ($new > $old) {
+            $pdo->prepare('UPDATE tribe_departures SET max_travellers = ?, updated_by = ?, updated_at = ? WHERE id = ?')
+                ->execute([$new, $actor['id'], tribeNowUtc(), $dep['id']]);
+            tribeAudit($pdo, $dep['id'], 'departure', $dep['id'], 'SEATS_INCREASED', ['max_travellers' => ['from' => $old, 'to' => $new], 'seats_taken' => tribeSeatsTaken($pdo, $dep['id'])], $actor);
+        }
+        foreach ($roomLines as $rtId => $line) tribeAddRoomsInTx($pdo, $dep, (string)$rtId, $line['add'], $line['price'], $actor);
+        tribeCommit($pdo);
+    } catch (Throwable $e) {
+        tribeRollback($pdo);
+        throw $e;
+    }
+    $dep = tribeLoadDeparture($pdo, $id);
+    tribeJson(array_merge(['success' => true], tribeDepartureDetail($pdo, $dep)));
+}
+
 function tribeActGet(PDO $pdo, array $p): void {
     $dep = tribeLoadDeparture($pdo, (string)($p['id'] ?? ''));
     if (!$dep) tribeFail('Departure not found.', 404);

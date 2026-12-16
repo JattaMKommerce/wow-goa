@@ -1,6 +1,13 @@
 <?php
 // backend/setup_sqlite.php
 
+// Phase 0 safety: this script REPLACES user accounts with seed data. It may only be run from the
+// command line on a developer machine, never through a web request.
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('Forbidden: run from the command line only.');
+}
+
 $dbFile = __DIR__ . '/database.sqlite';
 $pdo = new PDO("sqlite:$dbFile");
 $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);

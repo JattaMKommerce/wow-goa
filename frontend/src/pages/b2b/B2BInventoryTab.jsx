@@ -430,6 +430,7 @@ export default function B2BInventoryTab({
               onNavigateTab(mode === 'COMMISSION' ? 'commission_bookings' : 'non_commission_bookings');
             }
           }}
+          onOpenFlights={() => setActiveService('flights')}
         />
       ) : loading ? (
         <div className="text-center py-5">

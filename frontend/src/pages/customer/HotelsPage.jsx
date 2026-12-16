@@ -21,6 +21,7 @@ import {
 import ImageCarousel from '../../components/common/ImageCarousel';
 import UnifiedGalleryViewer from '../../components/UnifiedGalleryViewer';
 import HotelbedsHotelsSection from '../../components/hotelbeds/HotelbedsHotelsSection';
+import LiteApiHotelsSection from '../../components/liteapi/LiteApiHotelsSection';
 
 // "Beaches" -> "Beach", "Restaurants" -> "Restaurant" (for the "Nearest ..." label)
 const singularCategory = (c = '') => {
@@ -713,6 +714,9 @@ export default function HotelsPage({
 
       {/* ─── 2b. LIVE HOTELBEDS RATES (only when backend/.env has Hotelbeds keys) ─── */}
       <HotelbedsHotelsSection checkin={pickupDate} checkout={dropDate} adults={hotelAdults} />
+
+      {/* ─── 2c. NUITEE (LiteAPI) GOA HOTELS WITH LIVE PRICES (only when backend/.env has LITEAPI_KEY) ─── */}
+      <LiteApiHotelsSection checkin={pickupDate} checkout={dropDate} adults={hotelAdults} />
 
       {/* ─── 3. INTERACTIVE IMAGE GALLERY VIEWER MODAL ─── */}
       {galleryHotel && (

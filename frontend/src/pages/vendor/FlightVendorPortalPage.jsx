@@ -793,7 +793,7 @@ function FlightBookings({ bookings, onUpdateStatus, currentUser }) {
     const vId = currentUser?.vendor_id || currentUser?.id;
     if (!vId) return;
 
-    fetch(`${api.API_BASE}?resource=vendor_wallet_info&vendor_id=${encodeURIComponent(vId)}`)
+    api.apiFetch(`${api.API_BASE}?resource=vendor_wallet_info&vendor_id=${encodeURIComponent(vId)}`)
       .then(res => res.json())
       .then(info => {
         if (info && info.active_portal_alert && info.active_portal_alert.active) {

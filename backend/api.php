@@ -374,7 +374,7 @@ if (!$connected) {
             "ALTER TABLE markups ADD COLUMN notes TEXT DEFAULT NULL",
             "ALTER TABLE users ADD COLUMN logo_url TEXT DEFAULT NULL",
             "CREATE TABLE IF NOT EXISTS b2b_pricing_rules (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                " . sqlAutoIdColumn($pdo) . ",
                 partner_id VARCHAR(50) NOT NULL DEFAULT 'all',
                 service_type VARCHAR(50) NOT NULL DEFAULT 'all',
                 commission_percent DECIMAL(5,2) NOT NULL DEFAULT 10.00,
@@ -497,7 +497,7 @@ if (!$connected) {
             "ALTER TABLE bookings ADD COLUMN customer_payment_utr VARCHAR(100) DEFAULT NULL",
             "ALTER TABLE bookings ADD COLUMN vendor_payout_utr VARCHAR(100) DEFAULT NULL",
             "CREATE TABLE IF NOT EXISTS flights (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                " . sqlAutoIdColumn($pdo) . ",
                 airline VARCHAR(100) NOT NULL,
                 flight_number VARCHAR(100) NOT NULL,
                 departure_time VARCHAR(100) DEFAULT '',
@@ -1284,7 +1284,7 @@ function calculateCustomerTiers($pdo, $phone, $customerId = null) {
         SELECT id, total_amount FROM bookings
         WHERE (%PHONE_FILTER%)
           AND LOWER(status) = 'completed'
-          AND CAST(total_amount AS REAL) >= 1500.00
+          AND CAST(total_amount AS DECIMAL(18,2)) >= 1500.00
           AND (booking_channel IS NULL OR UPPER(booking_channel) = 'D2C')
           AND (b2b_partner_id IS NULL OR b2b_partner_id = '')
           AND (b2b_mode IS NULL OR b2b_mode = '')
@@ -1920,7 +1920,9 @@ function authenticateRequest($pdo, $required = false) {
             $allH = getallheaders();
             $xToken = $allH['X-Auth-Token'] ?? ($allH['x-auth-token'] ?? '');
         }
-        $token = $xToken ?: ($_SERVER['HTTP_X_B2B_PARTNER_ID'] ?? ($_GET['auth_token'] ?? ($_POST['auth_token'] ?? '')));
+        // Phase 0: tokens are read from request headers only (never from the URL or form body,
+        // where they end up in server logs, browser history and referrers).
+        $token = $xToken ?: '';
     }
 
     $verifiedUser = null;
@@ -1941,7 +1943,8 @@ function authenticateRequest($pdo, $required = false) {
                 $stmtU = $pdo->prepare("SELECT * FROM users WHERE id = ? AND status = 'active'");
                 $stmtU->execute([$payload['id']]);
                 $uRow = $stmtU->fetch(PDO::FETCH_ASSOC);
-                if ($uRow) {
+                // Part 2B: an account that still has a temporary password has no session until it chooses its own
+                if ($uRow && empty($uRow['must_change_password'])) {
                     $verifiedUser = $uRow;
                 }
             }
@@ -1967,6 +1970,413 @@ function authenticateRequest($pdo, $required = false) {
     }
 
     return is_array($verifiedUser) ? $verifiedUser : null;
+}
+
+/** Phase 0: shared role checks for endpoints that return private data. */
+const WG_STAFF_ROLES = ['superadmin', 'super_admin', 'admin', 'subadmin', 'sub_admin', 'agent'];
+const WG_ADMIN_ROLES = ['superadmin', 'super_admin', 'admin'];
+
+function wgActorRole($actor) {
+    return is_array($actor) ? strtolower(trim((string)($actor['role'] ?? ''))) : '';
+}
+
+function wgIsStaff($actor) {
+    return in_array(wgActorRole($actor), WG_STAFF_ROLES, true);
+}
+
+/** Stop the request (401 not signed in / 403 wrong role) unless the caller has one of $roles. */
+function wgRequireRoles($pdo, array $roles) {
+    $actor = authenticateRequest($pdo, false);
+    if (!$actor) {
+        http_response_code(401);
+        echo json_encode(["success" => false, "error" => "Unauthorized: please sign in."]);
+        exit;
+    }
+    if (!in_array(wgActorRole($actor), $roles, true)) {
+        http_response_code(403);
+        echo json_encode(["success" => false, "error" => "Forbidden: your account cannot view this information."]);
+        exit;
+    }
+    return $actor;
+}
+
+/**
+ * Phase 0: may this caller see the customer identified by $phone / $customerId?
+ * Staff always; anyone else only for their own phone number or account id.
+ */
+function wgCanSeeCustomer($actor, $phone, $customerId = '') {
+    if (!$actor) return false;
+    if (wgIsStaff($actor)) return true;
+    $want = preg_replace('/\D/', '', (string)$phone);
+    $have = preg_replace('/\D/', '', (string)($actor['phone'] ?? ''));
+    if (strlen($want) >= 10 && strlen($have) >= 10 && substr($want, -10) === substr($have, -10)) return true;
+    $cid = trim((string)$customerId);
+    if ($cid !== '' && $cid === (string)($actor['id'] ?? '')) return true;
+    // Customer ids are c_<phone>: the token id alone proves the phone.
+    if (strlen($want) >= 10 && (string)($actor['id'] ?? '') === 'c_' . substr($want, -10)) return true;
+    return false;
+}
+
+/** Stop with 401/403 unless the caller may see this customer. */
+function wgRequireCustomerAccess($pdo, $phone, $customerId = '') {
+    $actor = authenticateRequest($pdo, false);
+    if (!wgCanSeeCustomer($actor, $phone, $customerId)) {
+        http_response_code($actor ? 403 : 401);
+        echo json_encode(["success" => false, "error" => "You can only view your own account information."]);
+        exit;
+    }
+    return $actor;
+}
+
+const WG_VENDOR_ROLES = ['vendor', 'hotel_vendor', 'flight_vendor', 'activity_vendor', 'taxi_vendor'];
+
+/** Wallet ids that belong to a signed-in vendor (its account id, plus the one legacy alias). */
+function wgVendorWalletIds($actor) {
+    $id = (string)($actor['id'] ?? '');
+    if ($id === '') return [];
+    $ids = [$id];
+    if ($id === 'u-6') $ids[] = 'vendor-4';
+    if ($id === 'vendor-4') $ids[] = 'u-6';
+    return $ids;
+}
+
+/**
+ * Phase 0 vendor-finance guard. Staff: everything (returns null = no filter).
+ * Vendor: only its own wallet (returns the list of its wallet ids). Anyone else: 401/403 and stop.
+ * A vendor asking for another vendor's wallet by id is refused.
+ */
+function wgRequireVendorFinanceAccess($pdo, $requestedVendorId = '') {
+    $actor = authenticateRequest($pdo, false);
+    if (!$actor) {
+        http_response_code(401);
+        echo json_encode(["success" => false, "error" => "Unauthorized: please sign in."]);
+        exit;
+    }
+    if (wgIsStaff($actor)) return null;
+    if (!in_array(wgActorRole($actor), WG_VENDOR_ROLES, true)) {
+        http_response_code(403);
+        echo json_encode(["success" => false, "error" => "Forbidden: your account cannot view this information."]);
+        exit;
+    }
+    $ids = wgVendorWalletIds($actor);
+    $req = trim((string)$requestedVendorId);
+    if ($req !== '' && !in_array($req, $ids, true)) {
+        http_response_code(403);
+        echo json_encode(["success" => false, "error" => "Forbidden: you can only view your own wallet."]);
+        exit;
+    }
+    return $ids;
+}
+
+/** Phase 0: actions that only Admin / Super Admin may run (they had no login check). */
+const WG_P0_ADMIN_ACTIONS = [
+    'approve_hotel_destination', 'reject_hotel_destination',
+    'b2b_approve_mode_request', 'b2b_reject_mode_request', 'b2b_admin_adjust_wallet',
+    'admin_verify_payment', 'admin_settle_vendor_payout', 'save_b2b_partner', 'save_b2b_pricing_rule',
+    'update_driver_status', 'delete_driver',
+    'update_global_settings', 'update_wallet_settings', 'update_platform_settings',
+    'save_commission_rule', 'delete_commission_rule',
+    'add_vendor', 'update_vendor', 'delete_vendor', 'set_vendor_password',
+    'send_birthday_wish', 'save_birthday_offer', 'add_master_flight', 'delete_master_flight',
+    'create_coupon', 'delete_coupon', 'create_add_on', 'update_add_on', 'delete_add_on',
+    'save_site_config',
+];
+/** Phase 0: staff-only actions (Admin, Super Admin, Sub-Admin, Agent). */
+const WG_P0_STAFF_ACTIONS = ['update_enquiry_status', 'add_enquiry_timeline', 'toggle_ai_chatbot'];
+/** Phase 0: actions for a signed-in staff member or vendor (ownership checks are a later step). */
+const WG_P0_STAFF_OR_VENDOR_ACTIONS = [
+    'add_hotel_destination', 'update_hotel_destination', 'delete_hotel_destination', 'submit_hotel_destination_approval',
+    'save_vendor_hold_settings', 'save_vendor_cancellation_policy', 'delete_vendor_cancellation_policy',
+    'add_package', 'update_package', 'delete_package',
+    'add_car', 'add_bike', 'update_vehicle', 'toggle_vehicle_availability', 'delete_vehicle',
+    'add_flight', 'update_flight', 'delete_flight', 'save_markup',
+    'update_booking', 'delete_booking', 'request_service_reactivation', 'dismiss_wallet_alert',
+];
+/**
+ * Phase 0 lead ownership: a lead belongs to a sub-admin / agent when its assigned_to equals the
+ * account's id, username or display name exactly (ignoring case and outer spaces). The lead screen
+ * stores the display name (or the username when there is no name). No partial matches, so "Raj"
+ * never sees "Rajesh"'s leads.
+ */
+function wgLeadOwnerKeys($actor) {
+    $keys = [];
+    foreach (['id', 'username', 'name'] as $f) {
+        $v = strtolower(trim((string)($actor[$f] ?? '')));
+        if ($v !== '' && $v !== 'unassigned') $keys[] = $v;
+    }
+    return array_values(array_unique($keys));
+}
+
+function wgLeadOwnedBy($actor, $assignedTo) {
+    $a = strtolower(trim((string)$assignedTo));
+    return $a !== '' && in_array($a, wgLeadOwnerKeys($actor), true);
+}
+
+const WG_P0_LEAD_OWNER_ACTIONS = ['update_lead', 'update_lead_status', 'update_next_action', 'add_lead_comment'];
+
+/** Phase 0: Sub-Admins / Agents may change only their own leads; deleting is Admin / Super Admin only. */
+function wgPhase0LeadGuard($pdo, $action, &$payload) {
+    if (!in_array($action, WG_P0_LEAD_OWNER_ACTIONS, true) && $action !== 'delete_lead' && $action !== 'delete_lead_comment') return;
+    $actor = authenticateRequest($pdo, false);
+    if (!$actor) wgP0Deny(401, "Unauthorized: staff login required.");
+    if (!wgIsStaff($actor)) wgP0Deny(403, "Unauthorized: staff login required.");
+    $role = wgActorRole($actor);
+    $isAdmin = in_array($role, WG_ADMIN_ROLES, true);
+    if ($action === 'delete_lead') {
+        if (!$isAdmin) wgP0Deny(403, "Only an Admin or Super Admin can delete leads.");
+        return;
+    }
+    if ($action === 'delete_lead_comment') {
+        if ($isAdmin) return;
+        $cid = trim((string)($payload['id'] ?? ($payload['comment_id'] ?? '')));
+        $st = $pdo->prepare("SELECT user_id FROM lead_comments WHERE id = ? LIMIT 1");
+        $st->execute([$cid]);
+        $c = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$c || (string)$c['user_id'] !== (string)($actor['id'] ?? '')) wgP0Deny(403, "You can only delete your own comments.");
+        return;
+    }
+    if ($isAdmin) return;
+    $leadId = trim((string)($payload['id'] ?? ($payload['lead_id'] ?? ($payload['leadId'] ?? ''))));
+    if ($action === 'add_lead_comment') $leadId = trim((string)($payload['lead_id'] ?? ($payload['leadId'] ?? '')));
+    if ($leadId === '') return; // the handler answers "missing lead ID"
+    $st = $pdo->prepare("SELECT assigned_to FROM leads WHERE id = ? LIMIT 1");
+    $st->execute([$leadId]);
+    $lead = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$lead) wgP0Deny(404, "Lead not found.");
+    if (!wgLeadOwnedBy($actor, $lead['assigned_to'] ?? '')) wgP0Deny(403, "Forbidden: this lead is not assigned to you.");
+}
+
+const WG_P0_ACCOUNT_ACTIONS = ['register_user', 'add_user', 'superadmin_create_user', 'update_user', 'superadmin_update_user', 'toggle_user_status'];
+
+function wgP0Deny($code, $msg) {
+    http_response_code($code);
+    echo json_encode(["success" => false, "error" => $msg]);
+    exit;
+}
+
+function wgIsSuperAdminRole($role) {
+    return in_array($role, ['superadmin', 'super_admin'], true);
+}
+
+/**
+ * Phase 0 central guard for POST actions that had no login check. Runs before the original
+ * handlers, so every copy of a handler further down api.php is covered. Never loosens a rule.
+ */
+function wgPhase0ActionGuard($pdo, $action, &$payload) {
+    if (!is_array($payload)) $payload = [];
+    $isAccount = in_array($action, WG_P0_ACCOUNT_ACTIONS, true);
+    if (!$isAccount && !in_array($action, WG_P0_ADMIN_ACTIONS, true) && !in_array($action, WG_P0_STAFF_ACTIONS, true)
+        && !in_array($action, WG_P0_STAFF_OR_VENDOR_ACTIONS, true)) {
+        return;
+    }
+    $actor = authenticateRequest($pdo, false);
+    if (!$actor) wgP0Deny(401, "Unauthorized: please sign in.");
+    $role = wgActorRole($actor);
+    $isAdmin = in_array($role, WG_ADMIN_ROLES, true);
+
+    if (in_array($action, WG_P0_ADMIN_ACTIONS, true)) {
+        if (!$isAdmin) wgP0Deny(403, "Forbidden: only an Admin or Super Admin can do this.");
+        return;
+    }
+    if (in_array($action, WG_P0_STAFF_ACTIONS, true)) {
+        if (!wgIsStaff($actor)) wgP0Deny(403, "Forbidden: staff login required.");
+        return;
+    }
+    if (in_array($action, WG_P0_STAFF_OR_VENDOR_ACTIONS, true)) {
+        if (!wgIsStaff($actor) && !in_array($role, WG_VENDOR_ROLES, true)) wgP0Deny(403, "Forbidden: your account cannot do this.");
+        return;
+    }
+
+    // ── Accounts ────────────────────────────────────────────────────────────
+    $targetId = trim((string)($payload['id'] ?? ($payload['user_id'] ?? '')));
+    $target = null;
+    if ($targetId !== '' && $action !== 'register_user' && $action !== 'add_user' && $action !== 'superadmin_create_user') {
+        $st = $pdo->prepare("SELECT id, role, status FROM users WHERE id = ? LIMIT 1");
+        $st->execute([$targetId]);
+        $target = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+    }
+    $targetRole = strtolower(trim((string)($target['role'] ?? '')));
+
+    // Online Sales (Phase 1): sales accounts are created and re-roled only through the Online Sales
+    // actions (sales_actions.php), which also set the department and manager. Status changes
+    // (toggle_user_status) and profile edits that keep the role stay allowed below.
+    $wgSalesRoles = ['sales_head', 'sales_executive'];
+    if ($action !== 'toggle_user_status') {
+        $reqRole = strtolower(trim((string)($payload['role'] ?? '')));
+        $isCreate = in_array($action, ['register_user', 'add_user', 'superadmin_create_user'], true) || $targetId === '';
+        if ($isCreate) {
+            if (in_array($reqRole, $wgSalesRoles, true)) {
+                wgP0Deny(403, "Sales Head and Sales Executive accounts are created in the Online Sales section.");
+            }
+            // register_user with an existing username / email updates that account: never a sales account
+            $u = strtolower(trim((string)($payload['username'] ?? '')));
+            $e = strtolower(trim((string)($payload['email'] ?? '')));
+            if ($u !== '' || $e !== '') {
+                $st = $pdo->prepare("SELECT role FROM users WHERE (? <> '' AND LOWER(username) = ?) OR (? <> '' AND LOWER(email) = ?) LIMIT 1");
+                $st->execute([$u, $u, $e, $e]);
+                $existingRole = strtolower((string)$st->fetchColumn());
+                if (in_array($existingRole, $wgSalesRoles, true)) {
+                    wgP0Deny(403, "This username or email belongs to an Online Sales account. Manage it in the Online Sales section.");
+                }
+            }
+        } elseif ($target && $reqRole !== '' && $reqRole !== $targetRole
+                  && (in_array($reqRole, $wgSalesRoles, true) || in_array($targetRole, $wgSalesRoles, true))) {
+            wgP0Deny(403, "Sales roles are changed in the Online Sales section.");
+        }
+    }
+
+    if ($action === 'toggle_user_status') {
+        if (!$isAdmin) wgP0Deny(403, "Forbidden: only an Admin or Super Admin can change account status.");
+        if (!$target) wgP0Deny(404, "User not found.");
+        if ((string)$target['id'] === (string)($actor['id'] ?? '')) wgP0Deny(403, "You cannot change the status of your own account.");
+        if (in_array($targetRole, WG_ADMIN_ROLES, true) && !wgIsSuperAdminRole($role)) wgP0Deny(403, "Only the Super Admin can change an Admin account.");
+        $newStatus = strtolower(trim((string)($payload['status'] ?? 'active')));
+        if (!in_array($newStatus, ['active', 'inactive', 'disabled', 'suspended', 'blocked', 'pending', 'rejected'], true)) wgP0Deny(400, "Invalid status.");
+        $payload['status'] = $newStatus;
+        return;
+    }
+
+    $isUpdate = ($action === 'update_user' || $action === 'superadmin_update_user') && $target;
+    if ($isUpdate) {
+        $isSelf = (string)$target['id'] === (string)($actor['id'] ?? '');
+        if ($isSelf) {
+            $payload['role'] = $target['role']; // nobody can change their own role
+            return;
+        }
+        if (!$isAdmin) wgP0Deny(403, "Forbidden: you can only edit your own account.");
+        $newRole = strtolower(trim((string)($payload['role'] ?? '')));
+        if ($newRole === '') $payload['role'] = $target['role']; // a missing role no longer resets the account to 'vendor'
+        if ((in_array($targetRole, WG_ADMIN_ROLES, true) || in_array($newRole, WG_ADMIN_ROLES, true)) && !wgIsSuperAdminRole($role)) {
+            wgP0Deny(403, "Only the Super Admin can edit Admin accounts or give Admin rights.");
+        }
+        return;
+    }
+    if (($action === 'update_user' || $action === 'superadmin_update_user') && $targetId !== '') {
+        wgP0Deny(404, "User not found.");
+    }
+
+    // Creating an account (register_user / add_user / superadmin_create_user, or update_user with no id)
+    if (!wgIsStaff($actor)) wgP0Deny(403, "Forbidden: staff login required to create accounts.");
+    $newRole = strtolower(trim((string)($payload['role'] ?? 'admin')));
+    if (in_array($newRole, WG_ADMIN_ROLES, true)) {
+        if (!wgIsSuperAdminRole($role)) wgP0Deny(403, "Only the Super Admin can create Admin accounts.");
+    } elseif ($newRole === 'customer') {
+        // any staff member may add a customer (lead and customer screens)
+    } elseif (!$isAdmin) {
+        wgP0Deny(403, "Only an Admin or Super Admin can create this type of account.");
+    }
+    if (trim((string)($payload['password'] ?? '')) === '') {
+        // No shared default password: an unusable random one. Use Super Admin "Reset password" to issue one.
+        $payload['password'] = bin2hex(random_bytes(16));
+    }
+}
+
+/** Phase 0: account security audit trail (password resets). Never stores a password. */
+function wgEnsureAccountAuditTable($pdo) {
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    $tail = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS account_security_audit_log (
+        id VARCHAR(40) PRIMARY KEY,
+        action VARCHAR(60) NOT NULL,
+        outcome VARCHAR(20) NOT NULL,
+        target_table VARCHAR(20) DEFAULT NULL,
+        target_id VARCHAR(100) DEFAULT NULL,
+        target_role VARCHAR(30) DEFAULT NULL,
+        actor_id VARCHAR(100) DEFAULT NULL,
+        actor_role VARCHAR(30) DEFAULT NULL,
+        ip VARCHAR(45) DEFAULT NULL,
+        created_at VARCHAR(19) NOT NULL
+    )$tail");
+}
+
+function wgAccountAudit($pdo, $action, $outcome, $actor, $table, $targetId, $targetRole) {
+    try {
+        wgEnsureAccountAuditTable($pdo);
+        $pdo->prepare("INSERT INTO account_security_audit_log (id, action, outcome, target_table, target_id, target_role, actor_id, actor_role, ip, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            ->execute(['asl-' . bin2hex(random_bytes(8)), $action, $outcome, $table, $targetId !== null ? (string)$targetId : null, $targetRole,
+                $actor['id'] ?? null, $actor ? wgActorRole($actor) : null, substr((string)($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45), gmdate('Y-m-d H:i:s')]);
+    } catch (Throwable $e) {
+        error_log('account audit write failed'); // never blocks the request, never logs a password
+    }
+}
+
+/** A random temporary password: 14 characters, upper + lower + digit + symbol, no look-alikes. */
+function wgTemporaryPassword() {
+    $sets = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789', '@#%*-+!'];
+    $all = implode('', $sets);
+    $chars = [];
+    foreach ($sets as $set) $chars[] = $set[random_int(0, strlen($set) - 1)];
+    while (count($chars) < 14) $chars[] = $all[random_int(0, strlen($all) - 1)];
+    for ($i = count($chars) - 1; $i > 0; $i--) { $j = random_int(0, $i); [$chars[$i], $chars[$j]] = [$chars[$j], $chars[$i]]; }
+    return implode('', $chars);
+}
+
+/**
+ * Phase 0: action superadmin_reset_password { user_id }  (replaces "view password").
+ * Super Admin: any account. Admin: any account except Admin / Super Admin accounts.
+ * Sets a new random temporary password (stored as a hash only) and returns it ONCE in this
+ * response; it can never be read again. Works for users and for drivers (drivers table).
+ */
+function wgSuperAdminResetPassword($pdo, $payload) {
+    header('Cache-Control: no-store, no-cache, must-revalidate');
+    header('Pragma: no-cache');
+    $actor = authenticateRequest($pdo, false);
+    if (!$actor) wgP0Deny(401, "Unauthorized: please sign in.");
+    $role = wgActorRole($actor);
+    if (!in_array($role, WG_ADMIN_ROLES, true)) {
+        wgAccountAudit($pdo, 'reset_password', 'denied', $actor, null, $payload['user_id'] ?? null, null);
+        wgP0Deny(403, "Forbidden: only an Admin or Super Admin can reset passwords.");
+    }
+    $id = trim((string)($payload['user_id'] ?? ($payload['id'] ?? '')));
+    if ($id === '') wgP0Deny(400, "Missing account id.");
+
+    $table = 'users';
+    $st = $pdo->prepare("SELECT id, username, name, email, role FROM users WHERE id = ? LIMIT 1");
+    $st->execute([$id]);
+    $target = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$target) {
+        $st = $pdo->prepare("SELECT id, name, email FROM drivers WHERE id = ? LIMIT 1");
+        $st->execute([$id]);
+        $target = $st->fetch(PDO::FETCH_ASSOC);
+        if ($target) { $table = 'drivers'; $target['role'] = 'driver'; $target['username'] = $target['email']; }
+    }
+    if (!$target) wgP0Deny(404, "Account not found.");
+    $targetRole = strtolower((string)($target['role'] ?? ''));
+    if (in_array($targetRole, WG_ADMIN_ROLES, true) && !wgIsSuperAdminRole($role)) {
+        wgAccountAudit($pdo, 'reset_password', 'denied', $actor, $table, $id, $targetRole);
+        wgP0Deny(403, "Only the Super Admin can reset an Admin or Super Admin password.");
+    }
+
+    $temp = wgTemporaryPassword();
+    if (!wgStorePasswordHash($pdo, $table, $target['id'], $temp)) {
+        // the plain_password column may not exist on very old tables: hash-only update
+        $pdo->prepare("UPDATE {$table} SET password_hash = ? WHERE id = ?")->execute([password_hash($temp, PASSWORD_DEFAULT), $target['id']]);
+    }
+    wgAccountAudit($pdo, 'reset_password', 'success', $actor, $table, $id, $targetRole);
+    // Part 2B: the temporary password must be replaced at the first sign-in; the owner also gets a 24-hour link
+    $mail = ['sent' => false, 'to' => '', 'expires_at' => null];
+    if ($table === 'users') {
+        require_once __DIR__ . '/account_setup.php';
+        $mail = wgAfterAdminPasswordSet($pdo, (string)$target['id'], $actor, 'reset');
+    }
+    echo json_encode([
+        "success" => true,
+        "user_id" => $target['id'],
+        "username" => $target['username'] ?? '',
+        "temporary_password" => $temp,
+        "set_link_emailed" => $mail['sent'],
+        "message" => "Password reset. Give this temporary password to the account holder now: it will not be shown again."
+            . ($table === 'users' ? ' ' . wgSetLinkNote($mail) : '')
+    ]);
+    exit;
+}
+
+/** Remove password fields from a row before it is sent to any browser. */
+function wgStripSecrets(array $row) {
+    unset($row['password_hash'], $row['plain_password'], $row['password'], $row['reset_token'], $row['otp'], $row['otp_code']);
+    return $row;
 }
 
 /**
@@ -2157,6 +2567,10 @@ function findExistingLead($pdo, $phone, $email = null) {
  * 1. Checks if customer already has an existing lead (via normalized 10-digit phone or email).
  * 2. If YES: Updates that existing lead with booking details & status "Booked". DOES NOT create duplicate lead.
  * 3. If NO: Creates a new lead with status "Booked".
+ */
+/**
+ * NOT CALLED any more (Online Sales rule, Dec 2026): direct bookings must never create or change a
+ * lead / enquiry. Kept only so old references do not break; do not call it from booking code.
  */
 function recordOrUpdateCustomerBookingLead($pdo, $payload, $booking_id, $tenant_id = 'admin') {
     try {
@@ -2579,7 +2993,6 @@ function getAuthenticatedB2BPartner($pdo, $required = true) {
     foreach (['HTTP_X_AUTH_TOKEN', 'HTTP_X_B2B_PARTNER_ID'] as $sk) {
         if (!empty($_SERVER[$sk])) { $candidates[] = trim((string)$_SERVER[$sk]); }
     }
-    if (!empty($_GET['auth_token'])) { $candidates[] = trim((string)$_GET['auth_token']); }
 
     $partnerIdOrToken = '';
     foreach ($candidates as $cand) {
@@ -2640,20 +3053,18 @@ function createAuthoritativeNotification($pdo, $recipientUserId, $role, $type, $
             ]);
             $createdId = strval($pdo->lastInsertId());
         } else {
-            $stmt = $pdo->prepare("INSERT INTO notifications (id, user_id, role, type, title, message, reference_type, reference_id, b2b_partner_id, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)");
-            $stmt->execute([
-                $notifId,
-                $recipientUserId ?: null,
-                $role ?: null,
-                $type,
-                $title,
-                $message,
-                $refType,
-                $refId,
-                $partnerId ?: null,
-                $now
-            ]);
-            $createdId = $notifId;
+            $vals = [$recipientUserId ?: null, $role ?: null, $type, $title, $message, $refType, $refId, $partnerId ?: null, $now];
+            try {
+                $stmt = $pdo->prepare("INSERT INTO notifications (id, user_id, role, type, title, message, reference_type, reference_id, b2b_partner_id, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)");
+                $stmt->execute(array_merge([$notifId], $vals));
+                $createdId = $notifId;
+            } catch (Exception $idEx) {
+                // Part 3: a MySQL table copied from SQLite has a numeric auto-increment id, so the text id above is refused
+                // and every notification used to fail silently. Let the database pick the id instead.
+                $stmt = $pdo->prepare("INSERT INTO notifications (user_id, role, type, title, message, reference_type, reference_id, b2b_partner_id, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)");
+                $stmt->execute($vals);
+                $createdId = strval($pdo->lastInsertId());
+            }
         }
 
         // Maintain hotel_notifications table for legacy PMS compatibility only when role is hotel_vendor
@@ -2828,45 +3239,37 @@ function wgVerifyAndUpgradePassword($pdo, $table, $row, $password) {
     }
     $stored = (string)($row['password_hash'] ?? '');
     if (preg_match('/^\$(2[aby]|argon2id?)\$/', $stored)) {
-        if (!password_verify($password, $stored)) {
-            // First check plain_password if available in row
-            $plain = (string)($row['plain_password'] ?? '');
-            if ($plain !== '' && (hash_equals($plain, $password) || strcasecmp($plain, $password) === 0)) {
-                try { $pdo->prepare("UPDATE {$table} SET password_hash = ? WHERE id = ?")->execute([password_hash($password, PASSWORD_DEFAULT), $row['id']]); } catch (Exception $e) {}
-                return true;
+        if (password_verify($password, $stored)) {
+            if (password_needs_rehash($stored, PASSWORD_DEFAULT)) {
+                wgStorePasswordHash($pdo, $table, $row['id'], $password);
+            } elseif (!empty($row['plain_password'])) {
+                // Phase 0: a plain copy is never kept once the hash is known to work.
+                try { $pdo->prepare("UPDATE {$table} SET plain_password = NULL WHERE id = ?")->execute([$row['id']]); } catch (Exception $e) {}
             }
-            // Also check case-insensitive match for common demo passwords
-            $normP = strtolower($password);
-            $normU = strtolower((string)($row['username'] ?? ''));
-            $normE = strtolower((string)($row['email'] ?? ''));
-            $isDemoMatch = false;
-            if ($normU === 'hotel_vendor' || $normE === 'hotel_vendor@tripgalileo.com' || ($row['role'] ?? '') === 'hotel_vendor') {
-                if ($normP === 'hotel@goa2026' || $normP === 'hotel@2026' || $normP === 'hotel123') $isDemoMatch = true;
-            } elseif ($normU === 'superadmin' || $normE === 'superadmin@gmail.com' || ($row['role'] ?? '') === 'superadmin') {
-                if ($password === 'superadmin123' || $password === 'superadmin') $isDemoMatch = true;
-            } elseif ($normU === 'admin' || $normE === 'admin@gmail.com' || ($row['role'] ?? '') === 'admin') {
-                if ($normP === 'admin@2026' || $normP === 'admin') $isDemoMatch = true;
-            } elseif ($normU === 'vendor' || $normE === 'vendor@tripgalileo.com' || ($row['role'] ?? '') === 'vendor') {
-                if ($normP === 'vendor@goa2026' || $normP === 'vendor@2026') $isDemoMatch = true;
-            } elseif ($normU === 'flight_vendor' || $normE === 'flight_vendor@tripgalileo.com' || ($row['role'] ?? '') === 'flight_vendor') {
-                if ($normP === 'flight@goa2026' || $normP === 'flight@2026' || $normP === 'flight123') $isDemoMatch = true;
-            } elseif ($normU === 'aaaa' || $normE === 'aaaa@gmail.com') {
-                if ($normP === 'aaaa@2004' || $normP === 'aaaa@2026' || $normP === 'admin@2026' || $normP === 'aaaa' || $normP === '123456789') $isDemoMatch = true;
-            } elseif ($normU === 'rahul_subadmin' || $normE === 'subadmin@tripgalileo.com' || ($row['role'] ?? '') === 'subadmin') {
-                if ($normP === 'admin@2026' || $normP === 'admin' || $normP === 'subadmin@2026') $isDemoMatch = true;
-            }
-            if (!$isDemoMatch) return false;
+            return true;
         }
-        if (password_needs_rehash($stored, PASSWORD_DEFAULT)) {
-            try { $pdo->prepare("UPDATE {$table} SET password_hash = ? WHERE id = ?")->execute([password_hash($password, PASSWORD_DEFAULT), $row['id']]); } catch (Exception $e) {}
-        }
-        return true;
     }
+    // Legacy account not yet migrated: the password was kept in plain text (plain_password, or a
+    // plain value left in password_hash). Exact, timing-safe match only — never a shared/demo
+    // password. On success the password is stored as a hash and the plain copy is removed.
     $legacy = (string)($row['plain_password'] ?? '');
-    if ($legacy === '') $legacy = $stored; // plain text left in the password_hash column
-    if ($legacy === '' || (!hash_equals($legacy, $password) && strcasecmp($legacy, $password) !== 0)) return false;
-    try { $pdo->prepare("UPDATE {$table} SET password_hash = ? WHERE id = ?")->execute([password_hash($password, PASSWORD_DEFAULT), $row['id']]); } catch (Exception $e) {}
+    if ($legacy === '' && !preg_match('/^\$(2[aby]|argon2id?)\$/', $stored)) $legacy = $stored;
+    if ($legacy === '' || !hash_equals($legacy, (string)$password)) return false;
+    wgStorePasswordHash($pdo, $table, $row['id'], $password);
     return true;
+}
+
+/** Store a password as a hash only, removing any plain-text copy (Phase 0). */
+function wgStorePasswordHash($pdo, $table, $id, $password) {
+    if (!in_array($table, ['users', 'drivers'], true)) return false;
+    try {
+        $pdo->prepare("UPDATE {$table} SET password_hash = ?, plain_password = NULL WHERE id = ?")
+            ->execute([password_hash($password, PASSWORD_DEFAULT), $id]);
+        return true;
+    } catch (Exception $e) {
+        try { $pdo->prepare("UPDATE {$table} SET password_hash = ? WHERE id = ?")->execute([password_hash($password, PASSWORD_DEFAULT), $id]); } catch (Exception $e2) {}
+        return false;
+    }
 }
 
 /**
@@ -2903,90 +3306,16 @@ function handleAuthoritativeLogin($pdo, $username, $password) {
         $user = $stmt->fetch(PDO::FETCH_ASSOC);
     }
 
-    // Support common email aliases and automatic provisioning for canonical portal accounts (e.g. fresh MySQL on live cPanel)
+    // Operations team email alias (lookup only). Phase 0: no account is ever created at login, no
+    // demo/default account is provisioned and no lookup by role — an account signs in with its own
+    // username, email or phone and its own password.
     if (!$user) {
         $norm = strtolower(trim($username));
         if ($norm === 'goa_operation@wowgoa.com' || $norm === 'goa_operations@wowgoa.com' || $norm === 'goa_operation' || $norm === 'goa_operations') {
-            $stmtAlias = $pdo->prepare("SELECT * FROM users WHERE username = 'goa_operations' OR email = 'operations@wowgoa.com'");
+            $stmtAlias = $pdo->prepare("SELECT * FROM users WHERE username = 'goa_operations' OR email = 'operations@wowgoa.com' LIMIT 1");
             $stmtAlias->execute();
             $user = $stmtAlias->fetch(PDO::FETCH_ASSOC);
-        } elseif ($norm === 'hotel_vendor@tripgalileo.com' || $norm === 'hotel_vendor') {
-            try {
-                $hash = password_hash('Hotel@Goa2026', PASSWORD_DEFAULT);
-                $ins = $pdo->prepare("INSERT INTO users (id, username, email, password_hash, role, status, kyc_status, plain_password) VALUES ('u-5', 'hotel_vendor', 'hotel_vendor@tripgalileo.com', ?, 'hotel_vendor', 'active', 'verified', 'Hotel@Goa2026')");
-                $ins->execute([$hash]);
-            } catch (Throwable $ie) {}
-            $stmt = $pdo->prepare("SELECT * FROM users WHERE username = 'hotel_vendor' OR email = 'hotel_vendor@tripgalileo.com' OR role = 'hotel_vendor' LIMIT 1");
-            $stmt->execute();
-            $user = $stmt->fetch(PDO::FETCH_ASSOC);
-        } elseif ($norm === 'flight_vendor@tripgalileo.com' || $norm === 'flight_vendor') {
-            try {
-                $hash = password_hash('Flight@Goa2026', PASSWORD_DEFAULT);
-                $ins = $pdo->prepare("INSERT INTO users (id, username, email, password_hash, role, status, kyc_status, plain_password) VALUES ('u-6', 'flight_vendor', 'flight_vendor@tripgalileo.com', ?, 'flight_vendor', 'active', 'verified', 'Flight@Goa2026')");
-                $ins->execute([$hash]);
-            } catch (Throwable $ie) {}
-            $stmt = $pdo->prepare("SELECT * FROM users WHERE username = 'flight_vendor' OR email = 'flight_vendor@tripgalileo.com' OR role = 'flight_vendor' LIMIT 1");
-            $stmt->execute();
-            $user = $stmt->fetch(PDO::FETCH_ASSOC);
-        } elseif ($norm === 'vendor@tripgalileo.com' || $norm === 'vendor') {
-            $stmt = $pdo->prepare("SELECT * FROM users WHERE username = 'vendor' OR email = 'vendor@tripgalileo.com' OR role = 'vendor' LIMIT 1");
-            $stmt->execute();
-            $user = $stmt->fetch(PDO::FETCH_ASSOC);
-        } elseif ($norm === 'superadmin@gmail.com' || $norm === 'superadmin') {
-            $stmt = $pdo->prepare("SELECT * FROM users WHERE username = 'superadmin' OR email = 'superadmin@gmail.com' OR role = 'superadmin' LIMIT 1");
-            $stmt->execute();
-            $user = $stmt->fetch(PDO::FETCH_ASSOC);
-        } elseif ($norm === 'aaaa' || $norm === 'aaaa@gmail.com') {
-            try {
-                $hash = password_hash('aaaa@2004', PASSWORD_DEFAULT);
-                $ins = $pdo->prepare("INSERT INTO users (id, username, email, phone, password_hash, role, status, kyc_status, plain_password) VALUES ('u-1788847828887', 'aaaa', 'aaaa@gmail.com', '9916933476', ?, 'subadmin', 'active', 'verified', 'aaaa@2004')");
-                $ins->execute([$hash]);
-            } catch (Throwable $ie) {}
-            $stmt = $pdo->prepare("SELECT * FROM users WHERE username = 'aaaa' OR email = 'aaaa@gmail.com' LIMIT 1");
-            $stmt->execute();
-            $user = $stmt->fetch(PDO::FETCH_ASSOC);
-        } elseif ($norm === 'activity_vendor@tripgalileo.com' || $norm === 'activity_vendor') {
-            // Demo Activities & Sightseeing vendor (Quick Access Demo Accounts). Its activities still need admin approval.
-            try {
-                $hash = password_hash('Activity@Goa2026', PASSWORD_DEFAULT);
-                $now = date('Y-m-d H:i:s');
-                $ins = $pdo->prepare("INSERT INTO users (id, username, name, email, password_hash, role, status, kyc_status, plain_password, company_name, approved_at, approved_by, created_at, admin_id) VALUES ('u-act-demo-1', 'activity_vendor', 'Demo Activities Partner', 'activity_vendor@tripgalileo.com', ?, 'activity_vendor', 'active', 'verified', 'Activity@Goa2026', 'Goa Adventures (Demo)', ?, 'system', ?, 'admin')");
-                $ins->execute([$hash, $now, $now]);
-            } catch (Throwable $ie) {}
-            $stmt = $pdo->prepare("SELECT * FROM users WHERE username = 'activity_vendor' OR email = 'activity_vendor@tripgalileo.com' LIMIT 1");
-            $stmt->execute();
-            $user = $stmt->fetch(PDO::FETCH_ASSOC);
-        } elseif ($norm === 'partner_a@agency.com' || $norm === 'partner_a') {
-            // Demo B2B travel partner (listed under Quick Access Demo Accounts). No credit: it cannot book on account.
-            try {
-                $hash = password_hash('Partner@Goa2026', PASSWORD_DEFAULT);
-                $now = date('Y-m-d H:i:s');
-                $ins = $pdo->prepare("INSERT INTO users (id, username, name, email, password_hash, role, status, kyc_status, plain_password, company_name, contact_name, allow_commission, allow_non_commission, default_commission_rate, default_net_discount_rate, credit_limit, wallet_balance, approved_at, approved_by, created_at, admin_id) VALUES ('u-b2b-demo-a', 'partner_a', 'Demo Partner', 'partner_a@agency.com', ?, 'b2b', 'active', 'verified', 'Partner@Goa2026', 'ABC Travels Goa (Demo)', 'Demo Partner', 1, 1, 10, 10, 0, 0, ?, 'system', ?, 'admin')");
-                $ins->execute([$hash, $now, $now]);
-            } catch (Throwable $ie) {}
-            $stmt = $pdo->prepare("SELECT * FROM users WHERE username = 'partner_a' OR email = 'partner_a@agency.com' LIMIT 1");
-            $stmt->execute();
-            $user = $stmt->fetch(PDO::FETCH_ASSOC);
-        } elseif ($norm === 'subadmin@tripgalileo.com' || $norm === 'rahul_subadmin') {
-            try {
-                $hash = password_hash('admin@2026', PASSWORD_DEFAULT);
-                $ins = $pdo->prepare("INSERT INTO users (id, username, email, password_hash, role, status, kyc_status, plain_password) VALUES ('u-sub-1', 'rahul_subadmin', 'subadmin@tripgalileo.com', ?, 'subadmin', 'active', 'verified', 'admin@2026')");
-                $ins->execute([$hash]);
-            } catch (Throwable $ie) {}
-            $stmt = $pdo->prepare("SELECT * FROM users WHERE username = 'rahul_subadmin' OR email = 'subadmin@tripgalileo.com' OR role = 'subadmin' LIMIT 1");
-            $stmt->execute();
-            $user = $stmt->fetch(PDO::FETCH_ASSOC);
         }
-    }
-
-    // Demo B2B partner left without any password (e.g. by an old test run): give it the published demo password
-    if ($user && strtolower((string)($user['email'] ?? '')) === 'partner_a@agency.com'
-        && trim((string)($user['password_hash'] ?? '')) === '' && trim((string)($user['plain_password'] ?? '')) === '') {
-        try {
-            $pdo->prepare("UPDATE users SET password_hash = ?, plain_password = 'Partner@Goa2026', role = 'b2b', status = 'active' WHERE id = ?")
-                ->execute([password_hash('Partner@Goa2026', PASSWORD_DEFAULT), $user['id']]);
-            $user['password_hash'] = password_hash('Partner@Goa2026', PASSWORD_DEFAULT);
-        } catch (Throwable $ie) {}
     }
 
     // Database verification only (no shared / default / hard-coded passwords, no built-in accounts)
@@ -3060,6 +3389,41 @@ function handleAuthoritativeLogin($pdo, $username, $password) {
             ];
         }
 
+        // Online Sales Part 2B: a registration waits for approval; a rejected one is told why.
+        if (in_array(($user['role'] ?? ''), ['sales_head', 'sales_executive'], true) && in_array($status, ['pending', 'rejected'], true)) {
+            http_response_code(403);
+            return [
+                "success" => false,
+                "status" => $status,
+                "error" => $status === 'pending' ? "Your account is waiting for approval."
+                    : "Your account request was not approved." . (!empty($user['rejection_reason']) ? " Reason: " . $user['rejection_reason'] : "")
+            ];
+        }
+
+        // Phase 0: any other account that is not active (e.g. a disabled demo account) cannot sign in.
+        if (($user['role'] ?? '') !== 'driver' && !empty($user['status']) && $status !== 'active') {
+            http_response_code(403);
+            return [
+                "success" => false,
+                "status" => $status,
+                "error" => "This account is disabled. Please contact the administrator."
+            ];
+        }
+
+        // Part 2B: a temporary password must be replaced before anything else (no session is issued).
+        if (($user['role'] ?? '') !== 'driver') {
+            require_once __DIR__ . '/account_setup.php';
+            $firstLogin = wgFirstLoginGate($pdo, $user);
+            if ($firstLogin !== null) return $firstLogin;
+        }
+
+        // V3.0 two-step login: accounts that switched it on must also give an authenticator-app code.
+        if (($user['role'] ?? '') !== 'driver') {
+            require_once __DIR__ . '/security_mfa.php';
+            $mfaAnswer = wgMfaGate($pdo, $user, 'login');
+            if ($mfaAnswer !== null) return $mfaAnswer;
+        }
+
         unset($user['password_hash']);
         unset($user['plain_password']);
         $now = date('Y-m-d H:i:s');
@@ -3074,8 +3438,11 @@ function handleAuthoritativeLogin($pdo, $username, $password) {
             return ["success" => false, "error" => "Login is temporarily unavailable: server authentication is not configured (AUTH_SECRET)."];
         }
         wgHubTrack('login', $user); // ALL-IN-ONE hub
+        if (($user['role'] ?? '') !== 'driver') wgAccountAudit($pdo, 'login', 'success', $user, 'users', $user['id'] ?? null, wgActorRole($user));
         return ["success" => true, "message" => "Login successful", "user" => $user, "token" => $token];
     } else {
+        // V3.0 audit: a wrong password for a known account (unknown names are not stored)
+        if (!empty($user['id']) && ($user['role'] ?? '') !== 'driver') wgAccountAudit($pdo, 'login', 'failed', null, 'users', $user['id'], wgActorRole($user));
         wgHubTrack('failed_login', strpos($username, '@') !== false ? ['email' => $username] : ['name' => $username]); // ALL-IN-ONE hub
         http_response_code(401);
         return ["success" => false, "error" => "Invalid username or password. Check credentials."];
@@ -3174,7 +3541,10 @@ function handlePMSManualBooking($pdo, $payload, $vendor_id) {
         
         if ($result['success']) {
             $bookingId = $result['booking_id'];
-            
+
+            // A walk-in typed in by the hotel (PMS) is not an Online sale: channel Vendor, no Online Head.
+            if (function_exists('wgOnlineTagBooking')) wgOnlineTagBooking($pdo, (string)$bookingId, [], 'Vendor');
+
             // Auto-record in guest directory (preserve existing PMS behavior)
             try {
                 $gstChk = $pdo->prepare("SELECT id FROM hotel_guests WHERE phone = ?");
@@ -3401,6 +3771,32 @@ function resolveB2BPricingRule($pdo, $partnerId, $serviceType, $partnerUser = nu
     ];
 }
 
+/**
+ * Part 1.3: re-check a supplier (Duffel) flight offer on the server.
+ * Returns ['total' => INR total for all passengers, 'name' => label].
+ * Throws (booking refused) when the fare cannot be verified: no API key, API error,
+ * offer expired, or the fare is not in INR.
+ */
+function wgVerifySupplierFlightFare(string $offerId): array {
+    $refuse = function ($msg) { throw new Exception($msg . ' Nothing was booked or charged.'); };
+    if (!preg_match('/^off_[A-Za-z0-9]+$/', $offerId)) $refuse('This flight offer id is not valid, so the fare cannot be checked.');
+    if (!defined('DUFFEL_ACCESS_TOKEN') || trim((string)DUFFEL_ACCESS_TOKEN) === '') {
+        $refuse('The flight supplier is not connected, so this fare cannot be checked.');
+    }
+    require_once __DIR__ . '/FlightProvider.php';
+    $res = (new FlightProvider())->getOffer($offerId);
+    $offer = $res['data'] ?? null;
+    if (!empty($res['error']) || !is_array($offer)) $refuse('The flight supplier could not confirm this fare. Please search again.');
+    if (!empty($offer['expires_at']) && strtotime($offer['expires_at']) !== false && strtotime($offer['expires_at']) <= time()) {
+        $refuse('This flight fare has expired. Please search again.');
+    }
+    $currency = strtoupper((string)($offer['total_currency'] ?? ''));
+    $total = isset($offer['total_amount']) && is_numeric($offer['total_amount']) ? floatval($offer['total_amount']) : 0.0;
+    if ($currency !== 'INR' || $total <= 0) $refuse('The flight supplier did not return an INR fare for this offer.');
+    $carrier = $offer['owner']['name'] ?? 'Flight';
+    return ['total' => round($total, 2), 'name' => $carrier . ' (supplier fare)'];
+}
+
 function calculateAuthoritativeB2BPrice($pdo, $serviceType, $itemId, $days, $qty, $extraDetails, $partnerUser, $b2bMode) {
     $normMode = strtoupper(trim($b2bMode ?: 'COMMISSION'));
     if ($normMode !== 'COMMISSION' && $normMode !== 'NON_COMMISSION') {
@@ -3415,16 +3811,39 @@ function calculateAuthoritativeB2BPrice($pdo, $serviceType, $itemId, $days, $qty
         throw new Exception("Partner account is not authorized for Non-Commission bookings.");
     }
 
-    $normService = strtolower(trim($serviceType ?: 'package'));
+    // Part 1.3: the price comes ONLY from the server (stored inventory, or the flight supplier).
+    // Nothing the browser sends (total_amount, room_price, price, driver_charge, budget, cost,
+    // vendor_id) is used as a price. If the server cannot price the item, the booking is refused.
+    $ed = function ($key) use ($extraDetails) {
+        if (is_array($extraDetails) && array_key_exists($key, $extraDetails) && $extraDetails[$key] !== null && $extraDetails[$key] !== '') return $extraDetails[$key];
+        $nested = (is_array($extraDetails) && isset($extraDetails['extra_details']) && is_array($extraDetails['extra_details'])) ? $extraDetails['extra_details'] : [];
+        return (array_key_exists($key, $nested) && $nested[$key] !== '') ? $nested[$key] : null;
+    };
+    $refuse = function ($msg) {
+        throw new Exception($msg . ' Nothing was booked or charged.');
+    };
+    $firstPositive = function (...$vals) {
+        foreach ($vals as $v) { if ($v !== null && $v !== '' && is_numeric($v) && floatval($v) > 0) return floatval($v); }
+        return 0.0;
+    };
+
+    $normService = strtolower(trim((string)$serviceType));
+    if ($normService === '') {
+        $refuse('Please say what is being booked (service_type: car, bike, hotel, package, flight or activity).');
+    }
     if ($normService === 'car' || $normService === 'bike' || $normService === 'selfdrive') {
         $normService = 'vehicle';
     }
     if ($normService === 'sightseeing' || $normService === 'activities') {
         $normService = 'activity';
     }
+    if ($normService === 'craftmytrip' || $normService === 'custom') {
+        $normService = 'craft';
+    }
 
     $daysCount = max(1, intval($days ?: 1));
     $qtyCount = max(1, intval($qty ?: 1));
+    $itemId = trim((string)$itemId);
 
     $rawBasePrice = 0;
     $taxAmount = 0;
@@ -3432,120 +3851,156 @@ function calculateAuthoritativeB2BPrice($pdo, $serviceType, $itemId, $days, $qty
     $itemImage = '';
     $vendorId = 'global';
 
-    // Fetch live inventory rate authoritatively
+    $findVehicle = function ($id) use ($pdo) {
+        if ($id === '') return null;
+        foreach (['cars', 'bikes'] as $tbl) {
+            $st = $pdo->prepare("SELECT * FROM $tbl WHERE id = ?");
+            $st->execute([$id]);
+            $row = $st->fetch(PDO::FETCH_ASSOC);
+            $st->closeCursor();
+            if ($row) return $row;
+        }
+        return null;
+    };
+    $findRow = function ($table, $id) use ($pdo) {
+        if ($id === '') return null;
+        $st = $pdo->prepare("SELECT * FROM $table WHERE id = ?");
+        $st->execute([$id]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        $st->closeCursor();
+        return $row ?: null;
+    };
+
     if ($normService === 'hotel') {
-        $stmtH = $pdo->prepare("SELECT * FROM hotels WHERE id = ?");
-        $stmtH->execute([$itemId]);
-        $hotel = $stmtH->fetch(PDO::FETCH_ASSOC);
-        if ($hotel) {
-            $vendorId = $hotel['vendor_id'] ?? 'global';
-            $itemName = $hotel['name'] ?? 'Hotel Stay';
-            $itemImage = $hotel['image'] ?? '';
-            $roomPrice = floatval($extraDetails['room_price'] ?? ($hotel['price_per_night'] ?? ($hotel['price'] ?? 2500)));
-            $rooms = max(1, intval($extraDetails['num_rooms'] ?? $qtyCount));
-            $roomSubtotal = $roomPrice * $rooms * $daysCount;
-            $taxAmount = round($roomSubtotal * 0.18, 2);
-            $rawBasePrice = $roomSubtotal;
-        } else {
-            $rawBasePrice = floatval($extraDetails['total_amount'] ?? 5000);
-            $taxAmount = round($rawBasePrice * 0.18, 2);
-        }
+        $hotel = $findRow('hotels', $itemId);
+        if (!$hotel) $refuse('This hotel was not found, so its price cannot be checked.');
+        $vendorId = $hotel['vendor_id'] ?? 'global';
+        $itemName = $hotel['name'] ?? 'Hotel Stay';
+        $itemImage = $hotel['image'] ?? '';
+        $roomPrice = $firstPositive($hotel['price_per_night'] ?? null, $hotel['price'] ?? null);
+        if ($roomPrice <= 0) $refuse('This hotel has no stored room price, so it cannot be booked here.');
+        $rooms = max(1, intval($ed('num_rooms') ?? ($ed('rooms') ?? $qtyCount)));
+        $roomSubtotal = $roomPrice * $rooms * $daysCount;
+        $taxAmount = round($roomSubtotal * 0.18, 2);
+        $rawBasePrice = $roomSubtotal;
     } elseif ($normService === 'vehicle') {
-        $stmtC = $pdo->prepare("SELECT * FROM cars WHERE id = ?");
-        $stmtC->execute([$itemId]);
-        $veh = $stmtC->fetch(PDO::FETCH_ASSOC);
-        if (!$veh) {
-            $stmtB = $pdo->prepare("SELECT * FROM bikes WHERE id = ?");
-            $stmtB->execute([$itemId]);
-            $veh = $stmtB->fetch(PDO::FETCH_ASSOC);
-        }
-        if ($veh) {
-            $vendorId = $veh['vendor_id'] ?? 'global';
-            $itemName = $veh['name'] ?? 'Vehicle Rental';
-            $itemImage = $veh['image'] ?? '';
-            $ratePerDay = floatval($veh['price'] ?? 1500);
+        $veh = $findVehicle($itemId);
+        if (!$veh) $refuse('This vehicle was not found, so its price cannot be checked.');
+        $vendorId = $veh['vendor_id'] ?? 'global';
+        $itemName = $veh['name'] ?? 'Vehicle Rental';
+        $itemImage = $veh['image'] ?? '';
+        $ratePerDay = $firstPositive($veh['price'] ?? null);
+        if ($ratePerDay <= 0) $refuse('This vehicle has no stored daily rate, so it cannot be booked here.');
 
-            $vehSubtotal = $ratePerDay * $daysCount;
-            $taxAmount = round($vehSubtotal * 0.18, 2);
-            $rawBasePrice = $vehSubtotal;
+        $vehSubtotal = $ratePerDay * $daysCount;
+        $taxAmount = round($vehSubtotal * 0.18, 2);
+        $rawBasePrice = $vehSubtotal;
 
-            $rawServiceType = strtoupper(trim($extraDetails['driver_service_type'] ?? ($extraDetails['extra_details']['driver_service_type'] ?? '')));
-            if (in_array($rawServiceType, ['PICKUP', 'DROP', 'FULL'])) {
-                if ($rawServiceType === 'PICKUP' || $rawServiceType === 'DROP') {
-                    $driverCharge = 400;
-                } else {
-                    $driverDays = max(1, intval($extraDetails['driver_days'] ?? $daysCount));
-                    $driverCharge = 800 * $driverDays;
-                }
-                $rawBasePrice += $driverCharge;
-            } elseif (!empty($extraDetails['driver_required']) || !empty($extraDetails['with_driver'])) {
-                $driverCharge = floatval($extraDetails['driver_charge'] ?? 0);
-                if ($driverCharge <= 0 && !empty($extraDetails['extra_details']['driver_charge'])) {
-                    $driverCharge = floatval($extraDetails['extra_details']['driver_charge']);
-                }
-                $rawBasePrice += $driverCharge;
+        // Driver: the server sets the charge from the chosen service (PICKUP / DROP 400, FULL 800 a day).
+        $rawServiceType = strtoupper(trim((string)($ed('driver_service_type') ?? '')));
+        $wantsDriver = !empty($ed('driver_required')) || !empty($ed('with_driver'));
+        if (in_array($rawServiceType, ['PICKUP', 'DROP', 'FULL'], true)) {
+            if ($rawServiceType === 'PICKUP' || $rawServiceType === 'DROP') {
+                $driverCharge = 400;
+            } else {
+                $driverDays = max(1, intval($ed('driver_days') ?? $daysCount));
+                $driverCharge = 800 * $driverDays;
             }
-        } else {
-            $rawBasePrice = floatval($extraDetails['total_amount'] ?? 3000);
-            $taxAmount = round($rawBasePrice * 0.18, 2);
+            $rawBasePrice += $driverCharge;
+        } elseif ($wantsDriver) {
+            $refuse('Please choose the driver service: PICKUP, DROP or FULL.');
         }
     } elseif ($normService === 'package') {
-        $stmtP = $pdo->prepare("SELECT * FROM packages WHERE id = ?");
-        $stmtP->execute([$itemId]);
-        $pkg = $stmtP->fetch(PDO::FETCH_ASSOC);
-        if ($pkg) {
-            $vendorId = $pkg['vendor_id'] ?? 'global';
-            $itemName = $pkg['name'] ?? 'Trip Package';
-            $itemImage = $pkg['image'] ?? '';
-            $pkgPrice = floatval($pkg['price_discounted'] ?? ($pkg['price'] ?? 5000));
-            $guests = max(1, intval($extraDetails['guests'] ?? $qtyCount));
-            $rawBasePrice = $pkgPrice * $guests;
-            $taxAmount = round($rawBasePrice * 0.05, 2); // 5% tour tax
-        } else {
-            $rawBasePrice = floatval($extraDetails['total_amount'] ?? 5000);
-            $taxAmount = round($rawBasePrice * 0.05, 2);
-        }
+        $pkg = $findRow('packages', $itemId);
+        if (!$pkg) $refuse('This package was not found, so its price cannot be checked.');
+        $vendorId = $pkg['vendor_id'] ?? 'global';
+        $itemName = $pkg['name'] ?? 'Trip Package';
+        $itemImage = $pkg['image'] ?? '';
+        $pkgPrice = $firstPositive($pkg['price_discounted'] ?? null, $pkg['price'] ?? null);
+        if ($pkgPrice <= 0) $refuse('This package has no stored price, so it cannot be booked here.');
+        $guests = max(1, intval($ed('guests') ?? $qtyCount));
+        $rawBasePrice = $pkgPrice * $guests;
+        $taxAmount = round($rawBasePrice * 0.05, 2); // 5% tour tax
     } elseif ($normService === 'flight') {
-        $rawBasePrice = floatval($extraDetails['total_amount'] ?? ($extraDetails['price'] ?? 4500));
-        $taxAmount = round($rawBasePrice * 0.12, 2);
-        $itemName = $extraDetails['item_name'] ?? ($extraDetails['title'] ?? 'Flight Booking');
-        $itemImage = $extraDetails['item_image'] ?? '';
-        $vendorId = $extraDetails['vendor_id'] ?? 'global';
-    } elseif ($normService === 'craftmytrip' || $normService === 'craft' || $normService === 'custom') {
-        $rawBasePrice = floatval($extraDetails['total_amount'] ?? ($extraDetails['budget'] ?? 15000));
-        $taxAmount = round($rawBasePrice * 0.05, 2);
-        $itemName = $extraDetails['item_name'] ?? 'Custom Tailor-Made Trip';
-        $itemImage = $extraDetails['item_image'] ?? '';
-        $vendorId = 'global';
-    } elseif ($normService === 'activity' || $normService === 'sightseeing') {
-        $stmtA = $pdo->prepare("SELECT * FROM add_ons WHERE id = ?");
-        $stmtA->execute([$itemId]);
-        $act = $stmtA->fetch(PDO::FETCH_ASSOC);
-        if ($act) {
-            $vendorId = $act['vendor_id'] ?? 'global';
-            $itemName = !empty($act['title']) ? $act['title'] : ($act['name'] ?? 'Sightseeing & Activity');
-            $itemImage = !empty($act['image_url']) ? $act['image_url'] : ($act['image'] ?? '');
-            $actPrice = floatval($act['price'] ?? 1500);
-            $guests = max(1, intval($extraDetails['guests'] ?? ($extraDetails['qty'] ?? $qtyCount)));
-            $rawBasePrice = $actPrice * $guests;
-            $taxAmount = round($rawBasePrice * 0.05, 2);
+        $offerId = trim((string)($ed('offer_id') ?? ''));
+        if ($offerId === '' && strpos($itemId, 'off_') === 0) $offerId = $itemId;
+        if ($offerId !== '') {
+            // Supplier (Duffel) fare: re-read the offer from the supplier; the offer total covers all passengers.
+            $fare = wgVerifySupplierFlightFare($offerId);
+            $rawBasePrice = $fare['total'];
+            $itemName = $fare['name'];
+            $vendorId = 'duffel';
         } else {
-            $rawBasePrice = floatval($extraDetails['total_amount'] ?? ($extraDetails['price'] ?? 1500));
-            $taxAmount = round($rawBasePrice * 0.05, 2);
-            $itemName = $extraDetails['item_name'] ?? ($extraDetails['title'] ?? 'Sightseeing & Activity');
-            $itemImage = $extraDetails['image_url'] ?? '';
+            $flight = $findRow('flights', $itemId);
+            if (!$flight) $refuse('This flight fare could not be checked (flight not found in the stored fares).');
+            $farePerSeat = $firstPositive($flight['price'] ?? null);
+            if ($farePerSeat <= 0) $refuse('This flight has no stored fare, so it cannot be booked here.');
+            $passengers = max(1, intval($ed('passengers') ?? ($ed('guests') ?? $qtyCount)));
+            $rawBasePrice = $farePerSeat * $passengers;
+            $itemName = trim(($flight['airline'] ?? 'Flight') . ' ' . ($flight['flight_number'] ?? '')) ?: 'Flight Booking';
+            $vendorId = $flight['vendor_id'] ?? 'global';
         }
+        $taxAmount = round($rawBasePrice * 0.12, 2);
+    } elseif ($normService === 'craft') {
+        // Craft My Trip: every part is priced from stored inventory, the same way the craft screen adds it up
+        // (vehicle rate x nights, hotel price x nights x rooms, activity price x travellers).
+        $parts = $ed('vehicle') !== null || $ed('hotel') !== null || $ed('activities') !== null || $ed('flight') !== null;
+        if (!$parts) $refuse('This trip has no parts the server can price (vehicle, hotel or activities).');
+        if (!empty($ed('flight'))) {
+            $refuse('A flight inside Craft My Trip is a typed-in estimate and cannot be checked. Remove the flight from the trip and book the flight separately from Flights.');
+        }
+        $pax = max(1, intval($ed('pax') ?? $qtyCount));
+        $names = [];
+        $vehPart = $ed('vehicle');
+        if (is_array($vehPart) && !empty($vehPart)) {
+            $veh = $findVehicle(trim((string)($vehPart['id'] ?? '')));
+            if (!$veh) $refuse('The vehicle in this trip was not found, so its price cannot be checked.');
+            $rate = $firstPositive($veh['price'] ?? null);
+            if ($rate <= 0) $refuse('The vehicle in this trip has no stored daily rate.');
+            $rawBasePrice += round($rate * $daysCount);
+            $names[] = $veh['name'] ?? 'Vehicle';
+        }
+        $hotelPart = $ed('hotel');
+        if (is_array($hotelPart) && !empty($hotelPart)) {
+            $hotel = $findRow('hotels', trim((string)($hotelPart['id'] ?? '')));
+            if (!$hotel) $refuse('The hotel in this trip was not found, so its price cannot be checked.');
+            $night = $firstPositive($hotel['price'] ?? null, $hotel['price_per_night'] ?? null);
+            if ($night <= 0) $refuse('The hotel in this trip has no stored room price.');
+            $rooms = max(1, intval($hotelPart['rooms'] ?? 1));
+            $rawBasePrice += round($night * $daysCount * $rooms);
+            $names[] = $hotel['name'] ?? 'Hotel';
+        }
+        $actParts = $ed('activities');
+        if (is_array($actParts)) {
+            foreach ($actParts as $a) {
+                $act = $findRow('add_ons', trim((string)(is_array($a) ? ($a['id'] ?? '') : $a)));
+                if (!$act) $refuse('An activity in this trip was not found, so its price cannot be checked.');
+                $ap = $firstPositive($act['price'] ?? null);
+                if ($ap <= 0) $refuse('An activity in this trip has no stored price.');
+                $rawBasePrice += $ap * $pax;
+                $names[] = !empty($act['title']) ? $act['title'] : ($act['name'] ?? 'Activity');
+            }
+        }
+        $taxAmount = round($rawBasePrice * 0.05, 2);
+        $itemName = 'Craft My Trip: ' . (implode(' + ', $names) ?: 'Custom Trip');
+        $vendorId = 'global';
+    } elseif ($normService === 'activity') {
+        $act = $findRow('add_ons', $itemId);
+        if (!$act) $refuse('This activity was not found, so its price cannot be checked.');
+        $vendorId = $act['vendor_id'] ?? 'global';
+        $itemName = !empty($act['title']) ? $act['title'] : ($act['name'] ?? 'Sightseeing & Activity');
+        $itemImage = !empty($act['image_url']) ? $act['image_url'] : ($act['image'] ?? '');
+        $actPrice = $firstPositive($act['price'] ?? null);
+        if ($actPrice <= 0) $refuse('This activity has no stored price, so it cannot be booked here.');
+        $guests = max(1, intval($ed('guests') ?? ($ed('qty') ?? $qtyCount)));
+        $rawBasePrice = $actPrice * $guests;
+        $taxAmount = round($rawBasePrice * 0.05, 2);
     } else {
-        $rawBasePrice = floatval($extraDetails['total_amount'] ?? 5000);
-        $taxAmount = round($rawBasePrice * 0.18, 2);
+        $refuse('B2B bookings are not available for "' . $normService . '".');
     }
 
     if ($rawBasePrice <= 0) {
-        $rawBasePrice = floatval($extraDetails['total_amount'] ?? 5000);
-    }
-
-    if (!empty($extraDetails['vendor_id'])) {
-        $vendorId = $extraDetails['vendor_id'];
+        $refuse('The server could not work out a price for this booking.');
     }
 
     // ─── 1. VENDOR / BASE PRICE ───
@@ -4929,23 +5384,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 echo json_encode([]);
                 exit;
             }
-            $stmt = $pdo->prepare("SELECT id, username, name, email, phone, city, role, date_of_birth, created_at, billing_price, status, kyc_status, plain_password, is_online, last_active_at FROM users WHERE (admin_id = ? OR admin_id IS NULL OR admin_id = '' OR admin_id = 'admin' OR ? = 'superadmin' OR ? = 'admin') ORDER BY created_at DESC");
+            $stmt = $pdo->prepare("SELECT id, username, name, email, phone, city, role, date_of_birth, created_at, billing_price, status, kyc_status, is_online, last_active_at FROM users WHERE (admin_id = ? OR admin_id IS NULL OR admin_id = '' OR admin_id = 'admin' OR ? = 'superadmin' OR ? = 'admin') ORDER BY created_at DESC");
             $stmt->execute([$tenant_id, $tenant_id, $tenant_id]);
             $data = $stmt->fetchAll(PDO::FETCH_ASSOC);
-            if (!in_array($wgUsrRole, ['admin', 'superadmin'], true)) {
-                foreach ($data as &$wgRow) { unset($wgRow['plain_password']); }
-                unset($wgRow);
-            }
+            // Phase 0: passwords are never sent to any browser (not even to the Super Admin).
             echo json_encode($data);
             exit;} elseif ($resource === 'customer_loyalty') {
             $phone = $_GET['phone'] ?? ($_GET['mobile'] ?? '');
             $customerId = $_GET['customer_id'] ?? ($_GET['id'] ?? '');
+            wgRequireCustomerAccess($pdo, $phone, $customerId); // Phase 0: own profile or staff only
             $loyalty = calculateCustomerTiers($pdo, $phone, $customerId);
             echo json_encode($loyalty);
             exit;} elseif ($resource === 'customer_wallet') {
             // Phase 3 - Unified Wallet & Rewards endpoint (wallet + loyalty tier in one response)
             $phone = $_GET['phone'] ?? ($_GET['mobile'] ?? '');
             $customerId = $_GET['customer_id'] ?? ($_GET['id'] ?? '');
+            wgRequireCustomerAccess($pdo, $phone, $customerId); // Phase 0: own wallet or staff only
             $wallet = getCustomerWalletSummary($pdo, $phone, $customerId);
             $loyalty = calculateCustomerTiers($pdo, $phone, $customerId);
             $unified = array_merge($wallet, [
@@ -4971,6 +5425,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             exit;} elseif ($resource === 'customer_wallet_transactions') {
             $phone = $_GET['phone'] ?? ($_GET['mobile'] ?? '');
             $customerId = $_GET['customer_id'] ?? ($_GET['id'] ?? '');
+            wgRequireCustomerAccess($pdo, $phone, $customerId); // Phase 0: own wallet or staff only
             $cleanPhone = preg_replace('/\D/', '', $phone ?? '');
             $last10 = strlen($cleanPhone) >= 10 ? substr($cleanPhone, -10) : $cleanPhone;
             $custId = !empty($customerId) ? $customerId : ('c_' . $last10);
@@ -4983,6 +5438,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             $phone = preg_replace('/\D/', '', $_GET['phone'] ?? ($_GET['mobile'] ?? ''));
             // Only full numbers: a short fragment would LIKE-match many different customers.
             $last10 = strlen($phone) >= 10 ? substr($phone, -10) : '';
+            // Phase 0: name / email / date of birth are pre-filled only for the signed-in customer's own
+            // number, or for staff booking on a customer's behalf. Anyone else gets an empty answer.
+            if (!wgCanSeeCustomer(authenticateRequest($pdo, false), $phone)) $last10 = '';
             $foundDob = null;
             $custName = '';
             $custEmail = '';
@@ -5045,6 +5503,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 'email' => $custEmail
             ]);
             exit;} elseif ($resource === 'today_birthdays') {
+            wgRequireRoles($pdo, WG_STAFF_ROLES); // Phase 0: customer names, phones and birthdays are staff-only
             $todayMonthDay = date('m-d');
             $currentYear = intval(date('Y'));
             
@@ -6112,10 +6571,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 $username = (string)($wgLeadActor['username'] ?? '');
 
                 if ($userRole === 'subadmin' || $userRole === 'agent') {
-                    // Sub-admin or Agent sees only leads assigned to them (or matching name/username)
-                    $stmt = $pdo->prepare("SELECT * FROM leads WHERE (assigned_to = ? OR assigned_to = ? OR assigned_to LIKE ?) ORDER BY created_at DESC");
-                    $likePattern = "%" . $username . "%";
-                    $stmt->execute([$userId, $username, $likePattern]);
+                    // Phase 0: only leads assigned to this account (exact id / username / name, any case).
+                    $wgKeys = wgLeadOwnerKeys($wgLeadActor);
+                    if (!$wgKeys) { echo json_encode([]); exit; }
+                    $stmt = $pdo->prepare("SELECT * FROM leads WHERE LOWER(TRIM(assigned_to)) IN (" . implode(',', array_fill(0, count($wgKeys), '?')) . ") ORDER BY created_at DESC");
+                    $stmt->execute($wgKeys);
                     $data = $stmt->fetchAll(PDO::FETCH_ASSOC);
                 } else {
                     // Admin / Superadmin sees all leads
@@ -6150,7 +6610,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                     $chk = $pdo->prepare("SELECT assigned_to FROM leads WHERE id = ?");
                     $chk->execute([$leadId]);
                     $row = $chk->fetch(PDO::FETCH_ASSOC);
-                    if ($row && $row['assigned_to'] !== 'Unassigned' && stripos($row['assigned_to'], $username) === false && $row['assigned_to'] !== $username) {
+                    if (!$row || !wgLeadOwnedBy($wgLeadActor, $row['assigned_to'] ?? '')) { // Phase 0: exact owner only
                         http_response_code(403);
                         echo json_encode(["error" => "Forbidden: You do not have permission to view comments for this lead."]);
                         exit;
@@ -6165,6 +6625,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 echo json_encode([]);
             }
             exit;} elseif ($resource === 'assignable_users') {
+            wgRequireRoles($pdo, WG_STAFF_ROLES); // Phase 0: staff list is for staff only
             try {
                 $stmt = $pdo->query("SELECT id, username, name, email, phone, role, status FROM users WHERE status = 'active' AND role IN ('admin', 'subadmin', 'sub_admin', 'agent') ORDER BY role ASC, name ASC, username ASC");
                 $data = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -6173,14 +6634,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 echo json_encode([]);
             }
             exit;} elseif ($resource === 'ai_leads') {
+            wgRequireRoles($pdo, WG_STAFF_ROLES); // Phase 0: chatbot leads hold customer contact details
             $stmt = $pdo->query("SELECT * FROM ai_leads ORDER BY created_at DESC");
             $data = $stmt->fetchAll(PDO::FETCH_ASSOC);
             echo json_encode($data);
             exit;} elseif ($resource === 'custom_enquiries') {
+            wgRequireRoles($pdo, WG_STAFF_ROLES); // Phase 0
             $stmt = $pdo->query("SELECT * FROM custom_enquiries ORDER BY created_at DESC");
             $data = $stmt->fetchAll(PDO::FETCH_ASSOC);
             echo json_encode($data);
             exit;} elseif ($resource === 'enquiry_timeline') {
+            wgRequireRoles($pdo, WG_STAFF_ROLES); // Phase 0
             $stmt = $pdo->prepare("SELECT * FROM enquiry_timeline WHERE enquiry_id = ? ORDER BY created_at DESC");
             $stmt->execute([$_GET['enquiry_id'] ?? '']);
             $data = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -6257,6 +6721,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             $data = $stmt->fetchAll(PDO::FETCH_ASSOC);
             echo json_encode($data);
             exit;} elseif ($resource === 'wallets' || $resource === 'vendor_wallets') {
+            $wgWalletIds = wgRequireVendorFinanceAccess($pdo); // Phase 0: staff all, vendor own only
             try {
                 // Read global max negative bookings limit & max automatic reminders
                 $maxNeg = 2;
@@ -6435,8 +6900,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             } catch (Exception $e) {
                 $data = [];
             }
+            if (is_array($wgWalletIds) && is_array($data)) {
+                $data = array_values(array_filter($data, function ($w) use ($wgWalletIds) {
+                    return in_array((string)($w['vendor_id'] ?? ''), $wgWalletIds, true);
+                }));
+            }
             echo json_encode($data ?: []);
             exit;} elseif ($resource === 'settlements' || $resource === 'wallet_settlements') {
+            wgRequireRoles($pdo, WG_ADMIN_ROLES); // Phase 0: platform finance is Admin / Super Admin only
             try {
                 $stmt = $pdo->query("SELECT * FROM wallet_transactions WHERE type = 'settlement' OR type = 'payout' ORDER BY created_at DESC");
                 $data = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -6445,6 +6916,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             }
             echo json_encode($data ?: []);
             exit;} elseif ($resource === 'platform_revenue') {
+            wgRequireRoles($pdo, WG_ADMIN_ROLES); // Phase 0: platform finance is Admin / Super Admin only
             try {
                 $stmt = $pdo->query("SELECT * FROM wallet_transactions WHERE type = 'platform_revenue' ORDER BY created_at DESC");
                 $data = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -6458,10 +6930,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             require_once __DIR__ . '/security_guards.php';
             echo json_encode(wgPaymentGatewaysResponse($pdo));
             exit;} elseif ($resource === 'admin_subscriptions') {
+            wgRequireRoles($pdo, WG_ADMIN_ROLES); // Phase 0
             $stmt = $pdo->query("SELECT s.*, p.name as plan_name FROM admin_subscriptions s LEFT JOIN subscription_plans p ON s.plan_id = p.id ORDER BY s.created_at DESC");
             $data = $stmt->fetchAll(PDO::FETCH_ASSOC);
             echo json_encode($data);
             exit;} elseif ($resource === 'my_subscription') {
+            wgRequireRoles($pdo, WG_ADMIN_ROLES); // Phase 0
             $stmt = $pdo->prepare("SELECT s.*, p.name as plan_name, p.features FROM admin_subscriptions s LEFT JOIN subscription_plans p ON s.plan_id = p.id WHERE s.admin_id = ? ORDER BY s.created_at DESC LIMIT 1");
             $stmt->execute([$tenant_id]);
             $data = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -6472,6 +6946,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             echo json_encode($data ? $data : (object)[]);
             exit;} elseif ($resource === 'vendor_wallet_info' || $action === 'vendor_wallet_info') {
             $vendor_id = trim($_GET['vendor_id'] ?? ($payload['vendor_id'] ?? ''));
+            wgRequireVendorFinanceAccess($pdo, $vendor_id); // Phase 0: staff, or the vendor's own wallet
             $wallet = null;
             if (!empty($vendor_id)) {
                 $altId = ($vendor_id === 'u-6') ? 'vendor-4' : (($vendor_id === 'vendor-4') ? 'u-6' : null);
@@ -6595,6 +7070,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             echo json_encode($alerts);
             exit;} elseif ($resource === 'wallet_transactions') {
             $vendor_id = isset($_GET['vendor_id']) ? trim($_GET['vendor_id']) : null;
+            $wgWalletIds = wgRequireVendorFinanceAccess($pdo, (string)$vendor_id); // Phase 0
+            if (is_array($wgWalletIds)) $vendor_id = $wgWalletIds[0]; // a vendor always sees only its own
             $status_filter = isset($_GET['status_filter']) ? trim($_GET['status_filter']) : '';
 
             $sql = "SELECT wt.*, 
@@ -6671,6 +7148,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             echo json_encode($conf ? $conf : ['booking_fee_deduction' => 10, 'min_wallet_recharge' => 5000]);
             exit;
         } elseif ($resource === 'drivers') {
+            // Phase 0: driver records (documents, phone numbers) are for staff only.
+            wgRequireRoles($pdo, WG_STAFF_ROLES);
             $status = isset($_GET['status']) ? $_GET['status'] : '';
             $sql = "SELECT d.*, 
                     (SELECT COUNT(*) FROM bookings b WHERE b.assigned_driver_id = d.id) as total_jobs,
@@ -6686,10 +7165,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             $sql .= " ORDER BY d.created_at DESC";
             $stmt = $pdo->prepare($sql);
             $stmt->execute($params);
-            $data = $stmt->fetchAll(PDO::FETCH_ASSOC);
-            echo json_encode($data ?: []);
+            $data = array_map('wgStripSecrets', $stmt->fetchAll(PDO::FETCH_ASSOC) ?: []);
+            echo json_encode($data);
             exit;
         } elseif ($resource === 'driver_details') {
+            // Phase 0: staff, or the signed-in driver asking for their own record.
+            $wgDrvActor = authenticateRequest($pdo, false);
+            if (!$wgDrvActor) {
+                http_response_code(401);
+                echo json_encode(["success" => false, "error" => "Unauthorized: please sign in."]);
+                exit;
+            }
             $driver_id = $_GET['id'] ?? ($_GET['driver_id'] ?? '');
             if (!$driver_id) {
                 http_response_code(400);
@@ -6704,6 +7190,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 echo json_encode(["error" => "Driver not found"]);
                 exit;
             }
+            if (!wgIsStaff($wgDrvActor) && !(wgActorRole($wgDrvActor) === 'driver' && (string)($wgDrvActor['id'] ?? '') === (string)$driver['id'])) {
+                http_response_code(403);
+                echo json_encode(["success" => false, "error" => "Forbidden: you can only view your own driver record."]);
+                exit;
+            }
+            $driver = wgStripSecrets($driver);
 
             // Get assignments from bookings table
             $stmtJobs = $pdo->prepare("SELECT b.id as booking_id, b.id, b.name as customer_name, b.phone as customer_phone, b.pickup_loc, b.drop_loc, b.pickup_date, b.pickup_time, b.drop_date, b.drop_time, b.item_name, b.item_id, b.total_amount, b.amount_paid, b.status as booking_status, b.driver_required, b.driver_service_type, b.driver_job_status, b.driver_assigned_at, b.driver_notes, b.driver_charge, b.driver_days, b.driver_earning, b.driver_payment_status, b.booking_days, b.created_at, b.created_at as booking_created_at FROM bookings b WHERE b.assigned_driver_id = ? OR b.assigned_driver_id = ? ORDER BY b.driver_assigned_at DESC");
@@ -6818,11 +7310,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             ]);
             exit;
         } elseif ($resource === 'available_driver_jobs') {
+            wgRequireRoles($pdo, array_merge(WG_STAFF_ROLES, ['driver'])); // Phase 0: drivers and staff only
             $stmtAvail = $pdo->query("SELECT b.id as booking_id, b.id, b.name as customer_name, b.phone as customer_phone, b.pickup_loc, b.drop_loc, b.pickup_date, b.pickup_time, b.drop_date, b.drop_time, b.item_name, b.item_id, b.total_amount, b.amount_paid, b.status as booking_status, b.driver_required, b.driver_service_type, b.driver_job_status, b.driver_charge, b.driver_days, b.driver_earning, b.driver_payment_status, b.booking_days, b.created_at, b.created_at as booking_created_at FROM bookings b WHERE (b.driver_service_type IN ('PICKUP', 'DROP', 'FULL') OR (b.driver_service_type IS NULL AND (b.driver_required = 1 OR b.driver_required = '1' OR b.driver_required = 'yes'))) AND (b.assigned_driver_id IS NULL OR b.assigned_driver_id = '') AND (b.status != 'Cancelled') ORDER BY b.created_at DESC");
             $availableJobs = $stmtAvail->fetchAll(PDO::FETCH_ASSOC);
             echo json_encode($availableJobs ?: []);
             exit;
         } elseif ($resource === 'driver_jobs') {
+            $wgDrvActor = wgRequireRoles($pdo, array_merge(WG_STAFF_ROLES, ['driver'])); // Phase 0
             $driver_id = $_GET['driver_id'] ?? ($_GET['id'] ?? '');
             if (!$driver_id) {
                 http_response_code(400);
@@ -6832,6 +7326,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             $stmt = $pdo->prepare("SELECT * FROM drivers WHERE id = ? OR email = ?");
             $stmt->execute([$driver_id, $driver_id]);
             $driver = $stmt->fetch(PDO::FETCH_ASSOC);
+            if (!wgIsStaff($wgDrvActor) && (!$driver || (string)$driver['id'] !== (string)($wgDrvActor['id'] ?? ''))) {
+                http_response_code(403);
+                echo json_encode(["success" => false, "error" => "Forbidden: you can only view your own jobs."]);
+                exit;
+            }
             $dId = $driver ? $driver['id'] : $driver_id;
             $dEmail = $driver ? $driver['email'] : $driver_id;
 
@@ -6892,6 +7391,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             hotelbedsHandleAction($pdo, (string)$action, is_array($payload) ? $payload : []);
         }
 
+        // Nuitee (LiteAPI) hotels: read-only list, details and live prices for the Hotels page
+        if (strpos($action, 'liteapi_') === 0) {
+            require_once __DIR__ . '/liteapi_actions.php';
+            liteapiHandleAction($pdo, (string)$action, is_array($payload) ? $payload : []);
+        }
+
         // SECURITY: payment methods (UPI / QR / bank) need a signed-in owner or admin;
         // documents are stored privately and only served to staff or their owner.
         if (in_array($action, ['save_vendor_payment_method', 'add_vendor_payment_method', 'update_vendor_payment_method', 'delete_vendor_payment_method', 'save_hotel_payment_method', 'approve_hotel_payment_method'], true)) {
@@ -6928,6 +7433,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             require_once __DIR__ . '/security_guards.php';
             wgGuardViewDocument($pdo, is_array($payload) ? $payload : []);
         }
+        // SECURITY (Phase 0): login and role checks for account, settings, finance and catalogue
+        // actions that previously had none (see wgPhase0ActionGuard).
+        wgPhase0ActionGuard($pdo, (string)$action, $payload);
+        wgPhase0LeadGuard($pdo, (string)$action, $payload);
+        // Part 2B: temporary passwords and set-password links (schema made ready before any transaction)
+        require_once __DIR__ . '/account_setup.php';
+        if (in_array((string)$action, WG_ACCOUNT_SETUP_ACTIONS, true)) wgAccountSetupEnsure($pdo);
+        if ($action === 'account_password_link_check' || $action === 'account_set_password') {
+            wgAccountSetupHandleAction($pdo, (string)$action, is_array($payload) ? $payload : []);
+        }
+        if ($action === 'superadmin_reset_password') {
+            wgSuperAdminResetPassword($pdo, is_array($payload) ? $payload : []);
+        }
 
         // Tour guides (separate module): registration, profile, private documents, approval status
         if (strpos($action, 'guide_') === 0) {
@@ -6939,6 +7457,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (strpos($action, 'tribe_') === 0) {
             require_once __DIR__ . '/tribe_actions.php';
             tribeHandleAction($pdo, (string)$action, is_array($payload) ? $payload : []);
+        }
+
+        // WOW GOA Online Sales (separate module): departments, Sales Head, /sales portal
+        if (strpos($action, 'sales_') === 0) {
+            require_once __DIR__ . '/sales_actions.php';
+            salesHandleAction($pdo, (string)$action, is_array($payload) ? $payload : []);
+        }
+
+        // Shared business metrics (V3.0): one definition of every number, Admin / Super Admin only
+        if (strpos($action, 'metrics_') === 0) {
+            require_once __DIR__ . '/metrics.php';
+            metricsHandleAction($pdo, (string)$action, is_array($payload) ? $payload : []);
+        }
+
+        // Central CRM (V3.0): Customer 360. Admin / Super Admin, and Sales for their own leads' customers
+        if (strpos($action, 'crm_') === 0) {
+            require_once __DIR__ . '/crm.php';
+            crmHandleAction($pdo, (string)$action, is_array($payload) ? $payload : []);
+        }
+
+        // Two-step login (V3.0): authenticator-app codes after the password, per account
+        if (strpos($action, 'mfa_') === 0) {
+            require_once __DIR__ . '/security_mfa.php';
+            wgMfaHandleAction($pdo, (string)$action, is_array($payload) ? $payload : []);
+        }
+
+        // Audit log viewer (V3.0): all modules' audit records in one list, Super Admin only
+        if (strpos($action, 'audit_') === 0) {
+            require_once __DIR__ . '/audit_log.php';
+            auditHandleAction($pdo, (string)$action, is_array($payload) ? $payload : []);
         }
 
         // Activities & Sightseeing vendors: own listings, admin approval
@@ -7561,10 +8109,12 @@ HTML;
 
             if ($userType === 'driver') {
                 $upd = $pdo->prepare("UPDATE drivers SET password_hash = ?, plain_password = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?");
-                $upd->execute([$hash, $newPassword, $userId]);
+                $upd->execute([$hash, null, $userId]); // Phase 0: no plain-text copy
             } else {
                 $upd = $pdo->prepare("UPDATE users SET password_hash = ?, plain_password = ? WHERE id = ?");
-                $upd->execute([$hash, $newPassword, $userId]);
+                $upd->execute([$hash, null, $userId]); // Phase 0: no plain-text copy
+                require_once __DIR__ . '/account_setup.php';
+                wgClearTemporaryPassword($pdo, (string)$userId); // the owner chose this password (Part 2B)
             }
 
             // Invalidate token
@@ -7692,7 +8242,7 @@ HTML;
             $ins->execute([
                 $partnerId, $username, $companyName, $businessType, $contactName, $phone, $email, $website,
                 $contactName, $contactEmail, $contactPhone, $contactAltPhone ?: null, $companyGmail ?: null, $address, $city, $state, $country, $pincode,
-                $pwHash, $password, $initialMode, $now
+                $pwHash, null, $initialMode, $now
             ]);
 
             recordB2BAuditLog(
@@ -7864,7 +8414,7 @@ HTML;
                 $insUser->execute([
                     $vendorId, $username, $companyName, $businessTypeLabel, $contactName, $phone, $email, $website,
                     $contactName, $contactEmail, $contactPhone, $contactAltPhone, $companyGmail, $address, $city, $state, $country, $pincode,
-                    $pwHash, $password, $canonicalRole, $now
+                    $pwHash, null, $canonicalRole, $now
                 ]);
 
                 // 2. Insert into vendors table
@@ -8458,6 +9008,16 @@ HTML;
                     exit();
                 }
 
+                // Part 2B: a temporary password must be replaced first (no session is issued)
+                require_once __DIR__ . '/account_setup.php';
+                $firstLogin = wgFirstLoginGate($pdo, $partner);
+                if ($firstLogin !== null) { echo json_encode($firstLogin); exit(); }
+
+                // V3.0 two-step login (this sign-in also accepts Admin / Super Admin accounts)
+                require_once __DIR__ . '/security_mfa.php';
+                $mfaAnswer = wgMfaGate($pdo, $partner, 'b2b');
+                if ($mfaAnswer !== null) { echo json_encode($mfaAnswer); exit(); }
+
                 unset($partner['password_hash']);
                 unset($partner['plain_password']);
                 recordB2BAuditLog($pdo, $partner['id'], $partner['id'], null, 'B2B_LOGIN', null, ['login_time' => date('c')], "Partner agency logged in");
@@ -8499,17 +9059,28 @@ HTML;
                 $b2bPayload['date_of_birth'] = $b2bPayload['date_of_birth'] ?? ($b2bPayload['guest_dob'] ?? '');
                 $b2bPayload['pickup_date'] = $b2bPayload['pickup_date'] ?? ($b2bPayload['check_in_date'] ?? date('Y-m-d'));
                 $b2bPayload['drop_date'] = $b2bPayload['drop_date'] ?? ($b2bPayload['check_out_date'] ?? date('Y-m-d', strtotime('+1 day')));
-                $b2bPayload['days'] = max(1, intval($b2bPayload['days'] ?? ($b2bPayload['booking_days'] ?? 1)));
+                // Part 1.2: days are no longer forced to 1 here; they come from the dates (or days / booking_days)
+                // through BookingService::resolveServiceInputs, exactly as the booking itself counts them.
+                unset($b2bPayload['_b2b_charged_total']); // internal field, never taken from the request
 
-                // Partner wallet deduction: handled here (outside BookingService) to preserve
-                // existing B2B wallet ledger logic exactly as it was implemented.
+                // Partner wallet deduction (Part 1.2): the amount charged is EXACTLY the booking total.
+                // - The price uses the same inputs (service type, days, qty) as BookingService, from one helper.
+                // - A request without a service type is never assumed to be a package: the item is looked up.
+                // - Charge, ledger entry and booking are one transaction; BookingService refuses (and everything
+                //   is undone) if the booking total would differ from the charged amount.
                 $b2bMode = strtoupper(trim($b2bPayload['b2b_mode'] ?? 'COMMISSION'));
-                $serviceType = strtolower(trim($b2bPayload['service_type'] ?? 'package'));
-                $itemId = trim($b2bPayload['item_id'] ?? '');
-                $days = max(1, intval($b2bPayload['days']));
-                $qty = max(1, intval($b2bPayload['qty'] ?? 1));
+                $rawDep = $b2bPayload['start_date'] ?? ($b2bPayload['departure_date'] ?? ($b2bPayload['pickup_date'] ?? ($b2bPayload['check_in_date'] ?? '')));
+                $rawRet = $b2bPayload['end_date'] ?? ($b2bPayload['return_date'] ?? ($b2bPayload['drop_date'] ?? ($b2bPayload['check_out_date'] ?? '')));
+                $norm = BookingService::resolveServiceInputs($pdo, $b2bPayload, substr(trim((string)$rawDep), 0, 10), substr(trim((string)$rawRet), 0, 10), true);
+                if ($norm['inferred_type'] !== null && trim((string)($b2bPayload['type'] ?? '')) === '') {
+                    $b2bPayload['type'] = $norm['inferred_type']; // the booking row records what was really booked
+                }
+                $serviceType = $norm['service_type'];
+                $itemId = $norm['item_id'];
+                $days = $norm['days'];
+                $qty = $norm['qty'];
                 $pricing = calculateAuthoritativeB2BPrice($pdo, $serviceType, $itemId, $days, $qty, $b2bPayload, $partner, $b2bMode);
-                $finalPayable = floatval($pricing['final_payable_amount']);
+                $finalPayable = round(floatval($pricing['final_payable_amount']), 2);
 
                 $payMethod = trim($b2bPayload['payment_method'] ?? 'Prepaid Agent Wallet');
                 $isWalletPay = (stripos($payMethod, 'wallet') !== false || stripos($payMethod, 'prepaid') !== false || stripos($payMethod, 'balance') !== false || empty($b2bPayload['payment_method']) || $payMethod === 'B2B Account / Cash');
@@ -8532,7 +9103,7 @@ HTML;
                         exit();
                     }
 
-                    $deduct = $pdo->prepare("UPDATE users SET wallet_balance = wallet_balance - ? WHERE id = ? AND (CAST(wallet_balance AS REAL) + CAST(? AS REAL)) >= CAST(? AS REAL)");
+                    $deduct = $pdo->prepare("UPDATE users SET wallet_balance = wallet_balance - ? WHERE id = ? AND (" . sqlNum('wallet_balance') . " + " . sqlNum('?') . ") >= " . sqlNum('?'));
                     $deduct->execute([$finalPayable, $partner['id'], $creditLimit, $finalPayable]);
                     if ($deduct->rowCount() === 0) {
                         $pdo->rollBack();
@@ -8566,13 +9137,20 @@ HTML;
                     $payMethod = 'Prepaid Agent Wallet';
                     $b2bPayload['id'] = $bookingId;
                     $b2bPayload['payment_method'] = $payMethod;
+                    $b2bPayload['_b2b_charged_total'] = $finalPayable;
                 }
 
-                $pdo->commit();
-
-                // Now call BookingService::createBooking() (it opens its own transaction)
+                // Part 1.2: the booking is created INSIDE the same transaction as the wallet debit (BookingService
+                // commits it at its step 12). If the booking fails - item not free, price differs from the charge,
+                // anything - the catch below rolls back the debit and the ledger row too: no money lost.
                 $b2bPayload['total_amount'] = $finalPayable;
                 $result = BookingService::createBooking($pdo, $b2bPayload, $partner, 'B2B');
+                if (!empty($result['idempotent'])) {
+                    // same request sent again: the booking already exists and was paid then - undo this new charge
+                    if ($pdo->inTransaction()) $pdo->rollBack();
+                } elseif ($pdo->inTransaction()) {
+                    $pdo->commit();
+                }
 
                 $bookingId = $result['booking_id'];
 
@@ -8833,7 +9411,7 @@ HTML;
 
                 // Step 8: Release temporary inventory holds upon B2B cancellation
                 try {
-                    $pdo->exec("DELETE FROM vehicle_holds WHERE held_until < CURRENT_TIMESTAMP");
+                    $pdo->prepare("DELETE FROM vehicle_holds WHERE held_until < ?")->execute([wgDbNow()]);
                     if (!empty($bRec['item_id'])) {
                         $pdo->prepare("DELETE FROM vehicle_holds WHERE vehicle_id = ?")->execute([$bRec['item_id']]);
                     }
@@ -9040,6 +9618,9 @@ HTML;
                         payment_verified_by = ?
                         WHERE id = ?");
                     $upd->execute([$adminUser, $bookingId]);
+                    // Part 5: activity log of an online booking (other channels are skipped inside)
+                    require_once __DIR__ . '/booking_vendor_sends.php';
+                    wgBookingActivity($pdo, (string)$adminUser, (string)$bookingId, 'payment_verified', 'Payment verified: ₹' . number_format((float)($booking['amount_paid'] ?: $booking['total_amount']), 0) . ($booking['payment_method'] ? ' (' . $booking['payment_method'] . ')' : ''));
 
                     if (function_exists('sendSystemNotification')) {
                         sendSystemNotification(
@@ -9051,18 +9632,25 @@ HTML;
                             'booking',
                             $bookingId
                         );
+                    }
 
-                        if (!empty($booking['vendor_id'])) {
-                            sendSystemNotification(
+                    // Part 3: the vendor message used to sit inside the check above. sendSystemNotification() is only defined
+                    // inside two other actions, so here it never existed and the vendor was never told. It now always runs
+                    // and is recorded as sent / failed.
+                    if (!empty($booking['vendor_id'])) {
+                            require_once __DIR__ . '/booking_vendor_sends.php';
+                            wgVendorNotify(
                                 $pdo,
-                                $booking['vendor_id'],
+                                (string)$bookingId,
+                                (string)$booking['vendor_id'],
                                 'vendor',
+                                'system',
                                 "New Confirmed Booking #{$bookingId}",
                                 "Customer payment verified for Booking #{$bookingId} ({$booking['item_name']}). Vendor service amount: ₹" . number_format($booking['vendor_service_amount'] ?: round($booking['total_amount'] * 0.90, 2), 2) . ".",
-                                'booking',
-                                $bookingId
+                                'auto',
+                                'payment_verified',
+                                (string)$adminUser
                             );
-                        }
                     }
                 } else {
                     $upd = $pdo->prepare("UPDATE bookings SET 
@@ -9077,7 +9665,7 @@ HTML;
 
                     // Step 8: Release temporary inventory holds upon admin cancellation/rejection
                     try {
-                        $pdo->exec("DELETE FROM vehicle_holds WHERE held_until < CURRENT_TIMESTAMP");
+                        $pdo->prepare("DELETE FROM vehicle_holds WHERE held_until < ?")->execute([wgDbNow()]);
                         if (!empty($booking['item_id'])) {
                             $pdo->prepare("DELETE FROM vehicle_holds WHERE vehicle_id = ?")->execute([$booking['item_id']]);
                         }
@@ -9259,7 +9847,7 @@ HTML;
 
                 // Step 8: Release temporary inventory holds upon customer cancellation
                 try {
-                    $pdo->exec("DELETE FROM vehicle_holds WHERE held_until < CURRENT_TIMESTAMP");
+                    $pdo->prepare("DELETE FROM vehicle_holds WHERE held_until < ?")->execute([wgDbNow()]);
                     if (!empty($booking['item_id'])) {
                         $pdo->prepare("DELETE FROM vehicle_holds WHERE vehicle_id = ?")->execute([$booking['item_id']]);
                     }
@@ -9425,14 +10013,38 @@ HTML;
 
             $pwHash = $password ? password_hash($password, PASSWORD_DEFAULT) : null;
 
-            if ($pwHash) {
-                $stmt = $pdo->prepare("INSERT INTO users (id, username, company_name, name, phone, email, contact_alt_phone, company_gmail, password_hash, plain_password, role, status, default_commission_rate, default_net_discount_rate, allow_commission, allow_non_commission, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'b2b', ?, ?, ?, ?, ?, NOW()) ON DUPLICATE KEY UPDATE company_name = VALUES(company_name), name = VALUES(name), phone = VALUES(phone), email = VALUES(email), contact_alt_phone = VALUES(contact_alt_phone), company_gmail = VALUES(company_gmail), password_hash = VALUES(password_hash), plain_password = VALUES(plain_password), status = VALUES(status), default_commission_rate = VALUES(default_commission_rate), default_net_discount_rate = VALUES(default_net_discount_rate), allow_commission = VALUES(allow_commission), allow_non_commission = VALUES(allow_non_commission)");
-                $stmt->execute([$partnerId, $username ?: $email, $companyName, $name, $phone, $email, $contactAltPhone ?: null, $companyGmail ?: null, $pwHash, $password, $status, $commRate, $netRate, $allowComm, $allowNonComm]);
+            // Part 1.2: portable "insert or update" by partner id (was MySQL-only ON DUPLICATE KEY / NOW()).
+            // An existing id is only updated when it is a B2B partner account, so this can never
+            // overwrite an admin, vendor or customer account that happens to share the id.
+            $exists = $pdo->prepare("SELECT role FROM users WHERE id = ?");
+            $exists->execute([$partnerId]);
+            $existingRole = $exists->fetchColumn();
+            $exists->closeCursor();
+            if ($existingRole !== false && strtolower((string)$existingRole) !== 'b2b') {
+                http_response_code(409);
+                echo json_encode(["success" => false, "error" => "This id belongs to an account that is not a B2B partner."]);
+                exit();
+            }
+            $cols = ['company_name' => $companyName, 'name' => $name, 'phone' => $phone, 'email' => $email,
+                     'contact_alt_phone' => $contactAltPhone ?: null, 'company_gmail' => $companyGmail ?: null, 'status' => $status,
+                     'default_commission_rate' => $commRate, 'default_net_discount_rate' => $netRate,
+                     'allow_commission' => $allowComm, 'allow_non_commission' => $allowNonComm];
+            if ($pwHash) { $cols['password_hash'] = $pwHash; $cols['plain_password'] = null; }
+            if ($existingRole !== false) {
+                $set = implode(', ', array_map(fn($c) => "$c = ?", array_keys($cols)));
+                $pdo->prepare("UPDATE users SET $set WHERE id = ?")->execute(array_merge(array_values($cols), [$partnerId]));
             } else {
-                $stmt = $pdo->prepare("INSERT INTO users (id, username, company_name, name, phone, email, contact_alt_phone, company_gmail, role, status, default_commission_rate, default_net_discount_rate, allow_commission, allow_non_commission, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'b2b', ?, ?, ?, ?, ?, NOW()) ON DUPLICATE KEY UPDATE company_name = VALUES(company_name), name = VALUES(name), phone = VALUES(phone), email = VALUES(email), contact_alt_phone = VALUES(contact_alt_phone), company_gmail = VALUES(company_gmail), status = VALUES(status), default_commission_rate = VALUES(default_commission_rate), default_net_discount_rate = VALUES(default_net_discount_rate), allow_commission = VALUES(allow_commission), allow_non_commission = VALUES(allow_non_commission)");
-                $stmt->execute([$partnerId, $username ?: $email, $companyName, $name, $phone, $email, $contactAltPhone ?: null, $companyGmail ?: null, $status, $commRate, $netRate, $allowComm, $allowNonComm]);
+                $cols = ['id' => $partnerId, 'username' => $username ?: $email] + $cols + ['role' => 'b2b', 'created_at' => wgDbNow()];
+                $pdo->prepare("INSERT INTO users (" . implode(', ', array_keys($cols)) . ") VALUES (" . implode(', ', array_fill(0, count($cols), '?')) . ")")
+                    ->execute(array_values($cols));
             }
 
+            // Part 2B: a password set by the admin is temporary; a new partner chooses theirs with a 24-hour link
+            if ($pwHash || $existingRole === false) {
+                require_once __DIR__ . '/account_setup.php';
+                wgAfterAdminPasswordSet($pdo, (string)$partnerId, authenticateRequest($pdo, false) ?: null, $existingRole === false ? 'new_account' : 'reset');
+            }
+            unset($payload['password']); // never kept in the B2B audit log
             recordB2BAuditLog($pdo, $tenant_id, $partnerId, null, 'B2B_PARTNER_SAVED', null, $payload, "B2B Partner agency configuration updated");
 
             echo json_encode(["success" => true, "message" => "B2B partner agency saved successfully.", "partner_id" => $partnerId]);
@@ -9593,8 +10205,10 @@ HTML;
             $isActive = isset($payload['is_active']) ? (int)$payload['is_active'] : 1;
             $notes = trim($payload['notes'] ?? '');
 
-            $stmt = $pdo->prepare("INSERT INTO b2b_pricing_rules (partner_id, service_type, commission_percent, net_discount_percent, is_active, notes) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE commission_percent = VALUES(commission_percent), net_discount_percent = VALUES(net_discount_percent), is_active = VALUES(is_active), notes = VALUES(notes)");
-            $stmt->execute([$partnerId, $serviceType, $commPercent, $netPercent, $isActive, $notes]);
+            // Part 1.2: portable upsert (was MySQL-only ON DUPLICATE KEY)
+            $stmt = $pdo->prepare(sqlUpsert($pdo, 'b2b_pricing_rules', ['partner_id', 'service_type', 'commission_percent', 'net_discount_percent', 'is_active', 'notes', 'updated_at'],
+                ['partner_id', 'service_type'], ['commission_percent', 'net_discount_percent', 'is_active', 'notes', 'updated_at']));
+            $stmt->execute([$partnerId, $serviceType, $commPercent, $netPercent, $isActive, $notes, wgDbNow()]);
 
             recordB2BAuditLog($pdo, $tenant_id, $partnerId, null, 'B2B_RULE_SAVED', null, $payload, "B2B pricing rule saved for $serviceType");
 
@@ -9636,26 +10250,54 @@ HTML;
                 exit;
             }
 
+            // Part 1.3: the login row in users is added with a normal INSERT (never REPLACE).
+            // REPLACE deletes ANY row with the same email or username (both are unique) and so could wipe
+            // another person's account. If the email is already used by another account, refuse instead.
+            $clash = $pdo->prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) LIMIT 1");
+            $clash->execute([$email, $email]);
+            $clashId = $clash->fetchColumn();
+            $clash->closeCursor();
+            if ($clashId) {
+                http_response_code(409);
+                echo json_encode(["success" => false, "error" => "This email is already used by another WOW GOA account. Please register the driver with a different email."]);
+                exit;
+            }
+
             $driverId = "drv-" . time() . rand(100, 999);
             $hash = password_hash($password, PASSWORD_DEFAULT);
             $now = date('Y-m-d H:i:s');
 
+            $pdo->beginTransaction();
+            try {
             $stmt = $pdo->prepare("INSERT INTO drivers (id, name, phone, email, password_hash, plain_password, address, profile_photo, aadhaar_card, pan_card, license_number, license_card, experience_years, vehicle_details, status, admin_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?)");
             $stmt->execute([
-                $driverId, $name, $phone, $email, $hash, $password, $address,
+                $driverId, $name, $phone, $email, $hash, null, $address,
                 $profile_photo, $aadhaar_card, $pan_card, $license_number, $license_card,
                 $experience_years, $vehicle_details, $tenant_id, $now, $now
             ]);
 
-            // Also add to users table
-            try {
-                $stmtUser = $pdo->prepare("REPLACE INTO users (id, username, name, email, phone, city, password_hash, plain_password, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'driver', 'pending', ?)");
-                $stmtUser->execute(["u-" . $driverId, $email, $name, $email, $phone, $address, $hash, $password, $now]);
-            } catch (Exception $ue) {
-                try {
-                    $stmtUser2 = $pdo->prepare("INSERT IGNORE INTO users (id, username, name, email, phone, city, password_hash, plain_password, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'driver', 'pending', ?)");
-                    $stmtUser2->execute(["u-" . $driverId, $email, $name, $email, $phone, $address, $hash, $password, $now]);
-                } catch (Exception $ue2) {}
+            // Also add the login row to users: a plain INSERT of a new row, in the same transaction as the
+            // driver row, so either both are saved or neither (no driver left without a login).
+            $userId = "u-" . $driverId;
+            $own = $pdo->prepare("SELECT COUNT(*) FROM users WHERE id = ?");
+            $own->execute([$userId]);
+            $ownExists = (int)$own->fetchColumn() > 0;
+            $own->closeCursor();
+            if ($ownExists) {
+                // Same id already there (practically never): update only the fields this form owns.
+                $stmtUser = $pdo->prepare("UPDATE users SET username = ?, name = ?, email = ?, phone = ?, city = ?, password_hash = ?, plain_password = NULL, role = 'driver', status = 'pending' WHERE id = ?");
+                $stmtUser->execute([$email, $name, $email, $phone, $address, $hash, $userId]);
+            } else {
+                $stmtUser = $pdo->prepare("INSERT INTO users (id, username, name, email, phone, city, password_hash, plain_password, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'driver', 'pending', ?)");
+                $stmtUser->execute([$userId, $email, $name, $email, $phone, $address, $hash, $now]);
+            }
+            $pdo->commit();
+            } catch (Exception $regEx) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                error_log('driver_signup failed: ' . $regEx->getMessage());
+                http_response_code(500);
+                echo json_encode(["success" => false, "error" => "Driver registration could not be saved. Nothing was changed. Please try again."]);
+                exit;
             }
 
             echo json_encode([
@@ -10092,22 +10734,11 @@ HTML;
             }
 
             $settleId = "stl-" . time() . rand(100, 999);
-            $stmtSet = $pdo->prepare("INSERT INTO driver_monthly_settlements 
-                (id, driver_id, month_year, working_days, paid_leave, unpaid_leave, payable_days, total_bookings, daily_rate, total_amount, status, paid_at, paid_by, payment_reference, notes, created_at, updated_at) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(driver_id, month_year) DO UPDATE SET 
-                working_days = excluded.working_days,
-                paid_leave = excluded.paid_leave,
-                unpaid_leave = excluded.unpaid_leave,
-                payable_days = excluded.payable_days,
-                total_bookings = excluded.total_bookings,
-                total_amount = excluded.total_amount,
-                status = excluded.status,
-                paid_at = excluded.paid_at,
-                paid_by = excluded.paid_by,
-                payment_reference = excluded.payment_reference,
-                notes = excluded.notes,
-                updated_at = excluded.updated_at");
+            // Portable upsert (SQLite ON CONFLICT / MySQL ON DUPLICATE KEY) — Part 1.1
+            $stmtSet = $pdo->prepare(sqlUpsert($pdo, 'driver_monthly_settlements',
+                ['id', 'driver_id', 'month_year', 'working_days', 'paid_leave', 'unpaid_leave', 'payable_days', 'total_bookings', 'daily_rate', 'total_amount', 'status', 'paid_at', 'paid_by', 'payment_reference', 'notes', 'created_at', 'updated_at'],
+                ['driver_id', 'month_year'],
+                ['working_days', 'paid_leave', 'unpaid_leave', 'payable_days', 'total_bookings', 'total_amount', 'status', 'paid_at', 'paid_by', 'payment_reference', 'notes', 'updated_at']));
 
             $stmtSet->execute([
                 $settleId, $driverId, $monthYear,
@@ -10190,7 +10821,10 @@ HTML;
             }
             $phone = trim($payload['phone'] ?? '');
             $city = trim($payload['city'] ?? '');
-            $password = trim($payload['password'] ?? 'Pass@123');
+            // Part 2B: no shared default password any more. With no password typed, the account gets a random one
+            // nobody knows; the person chooses their own through the emailed set-password link (customers use OTP).
+            $password = trim((string)($payload['password'] ?? ''));
+            if ($password === '') $password = wgTemporaryPassword();
             $role = strtolower(trim($payload['role'] ?? 'admin'));
             $status = $payload['status'] ?? 'active';
             $billing_price = intval($payload['billing_price'] ?? ($payload['billingPrice'] ?? 0));
@@ -10213,12 +10847,16 @@ HTML;
                 if ($existing && !empty($existing['id'])) {
                     $id = $existing['id'];
                     $upd = $pdo->prepare("UPDATE users SET name = ?, email = ?, phone = ?, city = ?, password_hash = ?, plain_password = ?, role = ?, billing_price = ?, status = ?, admin_id = 'admin' WHERE id = ?");
-                    $upd->execute([$name, $email, $phone, $city, $hash, $password, $role, $billing_price, $status, $id]);
+                    $upd->execute([$name, $email, $phone, $city, $hash, null, $role, $billing_price, $status, $id]);
                 } else {
                     $id = "u-" . time() . rand(100, 999);
                     $stmt = $pdo->prepare("INSERT INTO users (id, username, name, email, phone, city, password_hash, plain_password, role, billing_price, status, kyc_status, created_at, admin_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'admin')");
-                    $stmt->execute([$id, $username, $name, $email, $phone, $city, $hash, $password, $role, $billing_price, $status, 'verified', $createdAt]);
+                    $stmt->execute([$id, $username, $name, $email, $phone, $city, $hash, null, $role, $billing_price, $status, 'verified', $createdAt]);
                 }
+                // Part 2B: staff created this account, so its password is temporary. Staff accounts, vendors and
+                // partners get a 24-hour set-password link by email (customers sign in with OTP: no email).
+                require_once __DIR__ . '/account_setup.php';
+                $setMail = wgAfterAdminPasswordSet($pdo, (string)$id, authenticateRequest($pdo, false) ?: null, 'new_account', strtolower($role) !== 'customer');
 
                 $userRecord = [
                     "id" => $id,
@@ -10230,14 +10868,13 @@ HTML;
                     "role" => $role,
                     "billing_price" => $billing_price,
                     "status" => $status,
-                    "plain_password" => $password,
-                    "password" => $password,
                     "created_at" => $createdAt
                 ];
 
                 echo json_encode([
                     "success" => true,
-                    "message" => "User created successfully.",
+                    "message" => "User created successfully." . (strtolower($role) !== 'customer' ? ' ' . wgSetLinkNote($setMail) : ''),
+                    "set_link_emailed" => $setMail['sent'],
                     "user_id" => $id,
                     "id" => $id,
                     "user" => $userRecord
@@ -10265,7 +10902,11 @@ HTML;
                 if ($password) {
                     $hash = password_hash($password, PASSWORD_DEFAULT);
                     $stmt = $pdo->prepare("UPDATE users SET username=?, name=?, email=?, phone=?, city=?, role=?, billing_price=?, password_hash=?, plain_password=? WHERE id=?");
-                    $stmt->execute([$username, $name, $email, $phone, $city, $role, $billing_price, $hash, $password, $id]);
+                    $stmt->execute([$username, $name, $email, $phone, $city, $role, $billing_price, $hash, null, $id]);
+                    // Part 2B: a password set by someone else is temporary (an owner editing their own account keeps theirs)
+                    require_once __DIR__ . '/account_setup.php';
+                    $editor = authenticateRequest($pdo, false);
+                    if ($editor && (string)($editor['id'] ?? '') !== (string)$id) wgAfterAdminPasswordSet($pdo, (string)$id, $editor, 'reset');
                 } else {
                     $stmt = $pdo->prepare("UPDATE users SET username=?, name=?, email=?, phone=?, city=?, role=?, billing_price=? WHERE id=?");
                     $stmt->execute([$username, $name, $email, $phone, $city, $role, $billing_price, $id]);
@@ -10785,8 +11426,10 @@ HTML;
             $commission_type = $payload['commission_type'] ?? 'percentage'; // 'percentage' or 'fixed'
             $commission_value = floatval($payload['commission_value'] ?? 0);
             $notes = $payload['notes'] ?? '';
-            $stmt = $pdo->prepare("INSERT INTO commission_rules (vendor_type, vendor_id, commission_type, commission_value, notes, updated_by) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE commission_type = VALUES(commission_type), commission_value = VALUES(commission_value), notes = VALUES(notes), updated_by = VALUES(updated_by)");
-            $stmt->execute([$vendor_type, $vendor_id, $commission_type, $commission_value, $notes, $tenant_id]);
+            // Part 1.2: portable upsert on (vendor_type, vendor_id) (was MySQL-only ON DUPLICATE KEY)
+            $stmt = $pdo->prepare(sqlUpsert($pdo, 'commission_rules', ['vendor_type', 'vendor_id', 'commission_type', 'commission_value', 'notes', 'updated_by', 'updated_at'],
+                ['vendor_type', 'vendor_id'], ['commission_type', 'commission_value', 'notes', 'updated_by', 'updated_at']));
+            $stmt->execute([$vendor_type, $vendor_id, $commission_type, $commission_value, $notes, $tenant_id, wgDbNow()]);
             echo json_encode(["success" => true, "message" => "Commission rule saved."]);
             exit;} elseif ($action === 'delete_commission_rule') {
             $stmt = $pdo->prepare("DELETE FROM commission_rules WHERE id = ? AND vendor_id != 'all'");
@@ -10844,17 +11487,23 @@ HTML;
                 throw new Exception("Vendor not found.");
             }
             $password_hash = password_hash($payload['password'], PASSWORD_DEFAULT);
-            $stmt = $pdo->prepare("INSERT INTO users (id, username, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, NOW()) ON DUPLICATE KEY UPDATE password_hash = ?, role = ?");
-            $stmt->execute([
-                $vendor['id'],
-                $vendor['email'], // Use email as username
-                $vendor['email'],
-                $password_hash,
-                $vendor['role'] ?? 'vendor',
-                $password_hash,
-                $vendor['role'] ?? 'vendor'
-            ]);
-            echo json_encode(["success" => true, "message" => "Vendor password set successfully."]);
+            // Part 1.2: portable (was MySQL-only NOW() / ON DUPLICATE KEY). Matched on the vendor's id only:
+            // the old MySQL query could also hit ANOTHER account that shares the e-mail / username.
+            $vRole = $vendor['role'] ?? 'vendor';
+            $has = $pdo->prepare("SELECT 1 FROM users WHERE id = ?");
+            $has->execute([$vendor['id']]);
+            $found = (bool)$has->fetchColumn();
+            $has->closeCursor();
+            if ($found) {
+                $pdo->prepare("UPDATE users SET password_hash = ?, role = ? WHERE id = ?")->execute([$password_hash, $vRole, $vendor['id']]);
+            } else {
+                $pdo->prepare("INSERT INTO users (id, username, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+                    ->execute([$vendor['id'], $vendor['email'], $vendor['email'], $password_hash, $vRole, wgDbNow()]);
+            }
+            // Part 2B: the password the admin typed is temporary; the vendor also gets a 24-hour set-password link
+            require_once __DIR__ . '/account_setup.php';
+            $vMail = wgAfterAdminPasswordSet($pdo, (string)$vendor['id'], authenticateRequest($pdo, false) ?: null, 'reset');
+            echo json_encode(["success" => true, "set_link_emailed" => $vMail['sent'], "message" => "Vendor password set. " . wgSetLinkNote($vMail)]);
             exit;
         } elseif ($action === 'create_ai_lead') {
             if (!function_exists('syncToKratuBackend')) {
@@ -12047,17 +12696,25 @@ HTML;
             if (!isset($payload['vehicle_id'])) throw new Exception("Missing vehicle ID");
             $session_id = $payload['session_id'] ?? session_id() ?: uniqid('session_');
             $hold_minutes = 15;
-            $stmt = $pdo->prepare("DELETE FROM vehicle_holds WHERE held_until < NOW()");
-            $stmt->execute();
+            // Part 1.2: times come from PHP (UTC) so this works on SQLite and MySQL. The table has no unique
+            // key on (vehicle_id, session_id), so this session's old hold is removed and a fresh one written.
+            $nowTs = wgDbNow();
+            // The MySQL setup creates vehicle_holds; SQLite databases never had it, so create it here when missing.
+            if (!wgDbTableExists($pdo, 'vehicle_holds')) {
+                $pdo->exec("CREATE TABLE IF NOT EXISTS vehicle_holds (" . sqlAutoIdColumn($pdo) . ", vehicle_id VARCHAR(50), held_until DATETIME, session_id VARCHAR(100), created_at DATETIME DEFAULT CURRENT_TIMESTAMP)");
+            }
+            $stmt = $pdo->prepare("DELETE FROM vehicle_holds WHERE held_until < ?");
+            $stmt->execute([$nowTs]);
             
-            $stmt = $pdo->prepare("SELECT * FROM vehicle_holds WHERE vehicle_id = ? AND held_until > NOW() AND session_id != ?");
-            $stmt->execute([$payload['vehicle_id'], $session_id]);
+            $stmt = $pdo->prepare("SELECT * FROM vehicle_holds WHERE vehicle_id = ? AND held_until > ? AND session_id != ?");
+            $stmt->execute([$payload['vehicle_id'], $nowTs, $session_id]);
             if ($stmt->fetch()) {
                 throw new Exception("Vehicle is currently held by another user. Please wait a few minutes.");
             }
             
-            $stmt = $pdo->prepare("INSERT INTO vehicle_holds (vehicle_id, session_id, held_until) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ? MINUTE)) ON DUPLICATE KEY UPDATE held_until = DATE_ADD(NOW(), INTERVAL ? MINUTE)");
-            $stmt->execute([$payload['vehicle_id'], $session_id, $hold_minutes, $hold_minutes]);
+            $pdo->prepare("DELETE FROM vehicle_holds WHERE vehicle_id = ? AND session_id = ?")->execute([$payload['vehicle_id'], $session_id]);
+            $stmt = $pdo->prepare("INSERT INTO vehicle_holds (vehicle_id, session_id, held_until, created_at) VALUES (?, ?, ?, ?)");
+            $stmt->execute([$payload['vehicle_id'], $session_id, wgDbAddMinutes($hold_minutes), $nowTs]);
             
             echo json_encode(["success" => true, "message" => "Vehicle held for checkout.", "session_id" => $session_id]);
             exit;} elseif ($action === 'book' || $action === 'create_booking') {
@@ -12103,20 +12760,23 @@ HTML;
             if (!empty($authVendorId)) {
                 $isHtl = (stripos($payload['item_name'] ?? '', 'Hotel') !== false || stripos($payload['item_id'] ?? '', 'hotel') !== false);
                 $vendorRole = $isHtl ? 'hotel_vendor' : 'vendor';
-                createAuthoritativeNotification(
+                // Part 3: same notification as before (a second one on top of BookingService's), now recorded
+                require_once __DIR__ . '/booking_vendor_sends.php';
+                wgVendorNotify(
                     $pdo,
-                    $authVendorId,
+                    (string)$booking_id,
+                    (string)$authVendorId,
                     $vendorRole,
                     ($isHtl ? 'hotel_booking' : 'vehicle_booking'),
                     'New Booking Received #' . $booking_id,
                     'A new reservation has been made for ' . ($result['booking']['item_name'] ?? ($payload['item_name'] ?? 'Vehicle')),
-                    'booking',
-                    $booking_id
+                    'auto',
+                    'website_booking'
                 );
             }
 
-            // Auto-capture / Update lead in enterprise leads table (Deduplicated Single-Lead Architecture)
-            recordOrUpdateCustomerBookingLead($pdo, $payload, $booking_id, $tenant_id);
+            // Online Sales rule: a direct booking never creates or changes a lead / enquiry.
+            // (Channel, source and Online Head are saved on the booking itself by BookingService.)
 
             // Preserve existing response contract exactly; add booking record for Sophia real confirmation
             echo json_encode([
@@ -12149,7 +12809,7 @@ HTML;
             $payload['service_type'] = 'package';
             try {
                 $result = BookingService::createBooking($pdo, $payload, $actor, $channel);
-                recordOrUpdateCustomerBookingLead($pdo, $payload, $result['booking_id'], $tenant_id);
+                // Online Sales rule: bookings never create or change a lead / enquiry.
                 echo json_encode([
                     "success" => true,
                     "message" => "Package booking created successfully.",
@@ -12188,23 +12848,18 @@ HTML;
             $logId = 'bday_' . uniqid();
             $status = 'Sent';
 
+            // Part 1.2: portable upsert on (customer_id, birthday_year, channel) (was MySQL-only ON DUPLICATE KEY + REPLACE fallback)
             try {
-                $ins = $pdo->prepare("INSERT INTO birthday_message_logs (id, customer_id, customer_name, phone, email, birthday_year, birthday_date, highest_tier, message_text, channel, status, sent_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE status = 'Sent', sent_at = VALUES(sent_at), message_text = VALUES(message_text)");
+                $ins = $pdo->prepare(sqlUpsert($pdo, 'birthday_message_logs',
+                    ['id', 'customer_id', 'customer_name', 'phone', 'email', 'birthday_year', 'birthday_date', 'highest_tier', 'message_text', 'channel', 'status', 'sent_at', 'created_at'],
+                    ['customer_id', 'birthday_year', 'channel'], ['status', 'sent_at', 'message_text']));
                 $ins->execute([
                     $logId, $custId, $custName, $phone, $payload['email'] ?? '',
                     $currentYear, date('Y-m-d'), $tier, $msg, $channel, $status,
                     date('Y-m-d H:i:s'), date('Y-m-d H:i:s')
                 ]);
             } catch (Exception $e) {
-                // Fallback
-                try {
-                    $insLite = $pdo->prepare("REPLACE INTO birthday_message_logs (id, customer_id, customer_name, phone, email, birthday_year, birthday_date, highest_tier, message_text, channel, status, sent_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-                    $insLite->execute([
-                        $logId, $custId, $custName, $phone, $payload['email'] ?? '',
-                        $currentYear, date('Y-m-d'), $tier, $msg, $channel, $status,
-                        date('Y-m-d H:i:s'), date('Y-m-d H:i:s')
-                    ]);
-                } catch (Exception $e2) {}
+                error_log('send_birthday_wish log: ' . $e->getMessage());
             }
 
             echo json_encode(["success" => true, "message" => "Birthday wish sent successfully to " . $custName, "log_id" => $logId]);
@@ -12217,13 +12872,11 @@ HTML;
 
             if (!$tier) throw new Exception("Missing tier.");
 
-            try {
-                $stmtOff = $pdo->prepare("INSERT INTO birthday_offers (tier, title, offer_type, discount_amount, discount_percent, message_template, updated_at) VALUES (?, ?, 'discount', ?, ?, ?, ?) ON DUPLICATE KEY UPDATE title = VALUES(title), discount_amount = VALUES(discount_amount), discount_percent = VALUES(discount_percent), message_template = VALUES(message_template), updated_at = VALUES(updated_at)");
-                $stmtOff->execute([$tier, $title, $discountAmt, $discountPct, $msg, date('Y-m-d H:i:s')]);
-            } catch (Exception $e) {
-                $stmtOff2 = $pdo->prepare("REPLACE INTO birthday_offers (tier, title, offer_type, discount_amount, discount_percent, message_template, updated_at) VALUES (?, ?, 'discount', ?, ?, ?, ?)");
-                $stmtOff2->execute([$tier, $title, $discountAmt, $discountPct, $msg, date('Y-m-d H:i:s')]);
-            }
+            // Part 1.2: portable upsert on tier (was MySQL-only ON DUPLICATE KEY + REPLACE fallback)
+            $stmtOff = $pdo->prepare(sqlUpsert($pdo, 'birthday_offers',
+                ['tier', 'title', 'offer_type', 'discount_amount', 'discount_percent', 'message_template', 'updated_at'],
+                ['tier'], ['title', 'discount_amount', 'discount_percent', 'message_template', 'updated_at']));
+            $stmtOff->execute([$tier, $title, 'discount', $discountAmt, $discountPct, $msg, date('Y-m-d H:i:s')]);
 
             echo json_encode(["success" => true, "message" => "Birthday offer updated for " . $tier]);
             exit;
@@ -12476,7 +13129,7 @@ HTML;
             echo json_encode(["success" => true, "message" => "Vehicle updated successfully."]);
             exit;} elseif ($action === 'add_flight') {
             $pdo->exec("CREATE TABLE IF NOT EXISTS flights (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                " . sqlAutoIdColumn($pdo) . ",
                 airline VARCHAR(100) NOT NULL,
                 flight_number VARCHAR(100) NOT NULL,
                 departure_time VARCHAR(100) DEFAULT '',
@@ -12815,7 +13468,9 @@ HTML;
             $location = isset($payload['location']) ? $payload['location'] : 'Goa';
             
             // Integrate SerpApi Google Hotels for exact Google Maps matching results
-            $serpapi_key = '5b19ac8847f1ca1f95f225b7f60f3af4b26c6cec28418426b44517a4a2f6f60f';
+            // Phase 0: the key lives in backend/.env (SERPAPI_KEY), not in the code / Git.
+            // Without it SerpApi returns no properties and the live-hotel list is simply empty.
+            $serpapi_key = (string)(getenv('SERPAPI_KEY') ?: ($_ENV['SERPAPI_KEY'] ?? ''));
             
             // Set check-in and check-out to tomorrow and day after if not provided (SerpApi needs dates for prices)
             $checkIn = date('Y-m-d', strtotime('+1 day'));
@@ -12985,7 +13640,7 @@ HTML;
                 $phone,
                 $city,
                 password_hash($password, PASSWORD_BCRYPT),
-                $password,
+                null, // Phase 0: no plain-text copy
                 $role,
                 isset($payload['billing_price']) ? intval($payload['billing_price']) : 0,
                 $status,
@@ -13007,7 +13662,7 @@ HTML;
                     $payload['email'],
                     $payload['role'],
                     password_hash($payload['password'], PASSWORD_BCRYPT),
-                    $payload['password'],
+                    null, // Phase 0: no plain-text copy
                     $billing_price,
                     $status,
                     $payload['id']
@@ -16428,7 +17083,7 @@ HTML;
             $stmt->execute([$payload['id']]);
             echo json_encode(["success" => true]);
             exit;} elseif ($action === 'create_add_on' || $action === 'create_activity') {
-            $existingCols = array_map(function($c) { return strtolower($c['name']); }, $pdo->query("PRAGMA table_info(add_ons)")->fetchAll(PDO::FETCH_ASSOC));
+            $existingCols = wgDbColumns($pdo, 'add_ons'); // Part 1.1: portable (was PRAGMA, SQLite only)
             $title = $payload['title'] ?? ($payload['name'] ?? 'Activity');
             $type = $payload['type'] ?? 'Activity';
             $category = $payload['category'] ?? ($payload['type'] ?? 'Activity');
@@ -16462,7 +17117,7 @@ HTML;
             $stmt->execute(array_values($insertData));
             echo json_encode(["success" => true, "id" => $actId]);
             exit;} elseif ($action === 'update_add_on' || $action === 'update_activity') {
-            $existingCols = array_map(function($c) { return strtolower($c['name']); }, $pdo->query("PRAGMA table_info(add_ons)")->fetchAll(PDO::FETCH_ASSOC));
+            $existingCols = wgDbColumns($pdo, 'add_ons'); // Part 1.1: portable (was PRAGMA, SQLite only)
             $actId = $payload['id'] ?? '';
             if (empty($actId)) {
                 echo json_encode(["success" => false, "error" => "ID is required"]);
@@ -16811,8 +17466,10 @@ HTML;
             $ticket = $stmt->fetch(PDO::FETCH_ASSOC);
             $msgs = json_decode($ticket['messages_json'] ?? '[]', true);
             $msgs[] = ['sender' => 'vendor', 'message' => $payload['message'], 'time' => date('Y-m-d H:i:s')];
-            $stmt = $pdo->prepare("UPDATE hotel_support_tickets SET messages_json=?, updated_at=NOW() WHERE id=? AND vendor_id=?");
-            $stmt->execute([json_encode($msgs), $payload['id'], $payload['vendor_id']]);
+            // NOTE (Part 1.2): not reached - pms_* actions are answered by hotel_pms_actions.php first (it uses replies_json).
+            // Kept portable anyway: the time is bound from PHP instead of MySQL-only NOW().
+            $stmt = $pdo->prepare("UPDATE hotel_support_tickets SET messages_json=?, updated_at=? WHERE id=? AND vendor_id=?");
+            $stmt->execute([json_encode($msgs), wgDbNow(), $payload['id'], $payload['vendor_id']]);
             echo json_encode(["success" => true]);
             exit;} elseif ($action === 'pms_list_activity') {
             $stmt = $pdo->prepare("SELECT * FROM hotel_activity_log WHERE vendor_id=? ORDER BY created_at DESC LIMIT 100");
@@ -16861,11 +17518,24 @@ HTML;
             exit;} elseif ($action === 'top_up_wallet') {
             $vendor_id = $payload['vendor_id'];
             $amount = intval($payload['amount']);
-            $stmt = $pdo->prepare("INSERT INTO vendor_wallets (vendor_id, balance) VALUES (?, ?) ON DUPLICATE KEY UPDATE balance = balance + ?");
-            $stmt->execute([$vendor_id, $amount, $amount]);
-            
-            $stmt = $pdo->prepare("INSERT INTO wallet_transactions (vendor_id, amount, type, reference_id, description) VALUES (?, ?, 'Top-up', ?, 'Manual recharge')");
-            $stmt->execute([$vendor_id, $amount, $payload['transaction_id'] ?? uniqid('tx_')]);
+            // Part 1.2: portable (was MySQL-only ON DUPLICATE KEY). Both tables have a text id with no default,
+            // so ids are generated here (the old insert left them out and failed on MySQL). One transaction.
+            $nowTs = wgDbNow();
+            $pdo->beginTransaction();
+            try {
+                $up = $pdo->prepare("UPDATE vendor_wallets SET balance = balance + ?, updated_at = ? WHERE vendor_id = ?");
+                $up->execute([$amount, $nowTs, $vendor_id]);
+                if ($up->rowCount() === 0) {
+                    $pdo->prepare("INSERT INTO vendor_wallets (id, vendor_id, balance, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
+                        ->execute(['vw_' . bin2hex(random_bytes(8)), $vendor_id, $amount, $nowTs, $nowTs]);
+                }
+                $pdo->prepare("INSERT INTO wallet_transactions (id, vendor_id, amount, type, reference_id, description, created_at) VALUES (?, ?, ?, 'Top-up', ?, 'Manual recharge', ?)")
+                    ->execute(['tx_' . bin2hex(random_bytes(8)), $vendor_id, $amount, $payload['transaction_id'] ?? uniqid('tx_'), $nowTs]);
+                $pdo->commit();
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                throw $e;
+            }
             echo json_encode(["success" => true, "message" => "Wallet recharged successfully."]);
             exit;} elseif ($action === 'save_commission_rule') {
             if (!empty($payload['id'])) {
@@ -16912,14 +17582,27 @@ HTML;
             if (is_array($draft)) $draft = json_encode($draft);
             if (is_array($live)) $live = json_encode($live);
 
-            $stmt = $pdo->prepare("INSERT INTO site_configs (admin_id, domain, draft_config, live_config) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE domain = COALESCE(VALUES(domain), domain), draft_config = COALESCE(VALUES(draft_config), draft_config), live_config = COALESCE(VALUES(live_config), live_config)");
-            $stmt->execute([$tenant_id, $domain, $draft, $live]);
+            // Part 1.2: portable (was MySQL-only ON DUPLICATE KEY). In the real tables the domain / draft / live
+            // columns were missing and admin_id has no unique key, so the old save failed. Update this admin's row, or add one.
+            wgDbEnsureColumns($pdo, 'site_configs', ['domain' => 'VARCHAR(255) DEFAULT NULL', 'draft_config' => 'LONGTEXT DEFAULT NULL', 'live_config' => 'LONGTEXT DEFAULT NULL']);
+            $cur = $pdo->prepare("SELECT id FROM site_configs WHERE admin_id = ? ORDER BY id LIMIT 1");
+            $cur->execute([$tenant_id]);
+            $cfgId = $cur->fetchColumn();
+            $cur->closeCursor();
+            if ($cfgId !== false) {
+                $stmt = $pdo->prepare("UPDATE site_configs SET domain = COALESCE(?, domain), draft_config = COALESCE(?, draft_config), live_config = COALESCE(?, live_config) WHERE id = ?");
+                $stmt->execute([$domain, $draft, $live, $cfgId]);
+            } else {
+                $stmt = $pdo->prepare("INSERT INTO site_configs (admin_id, domain, draft_config, live_config) VALUES (?, ?, ?, ?)");
+                $stmt->execute([$tenant_id, $domain, $draft, $live]);
+            }
             
             echo json_encode(["success" => true, "message" => "Site configuration saved."]);
             exit;exit();
         } elseif ($action === 'save_custom_enquiry') {
             $enquiry_id = $payload['enquiry_id'] ?? 'INQ-' . strtoupper(uniqid());
-            $stmt = $pdo->prepare("INSERT INTO custom_enquiries (enquiry_id, customer_name, phone, email, whatsapp, departure_city, destinations, travel_dates, flexible_dates, adults, children, infants, budget_range, hotel_category, room_type, meal_pref, req_flight, req_train, req_car, req_bike, req_airport_pickup, req_sightseeing, req_adventure, trip_type, special_requests, documents_json, status, assigned_to) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE customer_name=VALUES(customer_name), phone=VALUES(phone), email=VALUES(email), whatsapp=VALUES(whatsapp), departure_city=VALUES(departure_city), destinations=VALUES(destinations), travel_dates=VALUES(travel_dates), flexible_dates=VALUES(flexible_dates), adults=VALUES(adults), children=VALUES(children), infants=VALUES(infants), budget_range=VALUES(budget_range), hotel_category=VALUES(hotel_category), room_type=VALUES(room_type), meal_pref=VALUES(meal_pref), req_flight=VALUES(req_flight), req_train=VALUES(req_train), req_car=VALUES(req_car), req_bike=VALUES(req_bike), req_airport_pickup=VALUES(req_airport_pickup), req_sightseeing=VALUES(req_sightseeing), req_adventure=VALUES(req_adventure), trip_type=VALUES(trip_type), special_requests=VALUES(special_requests), documents_json=VALUES(documents_json), status=VALUES(status), assigned_to=VALUES(assigned_to)");
+            // NOTE (Part 1.2): not reached - the first save_custom_enquiry branch above answers this action. Kept portable anyway.
+            $stmt = $pdo->prepare(sqlUpsert($pdo, 'custom_enquiries', ['enquiry_id', 'customer_name', 'phone', 'email', 'whatsapp', 'departure_city', 'destinations', 'travel_dates', 'flexible_dates', 'adults', 'children', 'infants', 'budget_range', 'hotel_category', 'room_type', 'meal_pref', 'req_flight', 'req_train', 'req_car', 'req_bike', 'req_airport_pickup', 'req_sightseeing', 'req_adventure', 'trip_type', 'special_requests', 'documents_json', 'status', 'assigned_to'], ['enquiry_id'], ['customer_name', 'phone', 'email', 'whatsapp', 'departure_city', 'destinations', 'travel_dates', 'flexible_dates', 'adults', 'children', 'infants', 'budget_range', 'hotel_category', 'room_type', 'meal_pref', 'req_flight', 'req_train', 'req_car', 'req_bike', 'req_airport_pickup', 'req_sightseeing', 'req_adventure', 'trip_type', 'special_requests', 'documents_json', 'status', 'assigned_to']));
             $stmt->execute([
                 $enquiry_id,
                 $payload['customer_name'] ?? '',
@@ -17145,7 +17828,16 @@ HTML;
             echo json_encode(["success" => true, "message" => "Vendor payment method deleted."]);
             exit;
         } elseif ($action === 'create_lead' || $action === 'add_lead' || ($resource === 'leads' && empty($action))) {
-            $id = !empty($payload['id']) ? $payload['id'] : ('LD-' . rand(1000, 9999));
+            // Phase 0: website forms are public, but only staff may choose the lead's id, owner or status.
+            // Ids are random and unique (the old LD-<4 digits> ids collided and overwrote leads).
+            $wgLeadCreator = authenticateRequest($pdo, false);
+            $wgCreatorIsStaff = wgIsStaff($wgLeadCreator);
+            if (!$wgCreatorIsStaff) {
+                unset($payload['id'], $payload['assigned_to'], $payload['assignedTo'], $payload['status'], $payload['created_at'], $payload['createdAt']);
+            } elseif (!in_array(wgActorRole($wgLeadCreator), ['superadmin', 'super_admin'], true)) {
+                unset($payload['assigned_to'], $payload['assignedTo']); // only Super Admin assigns leads
+            }
+            $id = !empty($payload['id']) ? (string)$payload['id'] : ('LD-' . strtoupper(bin2hex(random_bytes(6))));
             $name = trim($payload['name'] ?? '');
             $phone = trim($payload['phone'] ?? '');
             $email = trim($payload['email'] ?? '');

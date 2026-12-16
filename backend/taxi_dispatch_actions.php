@@ -12,7 +12,8 @@ if (!isset($pdo)) {
 
 // Self-healing: auto-create taxi tables if they do not exist
 try {
-    $tblCheck = $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='taxi_dispatches'")->fetchColumn();
+    require_once __DIR__ . '/db_portable.php';
+    $tblCheck = wgDbTableExists($pdo, 'taxi_dispatches'); // Part 1.1: works on MySQL too
     if (!$tblCheck) {
         $migrateScript = __DIR__ . '/migrate_taxi_dispatch_system.php';
         if (file_exists($migrateScript)) {
@@ -531,6 +532,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->prepare("UPDATE taxi_dispatches SET status = 'COMPLETED' WHERE assigned_driver_id = 'drv-suresh' AND status IN ('ALLOCATED', 'DISPATCHED')")->execute();
         } catch (Exception $e) {}
 
+        // Part 1.1: the dispatch row and the bookings row are saved together in one
+        // transaction. If either fails, nothing is kept and the customer gets an
+        // error — never "Cab booked" for a booking that was not saved.
+        require_once __DIR__ . '/db_portable.php';
+        $ownTx = !$pdo->inTransaction();
+        try {
+        if ($ownTx) { $pdo->beginTransaction(); }
+
         // Insert into taxi_dispatches with status ALLOCATED (waiting for driver acceptance)
         $stmtDisp = $pdo->prepare("
             INSERT INTO taxi_dispatches (
@@ -557,24 +566,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $otp, $fare, $now, $now
         ]);
 
-        // Insert mirror entry into bookings table
-        try {
+        // Insert mirror entry into bookings table (pickup_date bound from PHP — works on SQLite and MySQL)
             $stmtB = $pdo->prepare("
                 INSERT INTO bookings (
                     id, name, phone, pickup_loc, drop_loc, pickup_date, pickup_time,
                     item_id, item_name, total_amount, status, payment_status,
                     driver_required, driver_service_type, ride_otp, vendor_id, created_at
                 ) VALUES (
-                    ?, ?, ?, ?, ?, date('now'), ?,
+                    ?, ?, ?, ?, ?, ?, ?,
                     'taxi_trip', ?, ?, 'Confirmed', 'Pending',
                     1, 'FULL', ?, ?, ?
                 )
             ");
             $stmtB->execute([
-                $bookingId, $custName, $custPhone, $pickup, $dropoff, $pickupTime,
+                $bookingId, $custName, $custPhone, $pickup, $dropoff, wgDbToday(), $pickupTime,
                 $vehicleTier, $fare, $otp, $vendorId, $now
             ]);
-        } catch (Exception $e) {}
+            // Online Sales: a customer's own cab booking -> channel Online, utm source, Online Head
+            if (is_file(__DIR__ . '/sales_online.php')) {
+                require_once __DIR__ . '/sales_online.php';
+                wgOnlineTagBooking($pdo, (string)$bookingId, is_array($payload) ? $payload : [], 'Online');
+            }
+
+        if ($ownTx) { $pdo->commit(); }
+        } catch (\Throwable $e) {
+            if ($ownTx && $pdo->inTransaction()) { $pdo->rollBack(); }
+            error_log('cab_create_booking failed: ' . $e->getMessage());
+            if (!headers_sent()) { header('Content-Type: application/json'); }
+            http_response_code(500);
+            echo json_encode([
+                "success" => false,
+                "error" => "Sorry, we could not save your cab booking. Nothing was booked and you have not been charged. Please try again or contact us."
+            ]);
+            exit;
+        }
 
         // Send Notification to Vendor & Dispatch Desk
         try {

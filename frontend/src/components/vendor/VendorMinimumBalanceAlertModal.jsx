@@ -1,6 +1,6 @@
 import React from 'react';
 import { AlertCircle, ArrowUpRight, X, ShieldAlert } from 'lucide-react';
-import { API_BASE } from '../../services/api';
+import { API_BASE, apiFetch } from '../../services/api';
 
 /**
  * WOW GOA - Vendor Minimum Wallet Balance Alert Modal
@@ -34,7 +34,7 @@ export default function VendorMinimumBalanceAlertModal({
   // Handle Dismiss action & notify backend
   const handleDismiss = () => {
     if (vendorId && alertId) {
-      fetch(`${API_BASE}?action=dismiss_wallet_alert`, {
+      apiFetch(`${API_BASE}?action=dismiss_wallet_alert`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ vendor_id: vendorId, alert_id: alertId })

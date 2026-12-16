@@ -15,6 +15,7 @@
 require_once __DIR__ . '/country_currency.php';
 require_once __DIR__ . '/ExchangeRateService.php';
 require_once __DIR__ . '/VendorWalletAlertService.php';
+require_once __DIR__ . '/booking_vendor_sends.php'; // Part 3: every vendor send is recorded (sent / failed)
 
 class BookingServiceException extends Exception {
     protected $httpCode = 400;
@@ -36,6 +37,69 @@ class BookingServiceException extends Exception {
 }
 
 class BookingService {
+
+    /**
+     * Days, quantity, service type and item of a booking request (Part 1.2: shared by createBooking and b2b_book).
+     * Same rules createBooking always used. With $inferFromItem (B2B), a request that does not say what is
+     * booked is NOT assumed to be a package: the item is looked up (packages, hotels, cars, bikes, activities,
+     * flights) and, if it is found nowhere, the request is refused.
+     */
+    public static function resolveServiceInputs(PDO $pdo, array $payload, string $depDate, string $retDate, bool $inferFromItem = false): array {
+        $calcDays = 1;
+        if ($depDate !== '' && $retDate !== '') {
+            $tDiff = strtotime($retDate) - strtotime($depDate);
+            if ($tDiff > 0) {
+                $calcDays = max(1, (int)round($tDiff / 86400));
+            }
+        }
+        $daysCount = max(1, intval($payload['booking_days'] ?? ($payload['days'] ?? $calcDays)));
+        $qtyCount = max(1, intval($payload['qty'] ?? ($payload['num_rooms'] ?? ($payload['guests'] ?? 1))));
+
+        $explicitType = strtolower(trim((string)($payload['type'] ?? ($payload['service_type'] ?? ''))));
+        $serviceType = $explicitType !== '' ? $explicitType : 'package';
+        if ($serviceType === 'car' || $serviceType === 'bike' || $serviceType === 'selfdrive') {
+            $serviceType = 'vehicle';
+        }
+        $itemId = trim($payload['item_id'] ?? '');
+
+        // Authoritative classification for vehicle packages and fleets
+        $pkgType = strtolower(trim($payload['package_type'] ?? ''));
+        $byRule = false;
+        if ($pkgType === 'self drive package' || $pkgType === 'self-drive package' || $pkgType === 'car rental' || $pkgType === 'bike rental') {
+            $serviceType = 'vehicle'; $byRule = true;
+        }
+        if ($serviceType !== 'vehicle' && !empty($itemId)) {
+            if (str_starts_with($itemId, 'car-') || str_starts_with($itemId, 'bike-') || str_starts_with($itemId, 'lux-def-') || str_starts_with($itemId, 'bike-def-') || str_starts_with($itemId, 'car_') || str_starts_with($itemId, 'bike_')) {
+                $serviceType = 'vehicle'; $byRule = true;
+            }
+        }
+        // Activities / sightseeing listings (add_ons ids start with act-) are always activity bookings,
+        // so a vendor's activity can never be booked under another type and skip the vendor routing.
+        if (!empty($itemId) && str_starts_with($itemId, 'act-') && $serviceType !== 'sightseeing') {
+            $serviceType = 'activity'; $byRule = true;
+        }
+
+        $inferred = null;
+        if ($inferFromItem && $explicitType === '' && !$byRule) {
+            $lookups = ['package' => 'packages', 'hotel' => 'hotels', 'car' => 'cars', 'bike' => 'bikes', 'activity' => 'add_ons', 'flight' => 'flights'];
+            foreach ($lookups as $kind => $table) {
+                if ($itemId === '') break;
+                try {
+                    $st = $pdo->prepare("SELECT 1 FROM $table WHERE id = ? LIMIT 1");
+                    $st->execute([$itemId]);
+                    $hit = (bool)$st->fetchColumn();
+                    $st->closeCursor();
+                } catch (Throwable $e) { $hit = false; }
+                if ($hit) { $inferred = $kind; break; }
+            }
+            if ($inferred === null) {
+                throw new BookingServiceException('Please say what is being booked (service_type: car, bike, hotel, package, flight or activity). Nothing was booked or charged.', 400);
+            }
+            $serviceType = ($inferred === 'car' || $inferred === 'bike') ? 'vehicle' : $inferred;
+        }
+
+        return ['days' => $daysCount, 'qty' => $qtyCount, 'service_type' => $serviceType, 'item_id' => $itemId, 'inferred_type' => $inferred];
+    }
 
     /**
      * Create an authoritative booking (D2C or B2B) within an atomic database transaction.
@@ -101,38 +165,14 @@ class BookingService {
             throw new BookingServiceException("Pickup date and drop date are required.", 400);
         }
 
-        $calcDays = 1;
-        if (!empty($depDate) && !empty($retDate)) {
-            $tDiff = strtotime($retDate) - strtotime($depDate);
-            if ($tDiff > 0) {
-                $calcDays = max(1, (int)round($tDiff / 86400));
-            }
-        }
-        $daysCount = max(1, intval($payload['booking_days'] ?? ($payload['days'] ?? $calcDays)));
-        $qtyCount = max(1, intval($payload['qty'] ?? ($payload['num_rooms'] ?? ($payload['guests'] ?? 1))));
+        // Part 1.2: days / quantity / service type are worked out by one shared helper, so the B2B wallet
+        // charge in api.php (b2b_book) is priced with exactly the same inputs as this booking.
+        $norm = self::resolveServiceInputs($pdo, $payload, $depDate, $retDate, $isB2B);
+        $daysCount = $norm['days'];
+        $qtyCount = $norm['qty'];
+        $serviceType = $norm['service_type'];
+        $itemId = $norm['item_id'];
         $durationVal = $payload['duration'] ?? ($daysCount . ' Nights / ' . ($daysCount + 1) . ' Days');
-
-        $serviceType = strtolower(trim($payload['type'] ?? ($payload['service_type'] ?? 'package')));
-        if ($serviceType === 'car' || $serviceType === 'bike' || $serviceType === 'selfdrive') {
-            $serviceType = 'vehicle';
-        }
-        $itemId = trim($payload['item_id'] ?? '');
-
-        // Authoritative classification for vehicle packages and fleets
-        $pkgType = strtolower(trim($payload['package_type'] ?? ''));
-        if ($pkgType === 'self drive package' || $pkgType === 'self-drive package' || $pkgType === 'car rental' || $pkgType === 'bike rental') {
-            $serviceType = 'vehicle';
-        }
-        if ($serviceType !== 'vehicle' && !empty($itemId)) {
-            if (str_starts_with($itemId, 'car-') || str_starts_with($itemId, 'bike-') || str_starts_with($itemId, 'lux-def-') || str_starts_with($itemId, 'bike-def-') || str_starts_with($itemId, 'car_') || str_starts_with($itemId, 'bike_')) {
-                $serviceType = 'vehicle';
-            }
-        }
-        // Activities / sightseeing listings (add_ons ids start with act-) are always activity bookings,
-        // so a vendor's activity can never be booked under another type and skip the vendor routing.
-        if (!empty($itemId) && str_starts_with($itemId, 'act-') && $serviceType !== 'sightseeing') {
-            $serviceType = 'activity';
-        }
 
         // 3b. Authoritative Vehicle Eligibility Validation (DOB, Age, Driving License)
         $isBikeRental = ($payload['type'] ?? '') === 'bike' || ($payload['service_type'] ?? '') === 'bike' || str_starts_with($itemId, 'bike-') || str_starts_with($itemId, 'bike_') || str_starts_with($itemId, 'bike-def-');
@@ -431,11 +471,8 @@ class BookingService {
                 if (function_exists('calculateAuthoritativeB2BPrice')) {
                     $pricing = calculateAuthoritativeB2BPrice($pdo, $serviceType, $itemId, $daysCount, $qtyCount, $payload, $actor, $b2bMode);
                 } else {
-                    $pricing = [
-                        'item_name' => $payload['item_name'] ?? 'Booking Item',
-                        'item_image' => '',
-                        'final_payable_amount' => floatval($payload['total_amount'] ?? 0)
-                    ];
+                    // Part 1.3: never take a B2B price from the browser.
+                    throw new BookingServiceException('B2B pricing is not available on this server. Nothing was booked or charged.', 500);
                 }
 
                 $itemName = $pricing['item_name'];
@@ -444,6 +481,12 @@ class BookingService {
                 }
 
                 $totalAmount = $pricing['final_payable_amount'];
+                // Part 1.2: b2b_book charges the partner wallet BEFORE calling us, inside the same transaction.
+                // The booking must be saved with exactly that amount; if not, refuse so everything is undone.
+                if (isset($payload['_b2b_charged_total']) && abs((float)$payload['_b2b_charged_total'] - (float)$totalAmount) > 0.009) {
+                    throw new BookingServiceException('The price changed while booking (charged ₹' . number_format((float)$payload['_b2b_charged_total'], 2)
+                        . ', booking ₹' . number_format((float)$totalAmount, 2) . '). Nothing was booked or charged. Please try again.', 409, true);
+                }
                 $amountPaid = $totalAmount;
                 $remainingAmount = 0;
                 $commercials = $pricing;
@@ -969,10 +1012,17 @@ class BookingService {
                 $children = self::createPackageChildBookings($pdo, $bookingId, $itemId, $payload, $depDate, $retDate, $daysCount, $custName, $rawPhone, $custEmail, $tenantId);
             }
 
+            // 11b. Online Sales: channel, utm source and Online Head, saved with the booking (never a lead)
+            if (is_file(__DIR__ . '/sales_online.php')) {
+                require_once __DIR__ . '/sales_online.php';
+                wgOnlineTagBooking($pdo, (string)$bookingId, $payload, $finalChannel === 'B2B' ? 'B2B' : 'Online');
+            }
+
             // 12. Commit Transaction
             $pdo->commit();
 
             // 13. Central Notification Dispatch (Phase 8)
+            $vendorSendRecorded = false; // Part 3
             try {
                 if (function_exists('createAuthoritativeNotification')) {
                     $custRecipient = !empty($last10) ? ('c_' . $last10) : $rawPhone;
@@ -1005,15 +1055,18 @@ class BookingService {
                             $notifType = 'taxi_booking';
                         }
                         
-                        createAuthoritativeNotification(
+                        // Part 3: the same notification as before, now recorded as sent / failed
+                        $vendorSendRecorded = true;
+                        wgVendorNotify(
                             $pdo,
-                            $authoritativeVendorId,
+                            (string)$bookingId,
+                            (string)$authoritativeVendorId,
                             $vendorRole,
                             $notifType,
                             'New Booking Received #' . $bookingId,
                             "New reservation received for {$itemName}" . ($allocatedPhysicalUnitId ? " (Unit: {$allocatedPhysicalUnitId})" : "") . ".",
-                            'booking',
-                            $bookingId
+                            'auto',
+                            'booking_created'
                         );
 
                         // If authoritative vendor is seeded car or bike fleet entity, also dispatch to primary vehicle vendor console user u-4
@@ -1083,6 +1136,11 @@ class BookingService {
                     );
                 }
             } catch (Exception $ne) {}
+            // Part 3: the vendor was never told (an error above, or no notification service loaded): record it as failed
+            if (!empty($authoritativeVendorId) && !$vendorSendRecorded) {
+                wgRecordVendorSend($pdo, (string)$bookingId, (string)$authoritativeVendorId, (string)$authoritativeVendorId, 'auto', 'failed',
+                    'booking_created', 'The booking notifications stopped before the vendor was told.');
+            }
 
             // 13b. Sync linked taxi_dispatches record for Craft My Trip or direct Taxi bookings
             try {
@@ -1091,7 +1149,8 @@ class BookingService {
                     : (is_string($payload['customizations'] ?? null) ? json_decode($payload['customizations'], true) : []);
                 $craftTaxi = is_array($customsParsed) ? ($customsParsed['taxi'] ?? null) : null;
                 if ($serviceType === 'taxi' || $serviceType === 'cab' || is_array($craftTaxi)) {
-                    $tblCheck = $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='taxi_dispatches'")->fetchColumn();
+                    require_once __DIR__ . '/db_portable.php';
+                    $tblCheck = wgDbTableExists($pdo, 'taxi_dispatches'); // Part 1.1: works on MySQL too
                     if ($tblCheck) {
                         $tDispId = 'WG-TX-' . rand(100000, 999000);
                         $tPickup = trim((string)($craftTaxi['pickupLocation'] ?? ($payload['pickup_loc'] ?? ($payload['pickup_location'] ?? 'Goa Airport'))));
@@ -1140,7 +1199,7 @@ class BookingService {
 
             // 13. Release Expired Temporary Holds & Clean Hold for this Vehicle
             try {
-                $pdo->exec("DELETE FROM vehicle_holds WHERE held_until < CURRENT_TIMESTAMP");
+                $pdo->prepare("DELETE FROM vehicle_holds WHERE held_until < ?")->execute([gmdate('Y-m-d H:i:s')]); // PHP UTC time, same as hold_vehicle
                 if (!empty($itemId)) {
                     $pdo->prepare("DELETE FROM vehicle_holds WHERE vehicle_id = ?")->execute([$itemId]);
                 }
@@ -2090,7 +2149,8 @@ class BookingService {
 
             // 3. Resolve Vendor ID
             $vendorId = trim($booking['vendor_id'] ?? '');
-            $isSupplierBooking = stripos((string)($booking['booking_channel'] ?? ''), 'hotelbeds') === 0 || $vendorId === 'hotelbeds';
+            $isSupplierBooking = stripos((string)($booking['booking_channel'] ?? ''), 'hotelbeds') === 0 || $vendorId === 'hotelbeds'
+                || stripos((string)($booking['booking_channel'] ?? ''), 'nuitee') === 0 || $vendorId === 'nuitee';
             $isPlatformActor = in_array(strtolower(trim((string)$actorId)), ['', 'admin', 'superadmin', 'super_admin'], true);
 
             // 3a. No vendor to charge: external supplier bookings (Hotelbeds) and WOW GOA's own
@@ -2417,16 +2477,13 @@ class BookingService {
         $settingId = 'vhs_' . substr(md5($vendorId), 0, 12);
 
         // Upsert into vendor_hold_settings
-        $stmt = $pdo->prepare("INSERT INTO vendor_hold_settings (
-            id, vendor_id, allow_hold_booking, hold_type, hold_value, hold_due_policy, min_booking_amount, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
-        ON CONFLICT(vendor_id) DO UPDATE SET
-            allow_hold_booking = excluded.allow_hold_booking,
-            hold_type = excluded.hold_type,
-            hold_value = excluded.hold_value,
-            hold_due_policy = excluded.hold_due_policy,
-            min_booking_amount = excluded.min_booking_amount,
-            updated_at = datetime('now')");
+        // Portable upsert + PHP time (was SQLite-only datetime('now') / ON CONFLICT) — Part 1.1
+        require_once __DIR__ . '/db_portable.php';
+        $nowTs = wgDbNow();
+        $stmt = $pdo->prepare(sqlUpsert($pdo, 'vendor_hold_settings',
+            ['id', 'vendor_id', 'allow_hold_booking', 'hold_type', 'hold_value', 'hold_due_policy', 'min_booking_amount', 'created_at', 'updated_at'],
+            ['vendor_id'],
+            ['allow_hold_booking', 'hold_type', 'hold_value', 'hold_due_policy', 'min_booking_amount', 'updated_at']));
 
         $stmt->execute([
             $settingId,
@@ -2435,7 +2492,9 @@ class BookingService {
             $holdType,
             $holdValue,
             $holdDuePolicy,
-            $minBookingAmt
+            $minBookingAmt,
+            $nowTs,
+            $nowTs
         ]);
 
         // Sync to vendors table

@@ -1,7 +1,54 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, Bike, Crown, Maximize2, Pause, Play, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
+import { ArrowRight, Bike, ChevronLeft, ChevronRight, Crown, Maximize2, Sparkles, X } from 'lucide-react';
 import { lockScroll, unlockScroll } from '../../utils/scrollLock';
+
+/*
+ * The Self-Drive Spotlight: a row of video cards. The first card on the left plays its video once; when
+ * it ends, the row slides quickly to the next card, which plays from the start (no video ever repeats
+ * on its own). Endless loop; ‹ › arrows, drag or swipe to move; a finished video waits while the
+ * visitor touches the row, uses the keyboard in it or watches a video fullscreen (and a moment on hover).
+ *
+ * To add a video: put the .mp4 (wide 16:9, 720p, a few MB) and a poster .jpg in frontend/public/videos/
+ * and add a line to SPOTLIGHT_VIDEOS (kind 'bike' or 'car' picks the colours, button and prices).
+ * Only use footage you have the rights to. Mixkit Stock Video Free License (mixkit.co):
+ *   luxury-classic-sports-car 5017, luxury-sports-car-driver 44554, luxury-suv-drive 4521,
+ *   bike-open-highway 39912, bike-sunset-headlight 39920, bike-cruiser-closeup 39921
+ */
+const SPOTLIGHT_VIDEOS = [
+  { id: 'couple-bikes', kind: 'bike', video: 'couple-bike-ride', poster: 'couple-bike-poster',
+    pill: 'COUPLE RIDE · GOA COAST', perk: '2 Helmets Included', eyebrow: 'Couple Coastal Rides · Two Wheelers',
+    title: 'Two Hearts. One Open Goa Road.',
+    caption: 'Ride palm-lined coastal roads from Vagator cliffs to Palolem beaches together — verified cruisers & scooters ready in minutes.' },
+  { id: 'luxury-cars', kind: 'car', video: 'luxury-car-drive', poster: 'luxury-car-poster',
+    pill: 'LUXURY SELF-DRIVE', perk: 'Self-Drive · No Chauffeur', eyebrow: 'Real Luxury Self-Drive · Drive Yourself',
+    title: 'Real Luxury. Pure Self-Drive Thrill.',
+    caption: 'Take the wheel of premium cars and 4x4s with doorstep delivery at Mopa, Dabolim or your Goa villa.' },
+  { id: 'bike-open-highway', kind: 'bike', video: 'bike-open-highway', poster: 'bike-open-highway-poster',
+    pill: 'SOLO RIDE · OPEN ROADS', perk: 'Airport & Hotel Delivery', eyebrow: 'Cruisers & Adventure Bikes',
+    title: 'Throttle Up. The Coast Road Is Calling.',
+    caption: 'Pick up a cruiser or adventure bike at the airport or your hotel and ride Goa your way, from the northern cliffs to the southern bays.' },
+  { id: 'lux-classic-sports', kind: 'car', video: 'luxury-classic-sports-car', poster: 'luxury-classic-sports-car-poster',
+    pill: 'WEEKEND ESCAPES', perk: 'Self-Drive · No Chauffeur', eyebrow: 'Coastal Weekend Drives · Drive Yourself',
+    title: 'Windows Down. Volume Up. Goa Awaits.',
+    caption: 'Make the weekend count: a head-turning drive along Goa\'s coast roads, delivered to your door.' },
+  { id: 'bike-sunset', kind: 'bike', video: 'bike-sunset-headlight', poster: 'bike-sunset-headlight-poster',
+    pill: 'GOLDEN HOUR RIDES', perk: 'Helmets Included', eyebrow: 'Sunset Rides · North Goa',
+    title: 'Chase the Sunset to Chapora Fort.',
+    caption: 'Time your ride for golden hour: Vagator, Chapora and the cliff roads of North Goa look their best as the sun goes down.' },
+  { id: 'lux-suv', kind: 'car', video: 'luxury-suv-drive', poster: 'luxury-suv-drive-poster',
+    pill: 'PREMIUM SUV', perk: 'Delivered at Mopa & Dabolim', eyebrow: 'Family & Friends · 5 to 7 Seaters',
+    title: 'Your Pace. Your Playlist. Your Goa.',
+    caption: 'Room for the whole gang and all the luggage: premium SUVs delivered at the airport, ready when you land.' },
+  { id: 'bike-cruiser', kind: 'bike', video: 'bike-cruiser-closeup', poster: 'bike-cruiser-closeup-poster',
+    pill: 'CRUISER CLASS', perk: 'Verified Bikes', eyebrow: 'Built for the Long Ride',
+    title: 'Feel Every Curve from Anjuna to Arambol.',
+    caption: 'Comfortable cruisers for long coastal rides, checked and ready, with helmets included.' },
+  { id: 'lux-night-driver', kind: 'car', video: 'luxury-sports-car-driver', poster: 'luxury-sports-car-driver-poster',
+    pill: 'NIGHT DRIVE', perk: 'Doorstep Delivery', eyebrow: 'After-Dark Cruising · Drive Yourself',
+    title: 'Your Keys. Your Night. Your Goa.',
+    caption: 'Dinner in Panjim, drinks by the beach, the long way home: with your own wheels the night is yours.' },
+];
 
 const REEL_STYLES = `
   @keyframes sdReelPulse {
@@ -11,6 +58,50 @@ const REEL_STYLES = `
   .sd-spotlight-wrap {
     margin-bottom: 24px;
   }
+  /* the gliding row */
+  .sd-spot-row {
+    position: relative;
+  }
+  .sd-spot-track {
+    display: flex;
+    gap: 24px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 4px 0 14px;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    cursor: grab;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .sd-spot-track::-webkit-scrollbar { display: none; }
+  .sd-spot-track.is-dragging { cursor: grabbing; }
+  .sd-spot-item {
+    flex: 0 0 calc((100% - 24px) / 2);
+    min-width: 0;
+  }
+  .sd-spot-nav {
+    position: absolute;
+    top: 50%;
+    z-index: 4;
+    width: 42px;
+    height: 42px;
+    margin-top: -28px;
+    border-radius: 50%;
+    border: 1px solid rgba(15, 23, 42, 0.12);
+    background: #fff;
+    color: #0B192C;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: 0 8px 20px -6px rgba(11, 25, 44, 0.35);
+    transition: transform 0.18s ease, box-shadow 0.18s ease;
+  }
+  .sd-spot-nav:hover { transform: scale(1.07); box-shadow: 0 10px 24px -6px rgba(11, 25, 44, 0.45); }
+  .sd-spot-nav:focus-visible { outline: 3px solid #F5B82E; outline-offset: 2px; }
+  .sd-spot-nav--prev { left: -14px; }
+  .sd-spot-nav--next { right: -14px; }
   .sd-spotlight-card {
     position: relative;
     border-radius: 20px;
@@ -188,7 +279,13 @@ const REEL_STYLES = `
     transform: translateY(-1px);
     filter: brightness(1.06);
   }
+  @media (max-width: 991px) {
+    .sd-spot-item { flex-basis: 78%; }
+  }
   @media (max-width: 767px) {
+    .sd-spot-track { gap: 14px; }
+    .sd-spot-item { flex-basis: 88%; }
+    .sd-spot-nav { display: none; }
     .sd-spotlight-card {
       min-height: 320px;
     }
@@ -295,7 +392,6 @@ function CinemaModal({ reel, onClose, onJump }) {
             poster={reel.posterSrc}
             controls
             autoPlay
-            loop
             playsInline
             style={{ width: '100%', height: '100%', display: 'block', objectFit: 'contain' }}
           />
@@ -317,78 +413,61 @@ function CinemaModal({ reel, onClose, onJump }) {
   );
 }
 
-function SpotlightReelCard({ reel, onJump, onWatchFull }) {
-  const cardRef = useRef(null);
+/*
+ * One video card. Only the row's lead card (`active`) plays, once, from the start; when its video ends
+ * the row slides on (onEnded). The other cards wait on their first frame / poster.
+ */
+function SpotlightReelCard({ reel, onJump, onWatchFull, copy = 0, active = false, rowVisible = false, preload = 'none', onEnded }) {
   const videoRef = useRef(null);
-  const [userPaused, setUserPaused] = useState(false);
-  const [muted, setMuted] = useState(true);
+  // visitors who asked their device for less motion see the still picture instead of the video
+  const [reduceMotion] = useState(() => typeof window !== 'undefined' && !!window.matchMedia
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
+  // becoming the lead: start from the beginning; leaving it: back to the first frame (never a replay)
   useEffect(() => {
-    const el = cardRef.current;
-    const vid = videoRef.current;
-    if (!el || !vid) return undefined;
-
-    const tryPlay = () => {
-      if (!userPaused) vid.play().catch(() => {});
-    };
-
-    if (typeof IntersectionObserver === 'undefined') {
-      tryPlay();
-      return undefined;
-    }
-
-    const io = new IntersectionObserver(
-      (entries) => {
-        const visible = entries.some((en) => en.isIntersecting);
-        if (visible && !userPaused) vid.play().catch(() => {});
-        else vid.pause();
-      },
-      { threshold: 0.15 },
-    );
-    io.observe(el);
-    return () => io.disconnect();
-  }, [userPaused]);
-
-  const togglePlay = (e) => {
-    e.stopPropagation();
     const vid = videoRef.current;
     if (!vid) return;
-    if (vid.paused) {
-      setUserPaused(false);
-      vid.play().catch(() => {});
-    } else {
-      setUserPaused(true);
-      vid.pause();
-    }
-  };
+    try { vid.currentTime = 0; } catch (err) { /* not loaded yet */ }
+  }, [active]);
 
-  const toggleMute = (e) => {
-    e.stopPropagation();
+  // always muted; only the lead card plays, while the row is on screen
+  useEffect(() => {
     const vid = videoRef.current;
     if (!vid) return;
-    vid.muted = !vid.muted;
-    setMuted(vid.muted);
-  };
+    vid.muted = true;
+    if (active && rowVisible && !reduceMotion) vid.play().catch(() => {});
+    else vid.pause();
+  }, [active, rowVisible, reduceMotion]);
+
+  // safety net: a video that fails or stalls (or doesn't play for reduced motion) still lets the row move on
+  useEffect(() => {
+    if (!active || !rowVisible) return undefined;
+    const vid = videoRef.current;
+    const left = vid && Number.isFinite(vid.duration) && vid.duration > 0 ? (vid.duration - vid.currentTime) * 1000 : 0;
+    const t = setTimeout(() => onEnded?.(), reduceMotion ? 9000 : Math.max(left + 4000, 25000));
+    return () => clearTimeout(t);
+  }, [active, rowVisible, reduceMotion, onEnded]);
 
   const Icon = reel.icon;
+  const tid = copy === 1 ? reel.id : `${reel.id}-copy${copy}`;
 
   return (
-    <div ref={cardRef} className="sd-spotlight-card" data-testid={`sd-reel-${reel.id}`}>
+    <div className="sd-spotlight-card" data-testid={`sd-reel-${tid}`} data-active={active ? 'true' : 'false'}>
       <video
         ref={videoRef}
         className="sd-spotlight-video"
         src={reel.videoSrc}
         poster={reel.posterSrc}
-        autoPlay
-        muted={muted}
-        loop
+        muted
         playsInline
-        preload="metadata"
+        preload={preload}
+        onEnded={() => { if (active) onEnded?.(); }}
+        onError={() => { if (active) onEnded?.(); }}
       />
       {/* Light top scrim (keeps badges readable over bright sky) + stronger bottom scrim for the caption;
           the middle of the footage stays untouched and vivid. */}
       <div
-        data-testid={`sd-reel-scrim-${reel.id}`}
+        data-testid={`sd-reel-scrim-${tid}`}
         style={{
           position: 'absolute',
           inset: 0,
@@ -403,7 +482,7 @@ function SpotlightReelCard({ reel, onJump, onWatchFull }) {
           <span className="sd-spotlight-pill" style={{ background: reel.badgeBg }}>
             <span
               className="sd-spotlight-dot"
-              style={{ animation: userPaused ? 'none' : 'sdReelPulse 1.4s infinite' }}
+              style={{ animation: reduceMotion ? 'none' : 'sdReelPulse 1.4s infinite' }}
             />
             {reel.pillLabel}
           </span>
@@ -413,12 +492,6 @@ function SpotlightReelCard({ reel, onJump, onWatchFull }) {
         </div>
 
         <div className="sd-spotlight-ctrls">
-          <button type="button" className="sd-spotlight-ctrl" onClick={togglePlay} aria-label={userPaused ? `Play ${reel.title} video` : `Pause ${reel.title} video`} title={userPaused ? 'Play video' : 'Pause video'}>
-            {userPaused ? <Play size={15} /> : <Pause size={15} />}
-          </button>
-          <button type="button" className="sd-spotlight-ctrl" onClick={toggleMute} aria-label={muted ? 'Unmute video' : 'Mute video'} title={muted ? 'Unmute' : 'Mute'}>
-            {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
-          </button>
           <button type="button" className="sd-spotlight-ctrl" onClick={(e) => { e.stopPropagation(); onWatchFull(reel); }} aria-label={`Watch ${reel.title} fullscreen`} title="Watch full video">
             <Maximize2 size={14} />
           </button>
@@ -460,50 +533,205 @@ function SpotlightReelCard({ reel, onJump, onWatchFull }) {
 
 export default function SelfDriveSpotlight({ twoWheelers = [], luxuryCars = [], onScrollToRow }) {
   const [modalReel, setModalReel] = useState(null);
+  const trackRef = useRef(null);
+  const dragRef = useRef(null);           // { x, left, moved }
+  const draggedRef = useRef(false);       // the last press was a drag, not a click
+  const [dragging, setDragging] = useState(false);
+  const [lead, setLead] = useState(-1);   // index in loopReels of the card that is playing (-1 until placed)
+  const leadRef = useRef(-1);
+  const [rowVisible, setRowVisible] = useState(false);
+  const hoverRef = useRef(false);         // mouse over the row: a finished video waits a moment before sliding
+  const holdRef = useRef(false);          // touching / keyboard focus / video open fullscreen: no slide until released
+  const pendingRef = useRef(false);       // a video finished while held: slide once released
+  const animUntilRef = useRef(0);         // scroll events before this time are our own slide
+  const settleTimerRef = useRef(null);
+  const hoverTimerRef = useRef(null);
 
   const bikeStats = useMemo(() => pickCleanHighlights(twoWheelers, ['Classic 350', 'Himalayan 450', 'Honda Activa 6G'], 250), [twoWheelers]);
   const luxStats = useMemo(() => pickCleanHighlights(luxuryCars, ['BMW 3 Series', 'Mercedes C-Class', 'Fortuner 4x4'], 2500), [luxuryCars]);
 
-  const reels = useMemo(() => [
-    {
-      id: 'couple-bikes',
-      icon: Bike,
-      pillLabel: 'COUPLE RIDE · GOA COAST',
-      perkBadge: '2 Helmets Included',
-      eyebrow: 'Couple Coastal Rides · Two Wheelers',
-      title: 'Two Hearts. One Open Goa Road.',
-      caption: 'Ride palm-lined coastal roads from Vagator cliffs to Palolem beaches together — verified cruisers & scooters ready in minutes.',
-      videoSrc: '/videos/couple-bike-ride.mp4',
-      posterSrc: '/videos/couple-bike-poster.jpg',
-      badgeBg: 'rgba(255, 96, 38, 0.94)',
-      accentText: '#FDBA74',
-      ctaBg: '#FFB800',
-      ctaColor: '#0B192C',
-      ctaLabel: 'Explore Bikes',
-      targetRowId: 'sd-row-two-wheelers',
-      chips: bikeStats.chips,
-      minPrice: bikeStats.minPrice,
-    },
-    {
-      id: 'luxury-cars',
-      icon: Crown,
-      pillLabel: 'LUXURY SELF-DRIVE',
-      perkBadge: 'Self-Drive · No Chauffeur',
-      eyebrow: 'Real Luxury Self-Drive · Drive Yourself',
-      title: 'Real Luxury. Pure Self-Drive Thrill.',
-      caption: 'Take the wheel of BMWs, Mercedes-Benz, Audis & Fortuner 4x4s with doorstep delivery at Mopa, Dabolim or your Goa villa.',
-      videoSrc: '/videos/luxury-car-drive.mp4',
-      posterSrc: '/videos/luxury-car-poster.jpg',
-      badgeBg: 'rgba(124, 58, 237, 0.94)',
-      accentText: '#DDD6FE',
-      ctaBg: 'linear-gradient(135deg, #7C3AED 0%, #9333EA 100%)',
-      ctaColor: '#FFFFFF',
-      ctaLabel: 'Explore Luxury Fleet',
-      targetRowId: 'sd-row-luxury-cars',
-      chips: luxStats.chips,
-      minPrice: luxStats.minPrice,
-    },
-  ], [bikeStats, luxStats]);
+  // bikes and cars alternate; each kind has its own colours, button, model names and "from" price
+  const reels = useMemo(() => {
+    const kinds = {
+      bike: {
+        icon: Bike,
+        badgeBg: 'rgba(255, 96, 38, 0.94)',
+        accentText: '#FDBA74',
+        ctaBg: '#FFB800',
+        ctaColor: '#0B192C',
+        ctaLabel: 'Explore Bikes',
+        targetRowId: 'sd-row-two-wheelers',
+        chips: bikeStats.chips,
+        minPrice: bikeStats.minPrice,
+      },
+      car: {
+        icon: Crown,
+        badgeBg: 'rgba(124, 58, 237, 0.94)',
+        accentText: '#DDD6FE',
+        ctaBg: 'linear-gradient(135deg, #7C3AED 0%, #9333EA 100%)',
+        ctaColor: '#FFFFFF',
+        ctaLabel: 'Explore Luxury Fleet',
+        targetRowId: 'sd-row-luxury-cars',
+        chips: luxStats.chips,
+        minPrice: luxStats.minPrice,
+      },
+    };
+    return SPOTLIGHT_VIDEOS.map((v) => ({
+      ...kinds[v.kind],
+      id: v.id,
+      pillLabel: v.pill,
+      perkBadge: v.perk,
+      eyebrow: v.eyebrow,
+      title: v.title,
+      caption: v.caption,
+      videoSrc: `/videos/${v.video}.mp4`,
+      posterSrc: `/videos/${v.poster}.jpg`,
+    }));
+  }, [bikeStats, luxStats]);
+
+  // three copies, so the row can slide on forever in both directions without a visible jump
+  const n = reels.length;
+  const loopReels = useMemo(() => [0, 1, 2].flatMap((copy) => reels.map((r) => ({ reel: r, copy }))), [reels]);
+
+  // where each card starts, in scroll pixels
+  const offsets = () => {
+    const el = trackRef.current;
+    if (!el) return [];
+    const items = [...el.querySelectorAll('.sd-spot-item')];
+    const base = items.length ? items[0].offsetLeft : 0;
+    return items.map((it) => it.offsetLeft - base);
+  };
+
+  // quick slide to card `target` (an index in loopReels), which then plays
+  const slideTo = useCallback((target, smooth = true) => {
+    const el = trackRef.current;
+    const off = offsets();
+    if (!el || off.length < 3 * n) return;
+    const set = off[n] - off[0];
+    let i = target;
+    // stay in the middle copy: jump instantly to the identical card one copy over, then slide from there
+    if (i >= 2 * n) { el.scrollLeft -= set; i -= n; }
+    else if (i < n) { el.scrollLeft += set; i += n; }
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    animUntilRef.current = Date.now() + 900;
+    el.scrollTo({ left: off[i], behavior: smooth && !reduce ? 'smooth' : 'auto' });
+    leadRef.current = i;
+    setLead(i);
+  }, [n]);
+
+  // the playing card's video has finished: slide on to the next one
+  const advance = useCallback(() => {
+    clearTimeout(hoverTimerRef.current);
+    if (holdRef.current) { pendingRef.current = true; return; }
+    if (hoverRef.current) {
+      // the visitor may be about to click: give them a moment, then move on
+      hoverTimerRef.current = setTimeout(() => {
+        if (holdRef.current) pendingRef.current = true;
+        else slideTo(leadRef.current + 1);
+      }, 2500);
+      return;
+    }
+    pendingRef.current = false;
+    slideTo(leadRef.current + 1);
+  }, [slideTo]);
+
+  const hold = () => { holdRef.current = true; };
+  const release = () => {
+    holdRef.current = false;
+    if (pendingRef.current) {
+      pendingRef.current = false;
+      setTimeout(() => { if (!holdRef.current) slideTo(leadRef.current + 1); }, 600);
+    }
+  };
+
+  // start on the first card (bike), in the middle copy
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const off = offsets();
+      if (trackRef.current && off.length >= 3 * n) {
+        trackRef.current.scrollLeft = off[n];
+        leadRef.current = n;
+        setLead(n);
+      }
+    }, 150);
+    return () => clearTimeout(t);
+  }, [n]);
+
+  // videos play only while the row is on screen
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el) return undefined;
+    if (typeof IntersectionObserver === 'undefined') { setRowVisible(true); return undefined; }
+    const io = new IntersectionObserver((entries) => setRowVisible(entries.some((en) => en.isIntersecting)), { threshold: 0.25 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  // no sliding away while a video is open fullscreen
+  useEffect(() => {
+    if (modalReel) hold();
+    else if (holdRef.current) release();
+  }, [modalReel]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => () => { clearTimeout(settleTimerRef.current); clearTimeout(hoverTimerRef.current); }, []);
+
+  // after a swipe or drag, snap to the nearest card and play it
+  const settle = useCallback(() => {
+    const el = trackRef.current;
+    const off = offsets();
+    if (!el || off.length < 3 * n) return;
+    let best = 0;
+    off.forEach((o, i) => { if (Math.abs(o - el.scrollLeft) < Math.abs(off[best] - el.scrollLeft)) best = i; });
+    if (best === leadRef.current && Math.abs(off[best] - el.scrollLeft) < 2) return;
+    slideTo(best);
+  }, [n, slideTo]);
+
+  const onScroll = () => {
+    if (Date.now() < animUntilRef.current) return;   // our own slide
+    clearTimeout(settleTimerRef.current);
+    settleTimerRef.current = setTimeout(() => { if (!dragRef.current) settle(); }, 180);
+  };
+
+  const step = (dir) => {
+    if (leadRef.current < 0) return;
+    pendingRef.current = false;
+    clearTimeout(hoverTimerRef.current);
+    slideTo(leadRef.current + dir);
+  };
+
+  // drag to scroll with the mouse (touch scrolls natively)
+  const onMouseDown = (e) => {
+    if (e.button !== 0 || e.target.closest('button')) return;
+    const el = trackRef.current;
+    dragRef.current = { x: e.pageX, left: el.scrollLeft, moved: false };
+    draggedRef.current = false;
+  };
+  const onMouseMove = (e) => {
+    const d = dragRef.current;
+    if (!d) return;
+    const dx = e.pageX - d.x;
+    if (!d.moved && Math.abs(dx) > 5) { d.moved = true; setDragging(true); }
+    if (d.moved) {
+      e.preventDefault();
+      trackRef.current.scrollLeft = d.left - dx * 1.2;
+    }
+  };
+  const endDrag = () => {
+    const d = dragRef.current;
+    if (!d) return;
+    dragRef.current = null;
+    draggedRef.current = d.moved;
+    setDragging(false);
+    if (d.moved) settle();
+  };
+  // a drag that ends on a button must not press it
+  const onClickCapture = (e) => {
+    if (draggedRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      draggedRef.current = false;
+    }
+  };
 
   const jumpTo = (targetRowId) => {
     if (onScrollToRow) {
@@ -528,16 +756,50 @@ export default function SelfDriveSpotlight({ twoWheelers = [], luxuryCars = [], 
         <span className="text-muted small">Verified bikes &amp; luxury cars · Airport &amp; hotel delivery</span>
       </div>
 
-      <div className="row g-3 g-lg-4">
-        {reels.map((reel) => (
-          <div className="col-12 col-lg-6" key={reel.id}>
-            <SpotlightReelCard
-              reel={reel}
-              onJump={() => jumpTo(reel.targetRowId)}
-              onWatchFull={(r) => setModalReel(r)}
-            />
-          </div>
-        ))}
+      <div
+        className="sd-spot-row"
+        role="region"
+        aria-roledescription="carousel"
+        aria-label="Self-drive videos"
+        onMouseEnter={() => { hoverRef.current = true; }}
+        onMouseLeave={() => { hoverRef.current = false; endDrag(); }}
+        onFocusCapture={(e) => { if (e.target.matches(':focus-visible')) hold(); }}
+        onBlurCapture={() => { if (holdRef.current && !modalReel) release(); }}
+      >
+        <button type="button" className="sd-spot-nav sd-spot-nav--prev" onClick={() => step(-1)} aria-label="Previous video" data-testid="sd-spot-prev">
+          <ChevronLeft size={20} />
+        </button>
+        <div
+          ref={trackRef}
+          className={`sd-spot-track${dragging ? ' is-dragging' : ''}`}
+          data-testid="sd-spot-track"
+          onMouseDown={onMouseDown}
+          onMouseMove={onMouseMove}
+          onMouseUp={endDrag}
+          onClickCapture={onClickCapture}
+          onScroll={onScroll}
+          onTouchStart={hold}
+          onTouchEnd={release}
+          onTouchCancel={release}
+        >
+          {loopReels.map(({ reel, copy }, idx) => (
+            <div className="sd-spot-item" key={`${reel.id}-${copy}`}>
+              <SpotlightReelCard
+                reel={reel}
+                copy={copy}
+                active={idx === lead}
+                rowVisible={rowVisible}
+                preload={idx === lead || idx === lead + 1 ? 'auto' : 'none'}
+                onEnded={advance}
+                onJump={() => jumpTo(reel.targetRowId)}
+                onWatchFull={(r) => setModalReel(r)}
+              />
+            </div>
+          ))}
+        </div>
+        <button type="button" className="sd-spot-nav sd-spot-nav--next" onClick={() => step(1)} aria-label="Next video" data-testid="sd-spot-next">
+          <ChevronRight size={20} />
+        </button>
       </div>
 
       {modalReel && (

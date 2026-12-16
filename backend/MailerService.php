@@ -2,7 +2,7 @@
 /**
  * MailerService.php
  * Lightweight, robust SMTP mailer for WOW GOA.
- * Sends emails directly via Gmail SMTP (or any configured SMTP server)
+ * Sends emails through the SMTP server set in backend/.env (SMTP_HOST, SMTP_USER, ...)
  * without external Composer dependencies.
  */
 
@@ -10,36 +10,39 @@ function loadEnvSmtpConfig() {
     static $config = null;
     if ($config !== null) return $config;
 
-    $config = [
-        'host' => 'smtp.gmail.com',
-        'port' => 587,
-        'user' => 'raj.jattamkommerce@gmail.com',
-        'pass' => 'tiveswdmwvgiflbn',
-        'from' => 'raj.jattamkommerce@gmail.com',
-        'from_name' => 'WOW GOA'
-    ];
+    // All mail settings come from backend/.env (or the server environment). Nothing is hard-coded:
+    // with no SMTP_HOST / SMTP_USER set, sending is refused with a clear error instead.
+    $config = ['host' => '', 'port' => 0, 'secure' => '', 'user' => '', 'pass' => '', 'from' => '', 'from_name' => 'WOW GOA'];
+    $keys = ['SMTP_HOST' => 'host', 'SMTP_PORT' => 'port', 'SMTP_SECURE' => 'secure', 'SMTP_USER' => 'user',
+             'SMTP_PASS' => 'pass', 'SMTP_FROM' => 'from', 'SMTP_FROM_NAME' => 'from_name'];
 
     $envPath = __DIR__ . '/.env';
-    if (file_exists($envPath)) {
-        $lines = file($envPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-        foreach ($lines as $line) {
+    $fromFile = [];
+    if (is_readable($envPath)) {
+        foreach (file($envPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
             $line = trim($line);
-            if (!$line || $line[0] === '#') continue;
-            if (strpos($line, '=') !== false) {
-                list($key, $val) = explode('=', $line, 2);
-                $key = trim($key);
-                $val = trim($val, " \t\n\r\0\x0B\"'");
-                if ($key === 'SMTP_HOST') $config['host'] = $val;
-                if ($key === 'SMTP_PORT') $config['port'] = (int)$val;
-                if ($key === 'SMTP_USER') $config['user'] = $val;
-                if ($key === 'SMTP_PASS') $config['pass'] = str_replace(' ', '', $val);
-                if ($key === 'SMTP_FROM') $config['from'] = $val;
-                if ($key === 'SMTP_FROM_NAME') $config['from_name'] = $val;
-            }
+            if ($line === '' || $line[0] === '#' || strpos($line, '=') === false) continue;
+            [$key, $val] = explode('=', $line, 2);
+            $fromFile[trim($key)] = trim($val, " \t\n\r\0\x0B\"'");
         }
     }
+    foreach ($keys as $env => $k) {
+        $val = $fromFile[$env] ?? ($_ENV[$env] ?? getenv($env));
+        if ($val === false || $val === null || $val === '') continue;
+        $config[$k] = (string)$val;
+    }
+    $config['port'] = (int)$config['port'];
+    $config['secure'] = strtolower(trim($config['secure'])); // '' (try 587 TLS, then 465 SSL), 'tls', 'ssl' or 'none'
+    $config['pass'] = str_replace(' ', '', $config['pass']); // Gmail app passwords are shown with spaces
+    if ($config['from'] === '') $config['from'] = $config['user'];
 
     return $config;
+}
+
+/** True when backend/.env has enough mail settings to try sending. */
+function smtpIsConfigured(): bool {
+    $c = loadEnvSmtpConfig();
+    return $c['host'] !== '' && $c['from'] !== '' && ($c['user'] !== '' || $c['secure'] === 'none');
 }
 
 /**
@@ -55,11 +58,23 @@ function sendSmtpEmail($toEmail, $subject, $htmlContent, $textFallback = '', $at
     $from = $cfg['from'];
     $fromName = $cfg['from_name'];
 
-    // Try port 587 (TLS) first, then port 465 (SSL)
-    $attempts = [
-        ['host' => $host, 'port' => 587, 'tls' => true, 'ssl' => false],
-        ['host' => $host, 'port' => 465, 'tls' => false, 'ssl' => true]
-    ];
+    if (!smtpIsConfigured()) {
+        error_log('WOWGOA mail: not sent, SMTP settings missing in backend/.env');
+        return ['success' => false, 'error' => 'Email is not configured on this server (SMTP settings missing in backend/.env).'];
+    }
+
+    // SMTP_SECURE empty = old behaviour: try port 587 (TLS) first, then port 465 (SSL).
+    // tls / ssl / none = exactly SMTP_HOST:SMTP_PORT in that mode ('none' is for a local test mail catcher).
+    $secure = $cfg['secure'];
+    if ($secure === 'tls' || $secure === 'ssl' || $secure === 'none') {
+        $attempts = [['host' => $host, 'port' => $port ?: ($secure === 'ssl' ? 465 : ($secure === 'tls' ? 587 : 25)),
+                      'tls' => $secure === 'tls', 'ssl' => $secure === 'ssl']];
+    } else {
+        $attempts = [
+            ['host' => $host, 'port' => 587, 'tls' => true, 'ssl' => false],
+            ['host' => $host, 'port' => 465, 'tls' => false, 'ssl' => true]
+        ];
+    }
 
     $lastError = 'Unknown SMTP error';
 
@@ -169,23 +184,25 @@ function smtpSendInternal($host, $port, $isTls, $isSsl, $user, $pass, $from, $fr
         }
     }
 
-    // AUTH LOGIN
-    $authReq = $sendCommand("AUTH LOGIN", 334);
-    if (!$authReq['ok']) {
-        fclose($socket);
-        return ['success' => false, 'error' => "AUTH LOGIN command failed: " . $authReq['resp']];
-    }
+    // AUTH LOGIN (skipped only when no SMTP_USER is set, e.g. a local test mail catcher)
+    if ($user !== '') {
+        $authReq = $sendCommand("AUTH LOGIN", 334);
+        if (!$authReq['ok']) {
+            fclose($socket);
+            return ['success' => false, 'error' => "AUTH LOGIN command failed: " . $authReq['resp']];
+        }
 
-    $uRes = $sendCommand(base64_encode($user), 334);
-    if (!$uRes['ok']) {
-        fclose($socket);
-        return ['success' => false, 'error' => "SMTP Username rejected: " . $uRes['resp']];
-    }
+        $uRes = $sendCommand(base64_encode($user), 334);
+        if (!$uRes['ok']) {
+            fclose($socket);
+            return ['success' => false, 'error' => "SMTP Username rejected: " . $uRes['resp']];
+        }
 
-    $pRes = $sendCommand(base64_encode($pass), 235);
-    if (!$pRes['ok']) {
-        fclose($socket);
-        return ['success' => false, 'error' => "SMTP Password rejected: " . $pRes['resp']];
+        $pRes = $sendCommand(base64_encode($pass), 235);
+        if (!$pRes['ok']) {
+            fclose($socket);
+            return ['success' => false, 'error' => "SMTP Password rejected: " . $pRes['resp']];
+        }
     }
 
     // MAIL FROM
@@ -276,7 +293,7 @@ function smtpSendInternal($host, $port, $isTls, $isSsl, $user, $pass, $from, $fr
     fclose($socket);
 
     if ($sendCode === 250) {
-        return ['success' => true, 'message' => 'Email sent successfully via Gmail SMTP'];
+        return ['success' => true, 'message' => 'Email sent successfully'];
     }
 
     return ['success' => false, 'error' => "Message rejected by SMTP: " . trim($sendResp)];
@@ -358,6 +375,7 @@ function sendVisaApplicationConfirmationEmail($toEmail, $data = []) {
     $submittedAt = date('d M Y, h:i A');
 
     $subject = "Application Received: Tourist Visa Request #$ref";
+    $wgSupportMail = htmlspecialchars(loadEnvSmtpConfig()['from'] ?: 'support@wowgoa.in', ENT_QUOTES, 'UTF-8');
 
     $html = <<<HTML
 <!DOCTYPE html>
@@ -464,7 +482,7 @@ function sendVisaApplicationConfirmationEmail($toEmail, $data = []) {
 
   <div class="footer">
     © 2026 WOW GOA • Concierge, Tourist Visa &amp; Mobility Solutions<br>
-    Questions? Contact support at <a href="mailto:raj.jattamkommerce@gmail.com">raj.jattamkommerce@gmail.com</a>
+    Questions? Contact support at <a href="mailto:{$wgSupportMail}">{$wgSupportMail}</a>
   </div>
 </div>
 </body>

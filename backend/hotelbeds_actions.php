@@ -162,6 +162,11 @@ function hotelbedsHandleAction(PDO $pdo, string $action, array $payload): void {
                 $b['check_in'], $b['check_out'], $b['board'], $totalInr,
                 $utr, $utr,
             ]);
+            // Online Sales: a customer's own booking -> channel Online, utm source, Online Head
+            if (is_file(__DIR__ . '/sales_online.php')) {
+                require_once __DIR__ . '/sales_online.php';
+                wgOnlineTagBooking($pdo, (string)$bookingId, $payload, 'Online');
+            }
         } catch (Throwable $e) {
             // Hotelbeds already confirmed: never lose the reference, report it so it can be cancelled.
             error_log('[Hotelbeds] booking ' . $b['reference'] . ' confirmed but local save failed: ' . $e->getMessage());

@@ -1,4 +1,7 @@
 // Centralized API Service — All backend communication goes through here
+import { askMfaCode } from '../components/security/MfaPrompt';
+import { askNewPassword } from '../components/security/SetPasswordPrompt';
+import { withUtmForBooking } from '../utils/utmTracking';
 export const API_BASE = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
   ? 'http://localhost:8000/api.php' 
   : '/backend/api.php';
@@ -91,17 +94,13 @@ export async function apiFetch(url, options = {}) {
     } catch (e) {}
   }
 
-  // Ensure fresh real-time responses: cache-busting timestamp and auth_token query param
+  // Ensure fresh real-time responses with a cache-busting timestamp. The sign-in token travels
+  // only in the Authorization / X-Auth-Token headers above, never in the URL (Phase 0).
   let targetUrl = url;
   const method = (options.method || 'GET').toUpperCase();
   if (method === 'GET') {
     const separator = targetUrl.includes('?') ? '&' : '?';
-    const params = [];
-    if (token && !targetUrl.includes('auth_token=')) {
-      params.push(`auth_token=${encodeURIComponent(token)}`);
-    }
-    params.push(`_t=${Date.now()}`);
-    targetUrl += separator + params.join('&');
+    targetUrl += `${separator}_t=${Date.now()}`;
   }
 
   const fetchOptions = {
@@ -109,6 +108,10 @@ export async function apiFetch(url, options = {}) {
     headers,
     cache: options.cache || 'no-store'
   };
+  // Online Sales: booking requests carry the visit's first-touch utm values (see utils/utmTracking.js)
+  if (method === 'POST' && typeof options.body === 'string') {
+    fetchOptions.body = withUtmForBooking(url, method, options.body);
+  }
 
   return fetch(targetUrl, fetchOptions);
 }
@@ -359,24 +362,153 @@ export async function fetchUsers() {
     list = list.filter(u => !deletedIds.has(String(u.id)) && !deletedIds.has(String(u.username)));
   } catch (e) {}
 
-  // Enrich with passwords from database & local user_passwords map
-  try {
-    const userPassMap = JSON.parse(localStorage.getItem('user_passwords') || '{}');
-    list = list.map(u => {
-      const stored = userPassMap[u.id] || userPassMap[u.username] || userPassMap[u.email];
-      // Display only a password that is actually stored; never invent or hard-code one.
-      const pass = stored || u.plain_password || '';
-
-      return {
-        ...u,
-        plain_password: pass,
-        password: pass
-      };
-    });
-  } catch (e) {}
+  // Phase 0: passwords are never shown or kept in the browser. Use "Reset password" instead.
+  list = list.map(({ plain_password, password, ...u }) => u); // eslint-disable-line no-unused-vars
 
   return list;
 }
+
+// Phase 0: remove any password copies that older versions of this page saved in the browser.
+(function wgClearStoredPasswords() {
+  try {
+    localStorage.removeItem('user_passwords');
+    const localUsers = JSON.parse(localStorage.getItem('local_users') || '[]');
+    if (Array.isArray(localUsers) && localUsers.some(u => u && (u.password || u.plain_password))) {
+      localStorage.setItem('local_users', JSON.stringify(localUsers.map(({ plain_password, password, ...u }) => u))); // eslint-disable-line no-unused-vars
+    }
+  } catch (e) {}
+})();
+
+/**
+ * Phase 0: reset an account's password (Super Admin: any account; Admin: non-admin accounts).
+ * Returns { success, temporary_password } — the temporary password is shown once and never stored.
+ */
+export async function superadminResetPassword(userId) {
+  const res = await apiFetch(`${API_BASE}?action=superadmin_reset_password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'superadmin_reset_password', user_id: userId })
+  });
+  let data = null;
+  try { data = await res.json(); } catch (e) {}
+  if (!res.ok || !data || !data.success) {
+    throw new Error((data && data.error) || `Password reset failed (${res.status}).`);
+  }
+  return data;
+}
+
+// ── Online Sales (Phase 1) ─────────────────────────────────────────────────
+// All calls are POST with the login token (apiFetch adds it). The server decides what each role
+// may see: Super Admin / Admin every department, Sales Head own department, executive only self.
+async function salesCall(action, body = {}) {
+  const res = await apiFetch(`${API_BASE}?action=${action}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...body, action })
+  });
+  let data = null;
+  try { data = await res.json(); } catch (e) {}
+  if (!res.ok || !data || !data.success) {
+    const err = new Error((data && data.error) || `Request failed (${res.status}).`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+/** Any Online Sales action: salesApi('sales_leads_list', { view: 'mine' }). Throws Error(message) with .status. */
+export const salesApi = (action, body = {}) => salesCall(action, body);
+/** The signed-in sales user's profile, department and (Sales Head) team counts. */
+export const salesMe = () => salesCall('sales_me');
+/** People of a department. Sales Head: own department. Admin: pass departmentId. */
+export const salesTeam = (departmentId) => salesCall('sales_team', departmentId ? { department_id: departmentId } : {});
+/** Admin / Super Admin: every department with its head and counts. */
+export const salesAdminDepartments = () => salesCall('sales_admin_departments');
+/** Super Admin: create a department's Sales Head. Returns { user, temporary_password } (shown once). */
+export const salesAdminCreateHead = (data) => salesCall('sales_admin_create_head', data);
+/** Shared business metrics (Admin / Super Admin): metricsSummary({ period: 'this_month' }) or { period: 'custom', from, to }. */
+export const metricsSummary = (params = {}) => salesCall('metrics_summary', params);
+/** Customer 360: search by mobile / name / email, and open one customer by mobile. */
+export const crmSearch = (q) => salesCall('crm_customer_search', { q });
+export const crmCustomer360 = (phone) => salesCall('crm_customer_360', { phone });
+
+// ─── Two-step login (V3.0) ───────────────────────────────────────────────────
+/** The signed-in account's two-step login: { available, enabled, backup_codes_left, recommended }. */
+export const mfaStatus = () => salesCall('mfa_status');
+/** Start set-up (needs the current password): { secret, otpauth_uri, account_label }. */
+export const mfaSetupStart = (password) => salesCall('mfa_setup_start', { password });
+/** Finish set-up with the app's code: { backup_codes } (shown once). */
+export const mfaSetupConfirm = (code) => salesCall('mfa_setup_confirm', { code });
+export const mfaDisable = (password, code) => salesCall('mfa_disable', { password, code });
+export const mfaNewBackupCodes = (password, code) => salesCall('mfa_backup_codes', { password, code });
+/** Super Admin: accounts with two-step login on, and reset for a lost phone. */
+export const mfaAdminList = () => salesCall('mfa_admin_list');
+export const mfaAdminReset = (userId) => salesCall('mfa_admin_reset', { user_id: userId });
+/** Super Admin: all modules' audit records. auditLogList({ source, period, from, to, q, page }). */
+export const auditLogList = (params = {}) => salesCall('audit_log_list', params);
+
+/**
+ * The password was right and the account has two-step login on: ask for the code (MfaPrompt) and
+ * finish the sign-in. Returns the server's { user, token } answer. Throws (err.mfaCancelled) if the
+ * person cancels or the 5-minute sign-in expires.
+ */
+async function finishMfaSignIn(data) {
+  let expired = '';
+  const result = await askMfaCode(async (code) => {
+    const res = await apiFetch(`${API_BASE}?action=mfa_verify_login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'mfa_verify_login', mfa_ticket: data.mfa_ticket, code })
+    });
+    let d = null;
+    try { d = await res.json(); } catch (e) {}
+    if (res.ok && d && d.success && d.token) return d;
+    const err = new Error((d && d.error) || 'That code did not work.');
+    if (d && d.mfa_expired) { err.fatal = true; expired = err.message; }
+    throw err;
+  }, data.error);
+  if (!result) {
+    const err = new Error(expired || 'Sign-in cancelled. Enter your password again to sign in.');
+    err.mfaCancelled = true;
+    throw err;
+  }
+  return result;
+}
+
+// Part 2B: a temporary password must be replaced before the sign-in finishes. Resolves with the new
+// password (the caller then signs in with it); throws when the person cancels.
+async function finishFirstLoginPassword(data) {
+  const pw = await askNewPassword(async (newPassword, confirm) => {
+    await accountSetPassword(data.change_token, newPassword, confirm);
+  }, { error: data.error, username: data.username });
+  if (!pw) throw new Error('You must choose your own password before you can continue. Sign in again with your temporary password.');
+  return pw;
+}
+
+async function publicCall(action, body = {}) {
+  const res = await apiFetch(`${API_BASE}?action=${action}`, {
+    method: 'POST',
+    skipAuth: true,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...body, action })
+  });
+  let data = null;
+  try { data = await res.json(); } catch (e) {}
+  if (!res.ok || !data || !data.success) {
+    const err = new Error((data && data.error) || `Request failed (${res.status}).`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+/** Part 2B: set-password link (emailed) or first-sign-in ticket. */
+export const accountLinkCheck = (token) => publicCall('account_password_link_check', { token });
+export const accountSetPassword = (token, newPassword, confirmPassword) =>
+  publicCall('account_set_password', { token, new_password: newPassword, confirm_password: confirmPassword });
+
+/** Part 2B: Online / Offline sales sign-up (no session). */
+export const salesRegisterOptions = () => publicCall('sales_register_options');
+export const salesRegister = (data) => publicCall('sales_register', data);
 
 export async function fetchBookings() {
   let list = [];
@@ -713,7 +845,14 @@ export async function b2bLogin(username, password) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: 'b2b_login', username, password })
   });
-  const data = await res.json();
+  let data = await res.json();
+  if (data && data.status === 'password_change_required' && data.change_token) {
+    const newPw = await finishFirstLoginPassword(data); // Part 2B
+    return b2bLogin(username, newPw);
+  }
+  if (res.ok && data && data.mfa_required && data.mfa_ticket) {
+    data = await finishMfaSignIn(data);
+  }
   if (!res.ok || !data.success) {
     throw new Error(data.error || 'B2B login failed. Please check credentials.');
   }
@@ -1365,6 +1504,19 @@ export async function loginUser(username, password) {
     console.warn('[API] Server login request error:', err.message);
   }
 
+  // Part 2B: temporary password -> choose your own, then sign in with it
+  if (data && data.status === 'password_change_required' && data.change_token) {
+    const newPw = await finishFirstLoginPassword(data);
+    return loginUser(cleanU, newPw);
+  }
+
+  // Two-step login: the password was right, now the authenticator-app code
+  if (res && res.ok && data && data.mfa_required && data.mfa_ticket) {
+    const done = await finishMfaSignIn(data);
+    try { localStorage.setItem('auth_token', done.token); } catch (e) {}
+    return done.user;
+  }
+
   // Handle successful server login
   if (res && res.ok) {
     if (data && data.success && data.user) {
@@ -1544,8 +1696,6 @@ export async function registerUser(userData) {
     role: role,
     billing_price: parseInt(userData.billing_price || userData.billingPrice || 0, 10) || 5000,
     status: userData.status || 'active',
-    plain_password: password,
-    password: password,
     created_at: new Date().toISOString().replace('T', ' ').slice(0, 19)
   };
 
@@ -1555,12 +1705,6 @@ export async function registerUser(userData) {
     const filtered = localUsers.filter(u => (u.username || '').toLowerCase() !== (newUserRecord.username || '').toLowerCase() && (u.email || '').toLowerCase() !== (newUserRecord.email || '').toLowerCase());
     filtered.unshift(newUserRecord);
     localStorage.setItem('local_users', JSON.stringify(filtered));
-
-    const passMap = JSON.parse(localStorage.getItem('user_passwords') || '{}');
-    passMap[newUserId] = password;
-    passMap[userData.username] = password;
-    passMap[userData.email] = password;
-    localStorage.setItem('user_passwords', JSON.stringify(passMap));
   } catch (e) {}
 
   try {
@@ -1569,6 +1713,7 @@ export async function registerUser(userData) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         ...userData,
+        plain_password: undefined,
         action: 'register_user',
         password: password,
         role: role,
@@ -1576,6 +1721,14 @@ export async function registerUser(userData) {
       })
     });
     const data = await res.json();
+    if (data && data.success === false) {
+      // Phase 0: the server refused (e.g. not allowed to create this role): do not pretend it worked.
+      try {
+        const localUsers = JSON.parse(localStorage.getItem('local_users') || '[]');
+        localStorage.setItem('local_users', JSON.stringify(localUsers.filter(u => u.id !== newUserId)));
+      } catch (e) {}
+      return data;
+    }
     if (data && (data.user_id || data.id)) {
       newUserRecord.id = data.user_id || data.id;
       try {
@@ -1600,20 +1753,14 @@ export async function registerUser(userData) {
 }
 
 export async function updateUser(userData) {
-  const password = userData.password || userData.plain_password;
+  // Phase 0: only a newly typed password is sent; nothing is kept in the browser.
+  const { plain_password, password: typedPassword, ...rest } = userData; // eslint-disable-line no-unused-vars
+  const body = { ...rest, ...(typedPassword ? { password: typedPassword } : {}) };
   try {
-    if (password) {
-      const map = JSON.parse(localStorage.getItem('user_passwords') || '{}');
-      if (userData.id) map[userData.id] = password;
-      if (userData.username) map[userData.username] = password;
-      if (userData.email) map[userData.email] = password;
-      localStorage.setItem('user_passwords', JSON.stringify(map));
-    }
-
     const localUsers = JSON.parse(localStorage.getItem('local_users') || '[]');
     const idx = localUsers.findIndex(u => u.id === userData.id || u.username === userData.username);
     if (idx !== -1) {
-      localUsers[idx] = { ...localUsers[idx], ...userData, plain_password: password, password: password };
+      localUsers[idx] = { ...localUsers[idx], ...rest };
       localStorage.setItem('local_users', JSON.stringify(localUsers));
     }
   } catch (e) {}
@@ -1622,7 +1769,7 @@ export async function updateUser(userData) {
     const res = await apiFetch(`${API_BASE}?action=update_user`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(userData)
+      body: JSON.stringify(body)
     });
     const data = await res.json();
     return data;
@@ -1733,14 +1880,17 @@ export async function setVendorPassword(id, password) {
   return data;
 }
 
-export async function createAiLead(name, phone, message = '') {
+// options.email: also save the visitor's email; options.assistant: name shown in the notification
+// (Sophia chatbot by default, 'Hannah' for the video receptionist).
+export async function createAiLead(name, phone, message = '', options = {}) {
+  const { email = '', assistant = 'Sophia' } = options;
   const res = await apiFetch(`${API_BASE}?action=create_ai_lead`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, phone, message })
+    body: JSON.stringify(email ? { name, phone, email, message } : { name, phone, message })
   });
   const data = await res.json();
-  broadcastNotificationUpdate({ type: 'lead', title: `New Sophia AI Lead: ${name}` });
+  broadcastNotificationUpdate({ type: 'lead', title: `New ${assistant} AI Lead: ${name}` });
   return data;
 }
 
@@ -3060,6 +3210,8 @@ export const tribeAdminListDepartures = (status = '') => activityVendorCall('tri
 export const tribeAdminGetDeparture = (id) => activityVendorCall('tribe_admin_get_departure', { id });
 export const tribeAdminSaveDeparture = (fields) => activityVendorCall('tribe_admin_save_departure', fields);
 export const tribeAdminSetStatus = (id, status, reason = '') => activityVendorCall('tribe_admin_set_status', { id, status, reason });
+// rooms: [{ room_type_id, add, room_price? }] - hotel rooms held in the same step (all saved together or not at all)
+export const tribeAdminIncreaseSeats = (id, maxTravellers, rooms = []) => activityVendorCall('tribe_admin_increase_seats', { id, max_travellers: maxTravellers, rooms });
 export const tribeAdminDeleteDeparture = (id) => activityVendorCall('tribe_admin_delete_departure', { id });
 export const tribeAdminSaveBlock = (fields) => activityVendorCall('tribe_admin_save_block', fields);
 export const tribeAdminReleaseBlock = (blockId, rooms) => activityVendorCall('tribe_admin_release_block', { block_id: blockId, rooms });
@@ -4753,6 +4905,22 @@ export const hotelbedsPaymentInfo = () => hotelbedsCall('hotelbeds_payment_info'
 export const hotelbedsCheckRate = (rateKey) => hotelbedsCall('hotelbeds_checkrate', { rate_key: rateKey });
 export const hotelbedsBook = (params) => hotelbedsCall('hotelbeds_book', params);
 export const hotelbedsCancel = (bookingId, reference) => hotelbedsCall('hotelbeds_cancel', { booking_id: bookingId, reference });
+
+// Nuitee (LiteAPI) hotels: read-only list, details and live prices (same request style as Hotelbeds).
+export const liteapiStatus = () => hotelbedsCall('liteapi_status');
+export const liteapiSearch = (params) => hotelbedsCall('liteapi_search', params);
+export const liteapiHotel = (params) => hotelbedsCall('liteapi_hotel', params);
+export const liteapiPaymentInfo = () => hotelbedsCall('liteapi_payment_info');
+export const liteapiPrebook = (offerId) => hotelbedsCall('liteapi_prebook', { offer_id: offerId });
+export const liteapiBook = (params) => hotelbedsCall('liteapi_book', params);
+export const liteapiCancel = (bookingId, reference) => hotelbedsCall('liteapi_cancel', { booking_id: bookingId, reference });
+export const liteapiFlightAirports = (q) => hotelbedsCall('liteapi_flight_airports', { q });
+export const liteapiFlightSearch = (params) => hotelbedsCall('liteapi_flight_search', params);
+export const liteapiFlightVerify = (offerId) => hotelbedsCall('liteapi_flight_verify', { offer_id: offerId });
+export const liteapiFlightPrebook = (params) => hotelbedsCall('liteapi_flight_prebook', params);
+export const liteapiFlightServices = (params) => hotelbedsCall('liteapi_flight_services', params);
+export const liteapiFlightBook = (params) => hotelbedsCall('liteapi_flight_book', params);
+export const liteapiFlightCancel = (bookingId, reference) => hotelbedsCall('liteapi_flight_cancel', { booking_id: bookingId, reference });
 
 // Booking voucher PDF (same file as the confirmation email). Returns { success, blob } or { success: false, error }.
 export async function downloadBookingVoucherPdf(bookingId) {

@@ -38,8 +38,9 @@ class VendorWalletAlertService {
 
         try {
             // 1. vendor_wallets tracking columns
-            $cols = $pdo->query("PRAGMA table_info(vendor_wallets)")->fetchAll(PDO::FETCH_ASSOC);
-            $colNames = array_column($cols, 'name');
+            // Part 1.1: column lists read the portable way (PRAGMA failed on MySQL and skipped all setup)
+            require_once __DIR__ . '/db_portable.php';
+            $colNames = wgDbColumns($pdo, 'vendor_wallets');
 
             if (!in_array('low_balance_alert_sent', $colNames)) {
                 $pdo->exec("ALTER TABLE vendor_wallets ADD COLUMN low_balance_alert_sent INT DEFAULT 0");
@@ -85,8 +86,7 @@ class VendorWalletAlertService {
             }
 
             // 2. global_settings min threshold & escalation columns
-            $gCols = $pdo->query("PRAGMA table_info(global_settings)")->fetchAll(PDO::FETCH_ASSOC);
-            $gColNames = array_column($gCols, 'name');
+            $gColNames = wgDbColumns($pdo, 'global_settings');
             if (!in_array('min_vendor_wallet_balance', $gColNames)) {
                 $pdo->exec("ALTER TABLE global_settings ADD COLUMN min_vendor_wallet_balance DECIMAL(10,2) DEFAULT 1000.00");
                 $pdo->exec("UPDATE global_settings SET min_vendor_wallet_balance = 1000.00 WHERE min_vendor_wallet_balance IS NULL");
@@ -127,8 +127,7 @@ class VendorWalletAlertService {
                 event_type VARCHAR(50) DEFAULT 'LOW_BALANCE'
             )");
 
-            $logCols = $pdo->query("PRAGMA table_info(vendor_wallet_alert_logs)")->fetchAll(PDO::FETCH_ASSOC);
-            $logColNames = array_column($logCols, 'name');
+            $logColNames = wgDbColumns($pdo, 'vendor_wallet_alert_logs');
             if (!in_array('event_type', $logColNames)) {
                 $pdo->exec("ALTER TABLE vendor_wallet_alert_logs ADD COLUMN event_type VARCHAR(50) DEFAULT 'LOW_BALANCE'");
             }
@@ -142,8 +141,7 @@ class VendorWalletAlertService {
             )");
 
             // 5. Notifications table metadata column
-            $notifCols = $pdo->query("PRAGMA table_info(notifications)")->fetchAll(PDO::FETCH_ASSOC);
-            $notifColNames = array_column($notifCols, 'name');
+            $notifColNames = wgDbColumns($pdo, 'notifications');
             if (!in_array('metadata_json', $notifColNames)) {
                 $pdo->exec("ALTER TABLE notifications ADD COLUMN metadata_json TEXT DEFAULT NULL");
             }

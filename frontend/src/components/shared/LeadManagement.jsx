@@ -339,6 +339,10 @@ export default function LeadManagement({ usersList = [], currentUser }) {
       alert("Sub-Admin Name and Email are required.");
       return;
     }
+    if (newSubAdmin.password.trim().length < 8) {
+      alert("Please set a password of at least 8 characters for the new Sub-Admin.");
+      return;
+    }
     setCreatingSubAdmin(true);
     try {
       const payload = {
@@ -347,7 +351,7 @@ export default function LeadManagement({ usersList = [], currentUser }) {
         email: newSubAdmin.email.trim(),
         phone: newSubAdmin.phone.trim(),
         role: 'subadmin',
-        password: newSubAdmin.password.trim() || 'Pass@123',
+        password: newSubAdmin.password.trim(),
         status: 'active'
       };
       await api.addUser(payload);
@@ -483,7 +487,7 @@ export default function LeadManagement({ usersList = [], currentUser }) {
         setTimeout(() => setIsSyncing(false), 300);
       }
     }
-  }, [isSuperAdmin, isSubAdmin, isAdmin, currentUser, assignableUsers]);
+  }, [isSuperAdmin, isSubAdmin, isAdmin, currentUser]);
 
   // Fetch comments for selected lead (silent by default to prevent flickering)
   const loadComments = useCallback(async (leadId, showSpinner = false) => {
@@ -499,10 +503,17 @@ export default function LeadManagement({ usersList = [], currentUser }) {
     }
   }, [currentUser]);
 
+  // Latest loaders, so the effect below runs once per mount instead of restarting every time a loader
+  // is re-created (that restart, together with setAssignableUsers, caused a non-stop request loop).
+  const loadersRef = useRef({ loadLeads, loadAssignableUsers, loadComments });
+  loadersRef.current = { loadLeads, loadAssignableUsers, loadComments };
+
   // Initial fetch and event-driven updates + periodic multi-device synchronization
   useEffect(() => {
+    const loadLeads = (...a) => loadersRef.current.loadLeads(...a);
+    const loadComments = (...a) => loadersRef.current.loadComments(...a);
     loadLeads();
-    loadAssignableUsers();
+    loadersRef.current.loadAssignableUsers();
 
     const handleRealtimeLead = () => {
       loadLeads(true);
@@ -556,7 +567,12 @@ export default function LeadManagement({ usersList = [], currentUser }) {
       if (bcBookings) bcBookings.close();
       if (bcNotif) bcNotif.close();
     };
-  }, [loadLeads, loadAssignableUsers, loadComments]);
+  }, []);
+
+  // The team list falls back to usersList when the server list is empty; refresh it when that list arrives.
+  useEffect(() => {
+    if (usersList && usersList.length > 0) loadersRef.current.loadAssignableUsers();
+  }, [usersList?.length]);
 
   // Load comments and linked enquiry when selectedLead ID changes
   const selectedLeadId = selectedLead?.id;
@@ -648,7 +664,7 @@ export default function LeadManagement({ usersList = [], currentUser }) {
     }
 
     const payload = {
-      id: 'LD-' + Math.floor(1000 + Math.random() * 9000),
+      id: 'LD-' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase(), // unique (Phase 0)
       name: newLead.name.trim(),
       phone: newLead.phone.trim(),
       email: newLead.email.trim(),

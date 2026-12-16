@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Sparkles, AlertCircle, X, Check, XCircle, MapPin, Edit2, Save } from 'lucide-react';
-import { API_BASE, toggleVehicleAvailability, updateVehicle, uploadImage, updateBookingStatus } from '../../services/api';
+import { API_BASE, apiFetch, toggleVehicleAvailability, updateVehicle, uploadImage, updateBookingStatus } from '../../services/api';
 import WalletRechargeRequiredModal from '../../components/vendor/WalletRechargeRequiredModal';
 import VendorMinimumBalanceAlertModal from '../../components/vendor/VendorMinimumBalanceAlertModal';
 
@@ -268,7 +268,7 @@ export default function VendorDashboard({
     const vId = currentUser?.vendor_id || currentUser?.id;
     if (!vId) return;
 
-    fetch(`${API_BASE}?resource=vendor_wallet_info&vendor_id=${encodeURIComponent(vId)}`)
+    apiFetch(`${API_BASE}?resource=vendor_wallet_info&vendor_id=${encodeURIComponent(vId)}`)
       .then(res => res.json())
       .then(info => {
         if (info && info.active_portal_alert && info.active_portal_alert.active) {

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { 
-  Building2, User, Phone, Mail, Globe, MapPin, Lock, 
+import {
+  Building2, User, Phone, Mail, Globe, MapPin, Lock,
   CheckCircle2, AlertCircle, ArrowRight, ShieldCheck, Compass, FileText, ArrowLeft,
   Percent, Tag, Check
 } from 'lucide-react';
@@ -338,21 +338,20 @@ export default function B2BRegisterPage({ onNavigateLogin, onNavigateHome, onNav
 
                 <div className="row g-3">
                   <div className="col-12 col-md-6">
-                    <div 
+                    <div
                       onClick={() => handleChange('initial_mode', 'COMMISSION')}
-                      className={`p-3.5 rounded-4 border transition-all h-100 ${
-                        formData.initial_mode === 'COMMISSION' 
-                          ? 'border-warning bg-warning bg-opacity-10 shadow-sm' 
-                          : 'border-light-subtle bg-white hover-shadow-sm'
-                      }`}
+                      className={`p-3.5 rounded-4 border transition-all h-100 ${formData.initial_mode === 'COMMISSION'
+                        ? 'border-warning bg-warning bg-opacity-10 shadow-sm'
+                        : 'border-light-subtle bg-white hover-shadow-sm'
+                        }`}
                       style={{ cursor: 'pointer' }}
                     >
                       <div className="d-flex align-items-start gap-3">
-                        <input 
-                          type="radio" 
+                        <input
+                          type="radio"
                           id="mode-comm"
-                          name="initial_mode" 
-                          checked={formData.initial_mode === 'COMMISSION'} 
+                          name="initial_mode"
+                          checked={formData.initial_mode === 'COMMISSION'}
                           onChange={() => handleChange('initial_mode', 'COMMISSION')}
                           className="mt-1 form-check-input flex-shrink-0"
                           style={{ cursor: 'pointer' }}
@@ -378,21 +377,20 @@ export default function B2BRegisterPage({ onNavigateLogin, onNavigateHome, onNav
                   </div>
 
                   <div className="col-12 col-md-6">
-                    <div 
+                    <div
                       onClick={() => handleChange('initial_mode', 'NON_COMMISSION')}
-                      className={`p-3.5 rounded-4 border transition-all h-100 ${
-                        formData.initial_mode === 'NON_COMMISSION' 
-                          ? 'border-primary bg-primary bg-opacity-10 shadow-sm' 
-                          : 'border-light-subtle bg-white hover-shadow-sm'
-                      }`}
+                      className={`p-3.5 rounded-4 border transition-all h-100 ${formData.initial_mode === 'NON_COMMISSION'
+                        ? 'border-primary bg-primary bg-opacity-10 shadow-sm'
+                        : 'border-light-subtle bg-white hover-shadow-sm'
+                        }`}
                       style={{ cursor: 'pointer' }}
                     >
                       <div className="d-flex align-items-start gap-3">
-                        <input 
-                          type="radio" 
+                        <input
+                          type="radio"
                           id="mode-non-comm"
-                          name="initial_mode" 
-                          checked={formData.initial_mode === 'NON_COMMISSION'} 
+                          name="initial_mode"
+                          checked={formData.initial_mode === 'NON_COMMISSION'}
                           onChange={() => handleChange('initial_mode', 'NON_COMMISSION')}
                           className="mt-1 form-check-input flex-shrink-0"
                           style={{ cursor: 'pointer' }}

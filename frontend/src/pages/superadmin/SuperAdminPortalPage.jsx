@@ -9,6 +9,12 @@ import {
 import SuperAdminDashboard from './SuperAdminDashboard';
 import AdminReviewsManagement from '../admin/AdminReviewsManagement';
 import AdminStorefrontLeadsTab from '../admin/AdminStorefrontLeadsTab';
+import SalesDepartmentsTab from '../../components/superadmin/SalesDepartmentsTab';
+import BusinessMetricsTab from '../../components/superadmin/BusinessMetricsTab';
+import Customer360 from '../../components/crm/Customer360';
+import { LostBusinessView } from '../sales/QuotesViews';
+import AuditLogTab from '../../components/superadmin/AuditLogTab';
+import TwoStepLoginPanel from '../../components/security/TwoStepLoginPanel';
 import TaxiOperationsHub from '../taxi/TaxiOperationsHub';
 import HotelDestinationsManagement from '../../components/admin/HotelDestinationsManagement';
 import * as api from '../../services/api';
@@ -27,6 +33,9 @@ const SIDEBAR_GROUPS = [
     label: 'Overview',
     items: [
       { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={15} /> },
+      { id: 'business_metrics', label: 'Business Metrics', icon: <Percent size={15} /> },
+      { id: 'customer_360', label: 'Customer 360', icon: <Users size={15} /> },
+      { id: 'lost_business', label: 'Lost Business', icon: <AlertCircle size={15} /> },
       { id: 'lead_management', label: 'Lead Management', icon: <Users size={15} /> }
     ]
   },
@@ -35,6 +44,14 @@ const SIDEBAR_GROUPS = [
     items: [
       { id: 'admin_management', label: 'Admin Management', icon: <UserCog size={15} /> },
       { id: 'user_management', label: 'Global User Management', icon: <Users size={15} /> },
+      { id: 'online_sales', label: 'Online Sales', icon: <BarChart2 size={15} /> },
+    ]
+  },
+  {
+    label: 'Security',
+    items: [
+      { id: 'audit_log', label: 'Audit Log', icon: <FileText size={15} /> },
+      { id: 'two_step_login', label: 'Two-Step Login', icon: <Shield size={15} /> },
     ]
   },
   {
@@ -115,6 +132,12 @@ const PAGE_TITLES = {
   tribe_departures: 'Stranger Trips: Departures & Room Blocks',
   admin_management: 'Admin Management',
   user_management: 'Global User Management',
+  online_sales: 'Online Sales: Departments & Sales Heads',
+  business_metrics: 'Business Metrics',
+  customer_360: 'Customer 360',
+  lost_business: 'Lost Business (all departments)',
+  audit_log: 'Audit Log',
+  two_step_login: 'Two-Step Login',
   reviews: 'Customer Reviews & Ratings Management',
   b2b_dashboard: 'B2B Dashboard',
   b2b_applications: 'B2B Partner Applications',
@@ -482,7 +505,6 @@ export default function SuperAdminPortalPage({
   }, [superToasts]);
 
   const handlePortalAddUser = async (newUser) => {
-    const initialPassword = newUser.password || newUser.plain_password || api.generateTempPassword();
     // 1. Instant optimistic update to local state so administrator shows immediately
     const optimisticUser = {
       id: newUser.id || `u-${Date.now()}`,
@@ -494,8 +516,6 @@ export default function SuperAdminPortalPage({
       role: (newUser.role || 'admin').toLowerCase().trim(),
       billing_price: Number(newUser.billing_price) || 0,
       status: newUser.status || 'active',
-      plain_password: initialPassword,
-      password: initialPassword,
       created_at: new Date().toISOString().slice(0, 19).replace('T', ' ')
     };
 
@@ -504,13 +524,7 @@ export default function SuperAdminPortalPage({
       const localUsers = JSON.parse(localStorage.getItem('local_users') || '[]');
       const filtered = localUsers.filter(u => (u.username || '').toLowerCase() !== optimisticUser.username.toLowerCase());
       filtered.unshift(optimisticUser);
-      localStorage.setItem('local_users', JSON.stringify(filtered));
-
-      const passMap = JSON.parse(localStorage.getItem('user_passwords') || '{}');
-      passMap[optimisticUser.id] = optimisticUser.plain_password;
-      passMap[optimisticUser.username] = optimisticUser.plain_password;
-      passMap[optimisticUser.email] = optimisticUser.plain_password;
-      localStorage.setItem('user_passwords', JSON.stringify(passMap));
+      localStorage.setItem('local_users', JSON.stringify(filtered)); // no password kept (Phase 0)
     } catch (e) {}
 
     setLiveUsers(prev => [optimisticUser, ...prev.filter(u => (u.username || '').toLowerCase() !== (newUser.username || '').toLowerCase() && (u.email || '').toLowerCase() !== (newUser.email || '').toLowerCase())]);
@@ -546,7 +560,8 @@ export default function SuperAdminPortalPage({
   };
 
   const handlePortalUpdateUser = async (user) => {
-    setLiveUsers(prev => prev.map(u => String(u.id) === String(user.id) ? { ...u, ...user } : u));
+    const { plain_password, password, ...safeUser } = user; // eslint-disable-line no-unused-vars
+    setLiveUsers(prev => prev.map(u => String(u.id) === String(user.id) ? { ...u, ...safeUser } : u));
     try {
       if (onUpdateUser) await onUpdateUser(user);
       else await api.updateUser(user);
@@ -1191,6 +1206,18 @@ export default function SuperAdminPortalPage({
             <HotelDestinationsManagement hotels={hotels || []} currentUser={currentUser} portalTitle="Super Admin Portal" onBack={() => handleTabChange('hotel_bookings')} />
           ) : activeTab === 'storefront_leads' ? (
             <AdminStorefrontLeadsTab />
+          ) : activeTab === 'online_sales' ? (
+            <SalesDepartmentsTab />
+          ) : activeTab === 'business_metrics' ? (
+            <BusinessMetricsTab />
+          ) : activeTab === 'customer_360' ? (
+            <Customer360 />
+          ) : activeTab === 'lost_business' ? (
+            <div className="p-2 p-md-3"><LostBusinessView /></div>
+          ) : activeTab === 'audit_log' ? (
+            <AuditLogTab />
+          ) : activeTab === 'two_step_login' ? (
+            <TwoStepLoginPanel isSuperAdmin />
           ) : activeTab === 'taxi_crm' || activeTab === 'taxi_operations' || activeTab === 'taxi_dispatch' ? (
             <TaxiOperationsHub isEmbedded={true} initialTab="dispatch" onNavigateHome={() => handleTabChange('dashboard')} />
           ) : (

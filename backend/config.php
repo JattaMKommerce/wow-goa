@@ -43,14 +43,16 @@ if (!defined('DB_NAME')) define('DB_NAME', $_ENV['DB_NAME'] ?? getenv('DB_NAME')
 if (!defined('DB_USER')) define('DB_USER', $_ENV['DB_USER'] ?? getenv('DB_USER') ?: 'root');
 if (!defined('DB_PASS')) define('DB_PASS', $_ENV['DB_PASS'] ?? (getenv('DB_PASS') !== false ? getenv('DB_PASS') : ''));
 
-// Token-signing secret: Loaded from backend/.env when available, with a cryptographically secure fallback.
+// Token-signing secret: read ONLY from the server environment (backend/.env, which is not in Git).
+// Phase 0: there is no built-in fallback. Without a secret of at least 32 characters the server
+// fails closed: it issues no sign-in tokens and accepts none, and the problem is written to the
+// PHP error log. Generate one with:  php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"
 if (!defined('AUTH_SECRET')) {
     $wgAuthSecret = (string)($_ENV['AUTH_SECRET'] ?? (getenv('AUTH_SECRET') ?: ''));
     if (strlen($wgAuthSecret) >= 32) {
         define('AUTH_SECRET', $wgAuthSecret);
     } else {
-        // High-entropy fallback ensuring live server tokens always sign and verify cleanly
-        define('AUTH_SECRET', 'wowgoa_production_hmac_secret_key_2026_super_secure_cpanel_hostinger');
+        error_log('WOWGOA: AUTH_SECRET is missing or shorter than 32 characters in backend/.env - sign-in is disabled until it is set.');
     }
     unset($wgAuthSecret);
 }
@@ -59,6 +61,8 @@ if (!defined('AUTH_SECRET')) {
 if (!date_default_timezone_get() || date_default_timezone_get() !== 'UTC') {
     date_default_timezone_set('UTC');
 }
+
+require_once __DIR__ . '/db_portable.php';
 
 /**
  * Cross-database INSERT IGNORE / INSERT OR IGNORE syntax helper.

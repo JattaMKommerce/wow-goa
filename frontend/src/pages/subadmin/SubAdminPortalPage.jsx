@@ -317,23 +317,25 @@ export default function SubAdminPortalPage({ currentUser: propCurrentUser, onLog
                 {loading ? 'Authenticating...' : 'Login to Sub-Admin Portal'}
               </button>
 
+              {/* Demo username shortcuts: local development only, no passwords in the code (Phase 0). */}
+              {import.meta.env.DEV && (
               <div className="d-flex gap-2 mb-2">
                 <button
                   type="button"
                   onClick={() => {
                     setUsername('aaaa');
-                    setPassword('aaaa@2004');
+                    setPassword('');
                   }}
                   className="btn btn-sm btn-outline-secondary flex-fill py-1.5 rounded-3 d-flex align-items-center justify-content-center gap-1"
                   style={{ fontSize: '0.75rem', background: '#f8fafc' }}
                 >
-                  <span>⚡ <b>aaaa</b> / <b>aaaa@2004</b></span>
+                  <span>⚡ <b>aaaa</b></span>
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     setUsername('rahul_subadmin');
-                    setPassword('admin@2026');
+                    setPassword('');
                   }}
                   className="btn btn-sm btn-outline-secondary flex-fill py-1.5 rounded-3 d-flex align-items-center justify-content-center gap-1"
                   style={{ fontSize: '0.75rem', background: '#f8fafc' }}
@@ -341,6 +343,7 @@ export default function SubAdminPortalPage({ currentUser: propCurrentUser, onLog
                   <span>⚡ <b>rahul_subadmin</b></span>
                 </button>
               </div>
+              )}
             </form>
 
             <div className="text-center mt-3 pt-3 border-top d-flex justify-content-between align-items-center" style={{ fontSize: '0.75rem', color: '#64748b' }}>

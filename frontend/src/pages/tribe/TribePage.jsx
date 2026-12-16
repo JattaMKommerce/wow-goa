@@ -440,6 +440,96 @@ function Section({ icon, title, children, testid }) {
   );
 }
 
+/**
+ * "Who's going" bus seat map. Seats are given in booking order. Confirmed (paid) travellers show
+ * their first name and city only; unpaid seats show "Reserved". All data comes from the server.
+ */
+const SEAT_STYLE = {
+  BOOKED: { bg: '#FFF1EA', bd: ORANGE, fg: NAVY },
+  RESERVED: { bg: '#FEF3C7', bd: '#F59E0B', fg: '#92400E' },
+  FREE: { bg: '#F0FDF4', bd: '#22C55E', fg: '#15803D' },
+  CLOSED: { bg: '#F1F5F9', bd: '#CBD5E1', fg: '#94A3B8' },
+};
+function SeatMap({ map }) {
+  if (!map || !map.total) return null;
+  const rows = [];
+  for (let i = 0; i < map.seats.length; i += 4) rows.push(map.seats.slice(i, i + 4));
+  const closed = map.seats.filter((s) => s.state === 'CLOSED').length;
+  const seat = (s) => {
+    const st = SEAT_STYLE[s.state] || SEAT_STYLE.CLOSED;
+    const label = s.state === 'BOOKED' ? `${s.name}${s.city ? ` · ${s.city}` : ''}` : s.state === 'RESERVED' ? 'Reserved' : s.state === 'FREE' ? 'Free' : 'Not available';
+    return (
+      <div
+        key={s.no}
+        className="tribe-seat"
+        title={`Seat ${s.no}: ${label}`}
+        data-state={s.state}
+        style={{ background: st.bg, borderColor: st.bd, color: st.fg }}
+      >
+        <span className="tribe-seat-no">{s.no}</span>
+        {s.state === 'BOOKED' ? (
+          <>
+            <span className="tribe-seat-name">{s.name}</span>
+            {s.city && <span className="tribe-seat-city"><MapPin size={10} className="flex-shrink-0" />{s.city}</span>}
+          </>
+        ) : (
+          <span className="tribe-seat-state">{s.state === 'RESERVED' ? 'Reserved' : s.state === 'FREE' ? 'Free' : 'Not available'}</span>
+        )}
+      </div>
+    );
+  };
+  return (
+    <>
+      <div className="d-flex flex-wrap small mb-3" style={{ gap: 14 }}>
+        {[['BOOKED', `${map.booked} going`], ['RESERVED', `${map.reserved} reserved`], ['FREE', `${map.free} free`], ...(closed > 0 ? [['CLOSED', `${closed} not available`]] : [])].map(([k, t]) => (
+          <span key={k} className="d-inline-flex align-items-center" style={{ gap: 6 }}>
+            <span style={{ width: 14, height: 14, borderRadius: 4, background: SEAT_STYLE[k].bg, border: `2px solid ${SEAT_STYLE[k].bd}` }} />{t}
+          </span>
+        ))}
+      </div>
+      <div className="tribe-bus" data-testid="seat-map">
+        <div className="tribe-bus-front"><span>Front</span><span className="tribe-bus-wheel" aria-hidden="true" /></div>
+        {rows.map((r, i) => (
+          <div className="tribe-bus-row" key={i}>
+            {r[0] ? seat(r[0]) : <span />}
+            {r[1] ? seat(r[1]) : <span />}
+            <span className="tribe-bus-aisle" />
+            {r[2] ? seat(r[2]) : <span />}
+            {r[3] ? seat(r[3]) : <span />}
+          </div>
+        ))}
+      </div>
+      {closed > 0 && (
+        <div className="small text-muted mt-2">
+          {map.free > 0
+            ? 'Grey seats are not open for booking right now. They may open later if more rooms are added.'
+            : 'Grey seats cannot be booked right now.'}
+        </div>
+      )}
+      <div className="small text-muted mt-2">Only the first name and city of confirmed travellers are shown. Phone numbers and emails are never shared.</div>
+      <style>{`
+        .tribe-bus { border: 2px solid #E2E8F0; border-radius: 28px 28px 16px 16px; padding: 14px; background: #fff; }
+        .tribe-bus-front { display: flex; justify-content: space-between; align-items: center; padding: 0 6px 12px; margin-bottom: 12px; border-bottom: 2px dashed #E2E8F0; font-size: 12px; font-weight: 700; color: #64748B; text-transform: uppercase; letter-spacing: .06em; }
+        .tribe-bus-wheel { width: 28px; height: 28px; border-radius: 50%; border: 4px solid #94A3B8; position: relative; }
+        .tribe-bus-wheel::after { content: ''; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: #94A3B8; }
+        .tribe-bus-row { display: grid; grid-template-columns: 1fr 1fr 22px 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+        .tribe-seat { position: relative; min-height: 64px; min-width: 0; border: 2px solid; border-radius: 12px 12px 6px 6px; padding: 16px 6px 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; line-height: 1.2; }
+        .tribe-seat-no { position: absolute; top: 3px; left: 7px; font-size: 10px; font-weight: 700; opacity: .7; }
+        .tribe-seat-name { font-weight: 800; font-size: 13.5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .tribe-seat-city { display: inline-flex; align-items: center; gap: 2px; font-size: 11.5px; color: #64748B; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .tribe-seat-state { font-size: 12px; font-weight: 700; }
+        @media (max-width: 576px) {
+          .tribe-bus { padding: 10px; }
+          .tribe-bus-row { gap: 5px; grid-template-columns: 1fr 1fr 12px 1fr 1fr; }
+          .tribe-seat { min-height: 58px; padding: 15px 3px 5px; }
+          .tribe-seat-name { font-size: 12px; }
+          .tribe-seat-city { font-size: 10px; }
+        }
+      `}</style>
+    </>
+  );
+}
+
 function Itinerary({ days }) {
   const [open, setOpen] = useState(0);
   return days.map((d, i) => (
@@ -658,6 +748,7 @@ function TripPage({ slug, onOpenHotel }) {
               </div>
             </div>
             {dep.description && <Section icon={<Info size={18} />} title="Overview" testid="sec-overview"><p className="mb-0 text-muted" style={{ whiteSpace: 'pre-line' }}>{dep.description}</p></Section>}
+            {dep.seat_map?.total > 0 && <Section icon={<Users size={18} />} title="Who's going" testid="sec-seats"><SeatMap map={dep.seat_map} /></Section>}
             {c.highlights?.length > 0 && (
               <Section icon={<Sparkles size={18} />} title="Highlights" testid="sec-highlights">
                 <div className="row g-2">{c.highlights.map((h) => <div className="col-md-6 small d-flex gap-2" key={h}><CheckCircle2 size={16} className="flex-shrink-0 mt-1" style={{ color: ORANGE }} /><span>{h}</span></div>)}</div>
@@ -685,7 +776,7 @@ function TripPage({ slug, onOpenHotel }) {
               <ul className="small text-muted mb-0 ps-3">
                 <li>Adults only: travellers must be {info.min_age || 18} or older on the start date. Carry a valid photo ID.</li>
                 <li>Your seat is held for {dep.hold_hours} hours while you pay; it is confirmed once WOW GOA verifies the payment.</li>
-                <li>Your phone number and email are never shown to other travellers.</li>
+                <li>Your phone number and email are never shown to other travellers. Once your booking is confirmed, your first name and city appear on the trip's seat map.</li>
                 {!c.policies && <li>To change or cancel after paying, contact our helpline.</li>}
               </ul>
             </Section>
@@ -745,6 +836,7 @@ function TripPage({ slug, onOpenHotel }) {
                     <div className="col-sm-6">
                       <label className="form-label small fw-semibold" htmlFor="seat-city">City you live in</label>
                       <input id="seat-city" className="form-control" value={form.city} onChange={set('city')} maxLength={80} required />
+                      <div className="form-text">Shown with your first name on the trip's seat map once confirmed.</div>
                     </div>
                     <div className="col-sm-6">
                       <label className="form-label small fw-semibold" htmlFor="seat-phone">Mobile number</label>

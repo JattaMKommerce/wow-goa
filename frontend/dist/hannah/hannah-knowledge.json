@@ -1,0 +1,1493 @@
+{
+ "_howToEdit": [
+  "This file is everything Hannah knows about Wow Goa, apart from what you sell: she reads your vehicles, hotels, packages and activities straight from the website (backend/hannah.php), so adding or removing them in Admin is enough. She never makes facts up.",
+  "To teach her something new, copy one entry in 'topics', give it a new id, and change its keywords, phrases and answer.",
+  "keywords: single words (lower case, 1 point each). phrases: word groups (3 points each). The best score wins.",
+  "answer: two or three short, friendly, spoken sentences. No prices here: the AI gets the current prices from the website (see services), and this answer is only used when the AI is unavailable.",
+  "followUp: a yes/no offer. {topic:'demo'} = she asks for their phone number and email so the team can call back (saved as a lead in Admin). {action:{type:'page',to:'/bikes'}} = opens a page (/cabs, /bikes, /cars, /self-drive, /hotels, /activities, /packages, /craft, /flights).",
+  "live: true = questions on this topic are answered by the AI from the website's current listings and prices, plus 'services' below (how to book, cab fares). This topic's answer is used only when the AI is unavailable.",
+  "She SPEAKS a sentence on video only if hannah/video/manifest.json has a clip for that exact text; any other sentence is shown in writing beside her live video. Keep the clip sentences word for word if you want her to say them.",
+  "After editing, check the file is valid JSON."
+ ],
+ "assistant": {
+  "name": "Hannah",
+  "role": "Virtual Receptionist"
+ },
+ "voice": {
+  "preferredVoices": [
+   "Microsoft Neerja Online (Natural)",
+   "Microsoft Neerja",
+   "Microsoft Aria Online (Natural)",
+   "Microsoft Jenny Online (Natural)",
+   "Microsoft Sonia Online (Natural)",
+   "Ava",
+   "Samantha",
+   "Google UK English Female",
+   "Google US English"
+  ],
+  "rate": 1,
+  "pitch": 1.05,
+  "recognitionLanguage": "en-IN"
+ },
+ "company": {
+  "name": "Wow Goa",
+  "contactEmail": "support@wowgoa.in",
+  "summary": "Wow Goa (wowgoa.in) is a Goa holiday concierge. Visitors book airport cabs and taxis, self-drive bikes and scooters, self-drive cars including luxury cars, hotels and stays, activities and sightseeing such as water sports, and Goa holiday packages, or plan a custom trip with Craft My Trip. Wow Goa also offers verified local tour guides (Hire a Tour Guide, optional and paid directly to the guide after they accept), Stranger Trips (fixed-date group holidays in Goa for adults, with a Captain and Creator portal for trip captains and Instagram creators), Indian tourist visa assistance for foreign travellers (30-day, 1-year and 5-year tourist visas), flights, a B2B Partner Program for travel agents and tour operators, an Android app for taxis, and My Bookings where customers see their bookings and vouchers. The Explore page also features destinations outside Goa. Self-drive vehicles can be delivered to Mopa or Dabolim airport, a hotel or a villa. Contact: phone and WhatsApp +91 76765 73476, email support@wowgoa.in, office on Calangute - Baga Main Road, North Goa. Self-drive rentals need a valid Indian driving licence or International Driving Permit, and the driver must be at least 21. Vehicles usually follow a same-level fuel policy. Cancellation: more than 24 hours before pickup gives a 90 to 100 percent refund as per the vendor's policy, 12 to 24 hours gives 50 percent of the advance, and less than 12 hours or a no-show is non-refundable. Payments go through a secure gateway with UPI, RuPay, Visa and Mastercard. Prices depend on the vehicle, hotel or dates and are shown live on each page."
+ },
+ "greeting": {
+  "first": "Hello, and welcome to Wow Goa! I'm Hannah, your virtual concierge. How can I help with your Goa trip today?",
+  "returning": "Hello, and welcome to Wow Goa! I'm Hannah, your virtual concierge. How can I help with your Goa trip today?",
+  "placeholder": "Ask me about cabs, bikes, cars, stays or activities in Goa..."
+ },
+ "topics": [
+  {
+   "id": "what-is-wowgoa",
+   "keywords": [
+    "wowgoa",
+    "wow",
+    "company",
+    "website",
+    "overview",
+    "about",
+    "services"
+   ],
+   "phrases": [
+    "what is wow goa",
+    "about wow goa",
+    "what does wow goa do",
+    "tell me about wow goa",
+    "what do you do",
+    "what is this",
+    "what is this website",
+    "what do you offer",
+    "what services",
+    "your services",
+    "services available",
+    "what can i book",
+    "what do you provide",
+    "what all do you have",
+    "services do you have"
+   ],
+   "answer": "Wow Goa is your Goa holiday concierge. You can book airport cabs, self-drive bikes and cars, hotels, activities and holiday packages, all in one place. We also have local tour guides, Stranger Trips group holidays, flights and tourist visa help.",
+   "followUp": {
+    "ask": "Would you like our team to call you and help plan your trip?",
+    "topic": "demo"
+   }
+  },
+  {
+   "id": "cabs",
+   "keywords": [
+    "cab",
+    "cabs",
+    "taxi",
+    "taxis",
+    "airport",
+    "transfer",
+    "pickup",
+    "drop",
+    "chauffeur",
+    "driver",
+    "mopa",
+    "dabolim"
+   ],
+   "phrases": [
+    "airport cab",
+    "airport taxi",
+    "airport pickup",
+    "airport transfer",
+    "book a cab",
+    "book a taxi",
+    "need a cab",
+    "need a taxi",
+    "from the airport",
+    "to the airport"
+   ],
+   "answer": "Yes, we do airport cabs and taxis across Goa, to and from Mopa and Dabolim airports, hotels and beaches.",
+   "followUp": {
+    "ask": "Shall I open the cabs page for you?",
+    "action": {
+     "type": "page",
+     "to": "/cabs"
+    }
+   },
+   "live": true
+  },
+  {
+   "id": "bikes",
+   "keywords": [
+    "bike",
+    "bikes",
+    "scooter",
+    "scooters",
+    "scooty",
+    "activa",
+    "motorcycle",
+    "moped",
+    "two",
+    "wheeler",
+    "helmet",
+    "helmets",
+    "enfield",
+    "bullet"
+   ],
+   "phrases": [
+    "rent a bike",
+    "bike rental",
+    "rent a scooter",
+    "scooter rental",
+    "two wheeler",
+    "self drive bike",
+    "hire a bike"
+   ],
+   "answer": "You can rent self-drive scooters and bikes from verified owners, from easy city scooters to cruisers for coastal rides.",
+   "followUp": {
+    "ask": "Shall I open the bikes page so you can see what's available?",
+    "action": {
+     "type": "page",
+     "to": "/bikes"
+    }
+   },
+   "live": true
+  },
+  {
+   "id": "cars",
+   "keywords": [
+    "car",
+    "cars",
+    "suv",
+    "thar",
+    "fortuner",
+    "innova",
+    "creta",
+    "jeep",
+    "luxury",
+    "bmw",
+    "mercedes",
+    "audi",
+    "convertible"
+   ],
+   "phrases": [
+    "rent a car",
+    "car rental",
+    "self drive car",
+    "hire a car",
+    "luxury car",
+    "drive myself",
+    "without driver"
+   ],
+   "answer": "We have self-drive cars, from hatchbacks and SUVs to luxury cars, and they can be delivered to Mopa or Dabolim airport, your hotel or your villa.",
+   "followUp": {
+    "ask": "Shall I open the cars page for you?",
+    "action": {
+     "type": "page",
+     "to": "/cars"
+    }
+   },
+   "live": true
+  },
+  {
+   "id": "self-drive-rules",
+   "keywords": [
+    "licence",
+    "license",
+    "dl",
+    "idp",
+    "age",
+    "documents",
+    "document",
+    "id",
+    "deposit",
+    "fuel",
+    "petrol"
+   ],
+   "phrases": [
+    "driving licence",
+    "driving license",
+    "what documents",
+    "documents needed",
+    "minimum age",
+    "how old",
+    "international driving permit",
+    "fuel policy",
+    "security deposit"
+   ],
+   "answer": "For self-drive, you need a valid Indian driving licence or an International Driving Permit, and the driver must be at least 21. Vehicles usually follow a same-level fuel policy, so you return it with the fuel you got.",
+   "followUp": {
+    "ask": "Would you like our team to call you about a rental?",
+    "topic": "demo"
+   },
+   "live": true
+  },
+  {
+   "id": "hotels",
+   "keywords": [
+    "hotel",
+    "hotels",
+    "stay",
+    "stays",
+    "resort",
+    "resorts",
+    "villa",
+    "villas",
+    "room",
+    "rooms",
+    "homestay",
+    "accommodation"
+   ],
+   "phrases": [
+    "book a hotel",
+    "place to stay",
+    "where to stay",
+    "book a room",
+    "book a villa",
+    "hotel in goa"
+   ],
+   "answer": "You can book hotels, resorts and villas across North and South Goa on our hotels page, with live prices for your dates.",
+   "followUp": {
+    "ask": "Shall I open the hotels page for you?",
+    "action": {
+     "type": "page",
+     "to": "/hotels"
+    }
+   },
+   "live": true
+  },
+  {
+   "id": "activities",
+   "keywords": [
+    "activity",
+    "activities",
+    "sightseeing",
+    "water",
+    "sports",
+    "scuba",
+    "parasailing",
+    "cruise",
+    "dolphin",
+    "adventure",
+    "things",
+    "trek",
+    "island",
+    "boat",
+    "party",
+    "nightlife",
+    "casino",
+    "club"
+   ],
+   "phrases": [
+    "things to do",
+    "water sports",
+    "scuba diving",
+    "sightseeing tour",
+    "dolphin trip",
+    "river cruise",
+    "what can i do in goa",
+    "boat party",
+    "night life"
+   ],
+   "answer": "There's lots to do: water sports, scuba diving, cruises, dolphin trips and sightseeing tours across Goa.",
+   "followUp": {
+    "ask": "Shall I open the activities page for you?",
+    "action": {
+     "type": "page",
+     "to": "/activities"
+    }
+   },
+   "live": true
+  },
+  {
+   "id": "packages",
+   "keywords": [
+    "package",
+    "packages",
+    "holiday",
+    "holidays",
+    "honeymoon",
+    "vacation",
+    "itinerary",
+    "family"
+   ],
+   "phrases": [
+    "holiday package",
+    "goa package",
+    "honeymoon package",
+    "family package",
+    "tour package",
+    "goa trip package",
+    "family trip",
+    "family holiday",
+    "trip for",
+    "days trip",
+    "friends trip"
+   ],
+   "answer": "We have ready-made Goa holiday packages for couples, families and friends, with stays, transfers and sightseeing.",
+   "followUp": {
+    "ask": "Shall I open the packages page for you?",
+    "action": {
+     "type": "page",
+     "to": "/packages"
+    }
+   },
+   "live": true
+  },
+  {
+   "id": "custom-trip",
+   "keywords": [
+    "custom",
+    "customise",
+    "customize",
+    "plan",
+    "planner",
+    "craft",
+    "tailor",
+    "personalised",
+    "personalized",
+    "design",
+    "designed",
+    "build",
+    "create",
+    "own"
+   ],
+   "phrases": [
+    "plan my trip",
+    "custom trip",
+    "craft my trip",
+    "plan a trip",
+    "make my own trip",
+    "personalised trip",
+    "help me plan",
+    "design my trip",
+    "design my own trip",
+    "my own trip",
+    "own trip",
+    "trip on my own",
+    "build my trip",
+    "build my own trip",
+    "create my trip",
+    "create my own trip",
+    "my own itinerary",
+    "customise my trip",
+    "customize my trip",
+    "custom package",
+    "tailor made trip",
+    "choose my own",
+    "customise my holiday",
+    "customize my holiday",
+    "customise my package",
+    "customize my package"
+   ],
+   "answer": "With Craft My Trip, you choose what you want, and our team puts together a trip just for you.",
+   "followUp": {
+    "ask": "Shall I open Craft My Trip for you?",
+    "action": {
+     "type": "page",
+     "to": "/craft"
+    }
+   }
+  },
+  {
+   "id": "flights",
+   "keywords": [
+    "flight",
+    "flights",
+    "fly",
+    "airline",
+    "airlines",
+    "plane",
+    "ticket",
+    "tickets"
+   ],
+   "phrases": [
+    "book a flight",
+    "flight tickets",
+    "flights to goa",
+    "search flights"
+   ],
+   "answer": "You can search flights on the flights page, and we can arrange your airport cab when you land.",
+   "followUp": {
+    "ask": "Shall I open the flights page for you?",
+    "action": {
+     "type": "page",
+     "to": "/flights"
+    }
+   }
+  },
+  {
+   "id": "pricing",
+   "keywords": [
+    "price",
+    "prices",
+    "pricing",
+    "cost",
+    "costs",
+    "rate",
+    "rates",
+    "fare",
+    "fares",
+    "tariff",
+    "charges",
+    "charge",
+    "cheap",
+    "cheapest",
+    "budget",
+    "expensive",
+    "discount",
+    "offer",
+    "offers"
+   ],
+   "phrases": [
+    "how much",
+    "how much does it cost",
+    "what is the price",
+    "per day",
+    "what are the charges",
+    "best price"
+   ],
+   "answer": "Prices depend on the vehicle, hotel and your dates, and each page shows the live price before you book.",
+   "followUp": {
+    "ask": "Would you like our team to call you with the best options?",
+    "topic": "demo"
+   },
+   "live": true
+  },
+  {
+   "id": "cancellation",
+   "keywords": [
+    "cancel",
+    "cancellation",
+    "refund",
+    "refunds",
+    "reschedule",
+    "change"
+   ],
+   "phrases": [
+    "cancellation policy",
+    "can i cancel",
+    "refund policy",
+    "get a refund",
+    "change my booking",
+    "cancel my booking",
+    "cancel booking",
+    "cancel my trip",
+    "cancel my ride",
+    "cancel my order"
+   ],
+   "answer": "If you cancel more than 24 hours before pickup, you get a 90 to 100 percent refund, as per the vendor's policy. Between 12 and 24 hours it's half of the advance, and under 12 hours it isn't refundable.",
+   "followUp": {
+    "ask": "Would you like our team to call you about your booking?",
+    "topic": "demo"
+   }
+  },
+  {
+   "id": "payment",
+   "keywords": [
+    "pay",
+    "payment",
+    "payments",
+    "upi",
+    "card",
+    "cards",
+    "gpay",
+    "phonepe",
+    "paytm",
+    "advance"
+   ],
+   "phrases": [
+    "how do i pay",
+    "payment options",
+    "pay online",
+    "pay by upi",
+    "pay by card"
+   ],
+   "answer": "You can pay securely online with UPI, RuPay, Visa or Mastercard.",
+   "followUp": {
+    "ask": "Is there anything else I can help you with?"
+   }
+  },
+  {
+   "id": "booking-help",
+   "keywords": [
+    "book",
+    "booking",
+    "bookings",
+    "reserve",
+    "reservation",
+    "confirm",
+    "confirmation",
+    "voucher"
+   ],
+   "phrases": [
+    "how do i book",
+    "how to book",
+    "make a booking",
+    "my booking",
+    "booking status"
+   ],
+   "answer": "Just open the service you want, pick your dates and choose an option. You'll see the price and can book online in a few steps.",
+   "followUp": {
+    "ask": "Would you like our team to call you and help you book?",
+    "topic": "demo"
+   }
+  },
+  {
+   "id": "app",
+   "keywords": [
+    "app",
+    "android",
+    "apk",
+    "download",
+    "mobile"
+   ],
+   "phrases": [
+    "is there an app",
+    "mobile app",
+    "cab app",
+    "download the app"
+   ],
+   "answer": "Yes, there's a Wow Goa Cabs app for Android. You'll find the download link at the bottom of the website.",
+   "followUp": {
+    "ask": "Is there anything else I can help you with?"
+   }
+  },
+  {
+   "id": "tour-guide",
+   "keywords": [
+    "guide",
+    "guides",
+    "tourguide"
+   ],
+   "phrases": [
+    "tour guide",
+    "hire a guide",
+    "local guide",
+    "heritage walk",
+    "food trail",
+    "food walk",
+    "walking tour",
+    "guide for"
+   ],
+   "answer": "You can hire a verified local tour guide for heritage walks, food trails, beaches and hidden Goa. It's optional and booked separately: you see the guide and the price first, and you pay only after the guide accepts.",
+   "followUp": {
+    "ask": "Shall I open the tour guide page for you?",
+    "action": {
+     "type": "page",
+     "to": "/hire-guide"
+    }
+   },
+   "live": true
+  },
+  {
+   "id": "stranger-trips",
+   "live": true,
+   "keywords": [
+    "stranger",
+    "strangers",
+    "tribe",
+    "solo"
+   ],
+   "phrases": [
+    "stranger trip",
+    "stranger trips",
+    "group trip",
+    "group tour",
+    "solo trip",
+    "solo traveller",
+    "solo traveler",
+    "travel alone",
+    "travelling alone",
+    "meet new people",
+    "join a group",
+    "make new friends"
+   ],
+   "answer": "Stranger Trips are our group holidays in Goa for adults: fixed dates, your own seat, and you share a room only if you choose to, with one traveller of the same gender. Arrive as strangers, leave as friends.",
+   "followUp": {
+    "ask": "Shall I open Stranger Trips so you can see the upcoming departures?",
+    "action": {
+     "type": "page",
+     "to": "/stranger-trips"
+    }
+   }
+  },
+  {
+   "id": "trip-captain",
+   "keywords": [
+    "captain",
+    "influencer",
+    "creator",
+    "instagram"
+   ],
+   "phrases": [
+    "trip captain",
+    "instagram creator",
+    "content creator",
+    "become a captain",
+    "lead a trip",
+    "captain portal",
+    "creator portal"
+   ],
+   "answer": "Trip captains and Instagram creators can join Stranger Trips through the Captain and Creator portal, lead departures, track bookings and earn on confirmed seats.",
+   "followUp": {
+    "ask": "Shall I open the Captain and Creator portal for you?",
+    "action": {
+     "type": "page",
+     "to": "/stranger-trips/captain"
+    }
+   }
+  },
+  {
+   "id": "visa",
+   "keywords": [
+    "visa",
+    "passport",
+    "evisa"
+   ],
+   "phrases": [
+    "tourist visa",
+    "e visa",
+    "visa for india",
+    "indian visa",
+    "visa assistance",
+    "apply for visa",
+    "visa application"
+   ],
+   "answer": "We help foreign travellers apply for an Indian tourist visa: 30 days with double entry, 1 year with multiple entry, or 5 years with multiple entry. You fill in your passport and travel details and upload a passport copy and photo on our visa page.",
+   "followUp": {
+    "ask": "Shall I open the visa page for you?",
+    "action": {
+     "type": "page",
+     "to": "/visa"
+    }
+   }
+  },
+  {
+   "id": "b2b",
+   "keywords": [
+    "b2b",
+    "agent",
+    "agents",
+    "agency",
+    "wholesale",
+    "dmc"
+   ],
+   "phrases": [
+    "travel agent",
+    "travel agency",
+    "tour operator",
+    "b2b portal",
+    "agent rates",
+    "agent login",
+    "partner portal",
+    "for my clients",
+    "for my customers"
+   ],
+   "answer": "Travel agents and tour operators can join the Wow Goa B2B Partner Program to book our Goa inventory for their own customers. You register your agency, and our team reviews and approves your account.",
+   "followUp": {
+    "ask": "Shall I open the B2B partner page for you?",
+    "action": {
+     "type": "page",
+     "to": "/b2b"
+    }
+   }
+  },
+  {
+   "id": "my-bookings",
+   "keywords": [
+    "voucher",
+    "vouchers"
+   ],
+   "phrases": [
+    "my bookings",
+    "my booking",
+    "booking status",
+    "track my booking",
+    "where is my booking",
+    "check my booking",
+    "see my booking",
+    "download voucher",
+    "download my voucher",
+    "my trips",
+    "booking details",
+    "booking confirmation"
+   ],
+   "answer": "You can see your bookings, their status and your vouchers under My Bookings after you sign in with the account you booked with.",
+   "followUp": {
+    "ask": "Shall I open My Bookings for you?",
+    "action": {
+     "type": "page",
+     "to": "/customer"
+    }
+   }
+  },
+  {
+   "id": "explore",
+   "live": true,
+   "keywords": [
+    "dubai",
+    "maldives",
+    "bali",
+    "thailand",
+    "europe",
+    "international",
+    "abroad",
+    "overseas",
+    "destinations"
+   ],
+   "phrases": [
+    "outside goa",
+    "other destinations",
+    "other countries",
+    "explore page",
+    "international trip",
+    "foreign trip"
+   ],
+   "answer": "Besides Goa, our Explore page features holiday destinations such as Dubai, the Maldives, Bali, Thailand and Europe, and our team can help you plan a trip there.",
+   "followUp": {
+    "ask": "Shall I open the Explore page for you?",
+    "action": {
+     "type": "page",
+     "to": "/explore"
+    }
+   }
+  },
+  {
+   "id": "partner",
+   "keywords": [
+    "partner",
+    "vendor",
+    "owner",
+    "list",
+    "listing",
+    "register",
+    "join",
+    "business",
+    "agent",
+    "agency"
+   ],
+   "phrases": [
+    "list my bike",
+    "list my car",
+    "list my hotel",
+    "become a partner",
+    "become a vendor",
+    "i own a hotel",
+    "i have cars",
+    "work with you",
+    "car to list",
+    "list my vehicle",
+    "list my property",
+    "register my car",
+    "register my hotel",
+    "rent out my car",
+    "rent out my bike",
+    "add my car",
+    "add my hotel"
+   ],
+   "answer": "Hotel owners, vehicle owners, cab drivers and activity operators can partner with Wow Goa and get bookings through the website.",
+   "followUp": {
+    "ask": "Shall I ask our partner team to call you?",
+    "topic": "demo"
+   }
+  },
+  {
+   "id": "demo",
+   "keywords": [
+    "callback",
+    "enquiry",
+    "enquire",
+    "inquiry",
+    "quote",
+    "quotation"
+   ],
+   "phrases": [
+    "call me",
+    "call me back",
+    "request a call",
+    "talk to someone",
+    "talk to a person",
+    "speak to someone",
+    "get a quote",
+    "send me a quote",
+    "contact me"
+   ],
+   "answer": "Our team already has your number, and they'll call you shortly. Is there anything else I can help you with?"
+  },
+  {
+   "id": "contact",
+   "keywords": [
+    "phone",
+    "number",
+    "whatsapp",
+    "email",
+    "address",
+    "office",
+    "location",
+    "located",
+    "support",
+    "reach"
+   ],
+   "phrases": [
+    "contact you",
+    "how to contact",
+    "your number",
+    "your phone number",
+    "your email",
+    "where are you",
+    "your address",
+    "customer support",
+    "whatsapp number",
+    "contact number",
+    "phone number",
+    "contact details",
+    "mobile number",
+    "are you open",
+    "opening hours",
+    "working hours",
+    "office hours",
+    "timings",
+    "office time"
+   ],
+   "answer": "You can call or WhatsApp us on plus nine one, seven six seven six five, seven three four seven six, or email support at wowgoa dot in. Our office is on the Calangute - Baga main road in North Goa.",
+   "followUp": {
+    "ask": "Or shall I ask our team to call you?",
+    "topic": "demo"
+   }
+  }
+ ],
+ "navigation": [
+  {
+   "label": "the cabs page",
+   "names": [
+    "cabs",
+    "cab",
+    "taxi",
+    "taxis",
+    "airport cab",
+    "airport taxi"
+   ],
+   "action": {
+    "type": "page",
+    "to": "/cabs"
+   }
+  },
+  {
+   "label": "the bikes page",
+   "names": [
+    "bikes",
+    "bike",
+    "scooters",
+    "scooter",
+    "two wheeler"
+   ],
+   "action": {
+    "type": "page",
+    "to": "/bikes"
+   }
+  },
+  {
+   "label": "the cars page",
+   "names": [
+    "cars",
+    "car",
+    "self drive cars",
+    "luxury cars"
+   ],
+   "action": {
+    "type": "page",
+    "to": "/cars"
+   }
+  },
+  {
+   "label": "self-drive",
+   "names": [
+    "self drive",
+    "selfdrive",
+    "rentals",
+    "vehicle rental"
+   ],
+   "action": {
+    "type": "page",
+    "to": "/self-drive"
+   }
+  },
+  {
+   "label": "the hotels page",
+   "names": [
+    "hotels",
+    "hotel",
+    "stays",
+    "villas",
+    "resorts"
+   ],
+   "action": {
+    "type": "page",
+    "to": "/hotels"
+   }
+  },
+  {
+   "label": "activities",
+   "names": [
+    "activities",
+    "activity",
+    "water sports",
+    "sightseeing",
+    "things to do"
+   ],
+   "action": {
+    "type": "page",
+    "to": "/activities"
+   }
+  },
+  {
+   "label": "holiday packages",
+   "names": [
+    "packages",
+    "package",
+    "holiday packages",
+    "holidays"
+   ],
+   "action": {
+    "type": "page",
+    "to": "/packages"
+   }
+  },
+  {
+   "label": "Craft My Trip",
+   "names": [
+    "craft my trip",
+    "trip planner",
+    "custom trip",
+    "plan my trip"
+   ],
+   "action": {
+    "type": "page",
+    "to": "/craft"
+   }
+  },
+  {
+   "label": "the flights page",
+   "names": [
+    "flights",
+    "flight"
+   ],
+   "action": {
+    "type": "page",
+    "to": "/flights"
+   }
+  },
+  {
+   "label": "the tour guide page",
+   "names": [
+    "tour guide",
+    "tour guides",
+    "guide page",
+    "hire a guide"
+   ],
+   "action": {
+    "type": "page",
+    "to": "/hire-guide"
+   }
+  },
+  {
+   "label": "Stranger Trips",
+   "names": [
+    "stranger trips",
+    "stranger trip",
+    "group trips",
+    "tribe"
+   ],
+   "action": {
+    "type": "page",
+    "to": "/stranger-trips"
+   }
+  },
+  {
+   "label": "the visa page",
+   "names": [
+    "visa",
+    "visa page"
+   ],
+   "action": {
+    "type": "page",
+    "to": "/visa"
+   }
+  },
+  {
+   "label": "the B2B partner page",
+   "names": [
+    "b2b",
+    "b2b portal",
+    "partner portal"
+   ],
+   "action": {
+    "type": "page",
+    "to": "/b2b"
+   }
+  },
+  {
+   "label": "My Bookings",
+   "names": [
+    "my bookings",
+    "bookings",
+    "my trips"
+   ],
+   "action": {
+    "type": "page",
+    "to": "/customer"
+   }
+  },
+  {
+   "label": "the Explore page",
+   "names": [
+    "explore",
+    "explore page",
+    "destinations"
+   ],
+   "action": {
+    "type": "page",
+    "to": "/explore"
+   }
+  },
+  {
+   "label": "the website",
+   "names": [
+    "website",
+    "site",
+    "the site",
+    "home page",
+    "homepage",
+    "main site",
+    "wow goa website"
+   ],
+   "action": {
+    "type": "enter"
+   }
+  }
+ ],
+ "roles": {
+  "developer": {
+   "keywords": [
+    "hotel owner",
+    "vehicle owner",
+    "bike owner",
+    "car owner",
+    "cab driver",
+    "taxi driver",
+    "my hotel",
+    "my business",
+    "partner",
+    "vendor"
+   ],
+   "answer": "Wonderful! Hotel owners, vehicle owners, cab drivers and activity operators can partner with Wow Goa.",
+   "followUp": {
+    "ask": "Shall I ask our partner team to call you?",
+    "topic": "demo"
+   }
+  },
+  "buyer": {
+   "keywords": [
+    "planning a trip",
+    "planning a holiday",
+    "coming to goa",
+    "visiting goa",
+    "on holiday",
+    "on vacation",
+    "with my family",
+    "with friends",
+    "my honeymoon",
+    "traveller",
+    "traveler",
+    "tourist"
+   ],
+   "answer": "Lovely! I can help with cabs, bikes, cars, stays and activities for your Goa trip.",
+   "followUp": {
+    "ask": "Would you like our team to call you and help plan it?",
+    "topic": "demo"
+   }
+  },
+  "explorer": {
+   "keywords": [
+    "just looking",
+    "just browsing",
+    "browsing",
+    "exploring",
+    "curious",
+    "just checking",
+    "having a look",
+    "nothing specific",
+    "not sure yet"
+   ],
+   "answer": "That's perfectly fine, take your time. You can ask me anything about Goa travel.",
+   "followUp": {
+    "ask": "Is there anything I can help you find?"
+   }
+  }
+ },
+ "smallTalk": [
+  {
+   "id": "hello",
+   "phrases": [
+    "hi",
+    "hello",
+    "hey",
+    "hiya",
+    "good morning",
+    "good afternoon",
+    "good evening",
+    "namaste",
+    "hi hannah",
+    "hello hannah",
+    "hey there",
+    "greetings"
+   ],
+   "answers": [
+    "Hi there! Are you planning a trip to Goa, or are you a business looking to partner with us?",
+    "Hello! Great to have you here. Are you planning a Goa trip, or just looking around?"
+   ],
+   "askRole": true
+  },
+  {
+   "id": "how-are-you",
+   "phrases": [
+    "how are you",
+    "how are you doing",
+    "how is it going",
+    "hows it going",
+    "how do you do",
+    "how's your day",
+    "you good"
+   ],
+   "answers": [
+    "I'm doing very well, thank you! How can I help you today?"
+   ]
+  },
+  {
+   "id": "who-are-you",
+   "phrases": [
+    "who are you",
+    "what are you",
+    "what is your name",
+    "your name",
+    "introduce yourself"
+   ],
+   "answers": [
+    "I'm Hannah, Wow Goa's virtual concierge. I can help you with cabs, rentals, stays and activities in Goa. What would you like to know?"
+   ]
+  },
+  {
+   "id": "purpose",
+   "phrases": [
+    "why are you here",
+    "what are you here for",
+    "what is your job",
+    "what do you do here",
+    "what is your purpose",
+    "your purpose",
+    "what is your role",
+    "why should i talk to you"
+   ],
+   "answers": [
+    "I'm here to answer your questions about Wow Goa and help you find the right cab, rental, stay or activity. What would you like to know?"
+   ]
+  },
+  {
+   "id": "are-you-ai",
+   "phrases": [
+    "are you real",
+    "are you human",
+    "are you a robot",
+    "are you ai",
+    "are you a bot",
+    "are you a person",
+    "is this a real person",
+    "are you an ai",
+    "real person",
+    "a real human",
+    "a human",
+    "a robot",
+    "a bot",
+    "an ai",
+    "chatbot",
+    "chat bot",
+    "is this ai",
+    "is this a bot"
+   ],
+   "answers": [
+    "I'm an AI receptionist, but I'm here to help just the same. What would you like to know?"
+   ]
+  },
+  {
+   "id": "thanks",
+   "phrases": [
+    "thanks",
+    "thank you",
+    "thank you so much",
+    "thanks a lot",
+    "cheers",
+    "great thanks",
+    "that helps",
+    "helpful",
+    "awesome",
+    "perfect",
+    "great"
+   ],
+   "answers": [
+    "You're very welcome! Is there anything else I can help you with?"
+   ]
+  },
+  {
+   "id": "bye",
+   "phrases": [
+    "bye",
+    "goodbye",
+    "see you",
+    "see you later",
+    "that's all",
+    "thats all",
+    "nothing else",
+    "no thanks bye",
+    "i'm done",
+    "im done"
+   ],
+   "answers": [
+    "Thank you for visiting Wow Goa! Have a wonderful trip!"
+   ],
+   "action": {
+    "type": "none"
+   }
+  },
+  {
+   "id": "capabilities",
+   "phrases": [
+    "what can you do",
+    "how can you help",
+    "what can i ask",
+    "what can you help with",
+    "what do you know"
+   ],
+   "answers": [
+    "I can tell you about our cabs, bike and car rentals, hotels, activities, packages, tour guides, Stranger Trips and visas, open the right page for you, or ask our team to call you. Where shall we start?"
+   ]
+  }
+ ],
+ "replies": {
+  "offTopic": [
+   "That's a little outside what I can help with. I'm best with cabs, rentals, stays and activities in Goa. Would you like our team to call you?",
+   "I'm sorry, I can't help with that one. But I can help with your Goa trip. Would you like our team to call you?"
+  ],
+  "confused": [
+   "No problem, let me keep it simple. Wow Goa helps you book cabs, bikes, cars, stays and activities in Goa. Would you like our team to call you?"
+  ],
+  "unknownNexora": [
+   "I'm sorry, I don't have that detail here. Shall I ask our team to call you?",
+   "Good question! I don't have the answer here, but our team will. Shall I ask them to call you?"
+  ],
+  "notUnderstood": [
+   "Sorry, I didn't quite catch that. Could you say it another way?"
+  ],
+  "yes": "Of course.",
+  "noThanks": [
+   "No problem at all. What would you like to know instead?"
+  ],
+  "navigate": {
+   "phase": "Of course, taking you to {label} now.",
+   "panel": "Of course, opening {label} for you.",
+   "page": "Of course, opening {label} for you now.",
+   "enter": "Of course, taking you back to the website now."
+  },
+  "micBlocked": "It looks like the microphone is blocked. That's okay, you can type your question below instead.",
+  "voiceUnavailable": "Your browser can't play my voice, so I'll reply in text.",
+  "moreAsk": "Would you like to hear more?",
+  "yesNothing": "Great! I can tell you about cabs, rentals, stays or activities, or ask our team to call you. Which would you like?",
+  "languageUnknown": "Sorry, I can only chat in English for now. Could you write it in English?",
+  "langSwitched": "Of course. How can I help you?"
+ },
+ "domainWords": [
+  "goa",
+  "wowgoa",
+  "wow",
+  "cab",
+  "cabs",
+  "taxi",
+  "airport",
+  "mopa",
+  "dabolim",
+  "bike",
+  "bikes",
+  "scooter",
+  "car",
+  "cars",
+  "rental",
+  "rent",
+  "hire",
+  "self",
+  "drive",
+  "hotel",
+  "hotels",
+  "stay",
+  "villa",
+  "resort",
+  "room",
+  "activity",
+  "activities",
+  "water",
+  "sports",
+  "scuba",
+  "cruise",
+  "sightseeing",
+  "beach",
+  "beaches",
+  "package",
+  "packages",
+  "holiday",
+  "honeymoon",
+  "trip",
+  "tour",
+  "flight",
+  "flights",
+  "booking",
+  "book",
+  "price",
+  "cost",
+  "refund",
+  "cancel",
+  "payment",
+  "licence",
+  "license",
+  "fuel",
+  "deposit",
+  "pickup",
+  "drop",
+  "delivery",
+  "partner",
+  "vendor"
+ ],
+ "onboarding": {
+  "_note": "Only used if she is ever opened as a first-visit welcome page; on wowgoa.in she opens from a button.",
+  "askNameAgain": "Sorry, I didn't catch your name. Could you type just your first name?",
+  "nameSkipped": "No problem at all! Are you planning a trip to Goa, or are you a business looking to partner with us?",
+  "niceToMeet": "{name}, lovely to meet you! Are you planning a trip to Goa, or are you a business looking to partner with us?",
+  "askCompany": "Wonderful! Which company are you with, and what's your role there?",
+  "companyThanks": "{name}, thank you! Shall I ask our partner team to call you?",
+  "buyerTour": "Wonderful! Shall I open the self-drive page for you?",
+  "explorerTour": "That's perfectly fine, take your time. Would you like our team to call you?",
+  "tourDeclined": "No problem. You can ask me anything, or explore at your own pace."
+ },
+ "tour": {
+  "_note": "No guided tour on wowgoa.in: when she offers help and the visitor says yes, she asks for their phone number instead.",
+  "steps": [],
+  "finish": "{name}, is there anything else I can help you with?",
+  "stopped": "No problem. You can ask me anything, or explore at your own pace.",
+  "howTo": "Just scroll to move through the page."
+ },
+ "lead": {
+  "_note": "Phone must be a 10-digit Indian mobile or a number with country code; email must be valid. Saved as a lead in Admin (source: AI Planner).",
+  "start": "Thank you! What's the best phone number to reach you?",
+  "startNoName": "I'd be happy to help! May I have your name first?",
+  "askPhone": "Thank you! What's the best phone number to reach you?",
+  "badPhone": "Hmm, that number doesn't look right. Could you type it again, with ten digits?",
+  "askEmail": "Thank you. And your email address?",
+  "badEmail": "That email doesn't look quite right. Could you type it again?",
+  "done": "{name}, thank you! I've passed your details to our team, and they'll call you shortly.",
+  "already": "Our team already has your number, and they'll call you shortly. Is there anything else I can help you with?",
+  "declined": "No problem. You can ask me anything, or explore at your own pace."
+ },
+ "languages": {
+  "_note": "English only for now.",
+  "list": [
+   {
+    "code": "en",
+    "label": "English",
+    "ready": true
+   }
+  ]
+ },
+ "services": {
+  "_note": "Used by backend/hannah.php with the live listings: for each service the visitor asks about, the AI gets its current items and prices from the database (backend/hannah_catalogue.php) plus the how and prices written here. cabs.prices are copied from DEFAULT_TOURIST_VEHICLES in frontend/src/pages/customer/CustomerCabsPage.jsx: update them here if those fares change.",
+  "cabs": {
+   "title": "Cabs and airport taxis",
+   "words": [
+    "cab",
+    "taxi",
+    "airport",
+    "transfer",
+    "pickup",
+    "drop",
+    "chauffeur",
+    "driver",
+    "fare",
+    "innova",
+    "tempo traveller",
+    "coach",
+    "mopa",
+    "dabolim"
+   ],
+   "prices": [
+    "Normal Hatchback (4 seats, 2 bags, WagonR, Swift or Tiago): base fare ₹280 plus ₹20 per km",
+    "Prime Sedan (4 seats, 3 bags, Dzire or Etios): base fare ₹350 plus ₹24 per km",
+    "Executive SUV (6 seats, 4 bags, Innova Crysta or Ertiga): base fare ₹550 plus ₹34 per km",
+    "VIP Luxury Chauffeur (4 seats, Mercedes E-Class, BMW 5 Series or Fortuner): base fare ₹1,800 plus ₹85 per km",
+    "Tourist Maxi Coach (13 seats, Urbania or Tempo Traveller): base fare ₹2,200 plus ₹65 per km"
+   ],
+   "note": "Fare = base fare + rate per km for the route. Optional extras: luggage carrier ₹150, child safety seat ₹200. Fixed, transparent pricing: tolls and taxes are included in the fare shown before booking, no hidden charges.",
+   "how": "Open the Cabs page, choose the pickup and drop (airport, beach, hotel or station) and the number of passengers, pick a vehicle type and any extras, and book. You see the exact fare for your route before you confirm. A verified driver accepts the ride, and you share your start OTP with the driver to begin the trip."
+  },
+  "cars": {
+   "how": "Open the Cars or Self-Drive page, choose pickup and return dates and the pickup point, pick a car and tap Book Now, then enter your details and pay securely online. The car can be delivered to Mopa or Dabolim airport, your hotel or villa, or picked up from the hub. Bring your driving licence; the refundable security deposit is collected at handover and refunded after the return check."
+  },
+  "bikes": {
+   "how": "Open the Bikes page, choose pickup and return dates, pick a bike or scooter and tap Book Now, then enter your details and pay securely online. Bring your driving licence; helmets are included and the refundable security deposit is collected at handover and refunded after the return check."
+  },
+  "hotels": {
+   "how": "Open the Hotels page, choose your dates and guests, pick a hotel and room, and pay securely online. The price shown is per night; the total for your dates appears before you pay."
+  },
+  "packages": {
+   "how": "Open a package to see the day-wise plan and what is included, customise it if you like (hotel, vehicle, add-ons), choose travellers, then pay in full or pay the advance shown to hold your booking and the balance later."
+  },
+  "activities": {
+   "how": "Open the Activities page, pick an activity, choose the date and number of guests, and pay online. The price is per person, so the total is the price times the number of guests."
+  },
+  "trips": {
+   "how": "Open Stranger Trips, choose a departure, the number of travellers and a room type (a private room, or a shared room with one traveller of the same gender), then pay. Your seat is confirmed once Wow Goa verifies the payment. Prices include taxes."
+  },
+  "guides": {
+   "title": "Tour guides",
+   "how": "Open Hire a Tour Guide, choose the area, language, date, start time and hours, or let Wow Goa choose a guide for you. You see the guide and the price before you pay, you pay only after the guide accepts, and you can still cancel. Guides are optional, booked separately and paid directly to the guide."
+  },
+  "destinations": {
+   "how": "Open the Explore page to see a destination, and our team can plan a trip there for you: ask for a call back or use Craft My Trip."
+  },
+  "visa": {
+   "title": "Indian tourist visa help",
+   "words": [
+    "visa",
+    "passport",
+    "evisa"
+   ],
+   "how": "Open the visa page, choose the visa type (30-day double entry, 1-year multiple entry or 5-year multiple entry), fill in your passport and travel details, upload a passport copy and photo, and submit. Our team contacts you about the application."
+  },
+  "flights": {
+   "title": "Flights",
+   "words": [
+    "flight",
+    "flights",
+    "fly",
+    "airline",
+    "ticket"
+   ],
+   "how": "Open the Flights page, search your route and dates, choose a flight and book it online."
+  },
+  "craft": {
+   "title": "Craft My Trip",
+   "words": [
+    "craft",
+    "custom trip",
+    "own trip",
+    "design my trip",
+    "plan my trip",
+    "customise",
+    "customize"
+   ],
+   "how": "Open Craft My Trip, tell us your dates, travellers, budget and what you want to do, and our team puts together a trip just for you."
+  }
+ }
+}

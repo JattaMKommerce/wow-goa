@@ -114,6 +114,7 @@ foreach ($columnsToAdd as $col => $def) {
 echo "   [DONE] bookings table columns verified.\n\n";
 
 // 4. Seed Verified Drivers
+// Phase 0: demo drivers are created WITHOUT a password (no login) — set one with the password reset flow if needed.
 echo "4. Seeding verified drivers...\n";
 $driverSeeds = [
     [
@@ -121,7 +122,6 @@ $driverSeeds = [
         'name' => 'Suresh Naik',
         'phone' => '+91 98221 44510',
         'email' => 'suresh.chauffeur@wowgoa.com',
-        'plain_password' => '1234',
         'status' => 'Active',
         'experience_years' => '8 Years VIP & Airport Chauffeur',
         'vehicle_details' => 'Toyota Innova Crysta (GA-03-Z-8899)',
@@ -132,7 +132,6 @@ $driverSeeds = [
         'name' => 'Ramesh V. Gaonkar',
         'phone' => '+91 98225 66778',
         'email' => 'ramesh.driver@wowgoa.com',
-        'plain_password' => '1234',
         'status' => 'Active',
         'experience_years' => '5 Years Coastal & Sightseeing',
         'vehicle_details' => 'Maruti Suzuki Ertiga (GA-01-C-4521)',
@@ -143,7 +142,6 @@ $driverSeeds = [
         'name' => 'Anil D’Souza',
         'phone' => '+91 98901 22334',
         'email' => 'anil.dsouza@wowgoa.com',
-        'plain_password' => '1234',
         'status' => 'Active',
         'experience_years' => '10 Years South Goa Luxury',
         'vehicle_details' => 'Hyundai Aura / Sedan (GA-02-B-9988)',
@@ -160,12 +158,13 @@ foreach ($driverSeeds as $d) {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
         ");
         $ins->execute([
-            $d['id'], $d['name'], $d['phone'], $d['email'], $d['plain_password'],
+            $d['id'], $d['name'], $d['phone'], $d['email'], null, // Phase 0: no shared demo password
             $d['status'], $d['experience_years'], $d['vehicle_details'], $d['license_number']
         ]);
         echo "   Seeded driver: {$d['name']} ({$d['id']})\n";
     } else {
-        $upd = $pdo->prepare("UPDATE drivers SET status = 'Active', plain_password = '1234' WHERE id = ?");
+        // Phase 0: re-running the migration no longer re-activates the demo drivers or resets a password.
+        $upd = $pdo->prepare("UPDATE drivers SET updated_at = updated_at WHERE id = ?");
         $upd->execute([$d['id']]);
         echo "   Updated driver: {$d['name']}\n";
     }

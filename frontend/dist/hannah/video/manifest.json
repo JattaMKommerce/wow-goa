@@ -1,0 +1,27 @@
+{
+    "idle":  "idle.mp4",
+    "poster":  "poster.jpg",
+    "clips":  {
+                  "Welcome back! It\u0027s lovely to see you again. How can I help you today?":  "c084.mp4",
+                  "I\u0027m doing very well, thank you! How can I help you today?":  "c135.mp4",
+                  "I\u0027m an AI receptionist, but I\u0027m here to help just the same. What would you like to know?":  "c139.mp4",
+                  "You\u0027re very welcome! Is there anything else I can help you with?":  "c034.mp4",
+                  "I\u0027m sorry, I don\u0027t have that detail here. Our team can answer it on a demo. Shall I open the demo form?":  "c147.mp4",
+                  "Good question! I don\u0027t have the answer here, but the team will on a demo. Shall I open the demo form?":  "c148.mp4",
+                  "Sorry, I didn\u0027t quite catch that. Could you say it another way?":  "c149.mp4",
+                  "No problem at all. What would you like to know instead?":  "c048.mp4",
+                  "Of course, opening the demo form for you.":  "c159.mp4",
+                  "Sorry, I didn\u0027t catch your name. Could you type just your first name?":  "c161.mp4",
+                  "Wonderful! Which company are you with, and what\u0027s your role there?":  "c164.mp4",
+                  "That\u0027s perfectly fine, take your time. Shall I give you a quick guided tour?":  "c167.mp4",
+                  "No problem. You can ask me anything, or explore at your own pace.":  "c168.mp4",
+                  "Thank you! What\u0027s the best phone number to reach you?":  "c179.mp4",
+                  "Hmm, that number doesn\u0027t look right. Could you type it again, with ten digits?":  "c180.mp4",
+                  "Thank you. And your email address?":  "c181.mp4",
+                  "That email doesn\u0027t look quite right. Could you type it again?":  "c182.mp4",
+                  "No problem at all. The Book a Demo button is at the top, whenever you\u0027re ready.":  "c184.mp4"
+              },
+    "names":  {
+
+              }
+}

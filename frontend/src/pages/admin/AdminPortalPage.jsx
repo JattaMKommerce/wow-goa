@@ -12,10 +12,12 @@ import AdminB2BPortal from './b2b/AdminB2BPortal';
 import VisaApplicationsManager from '../../components/superadmin/VisaApplicationsManager';
 import TaxiOperationsHub from '../taxi/TaxiOperationsHub';
 import HotelDestinationsManagement from '../../components/admin/HotelDestinationsManagement';
+import TwoStepLoginPanel from '../../components/security/TwoStepLoginPanel';
 
 import AdminCMS from './AdminCMS';
 import AdminCustomerManagement from './AdminCustomerManagement';
 import AdminBookingManagement from './AdminBookingManagement';
+import OnlineBookingsView from '../sales/OnlineBookingsView';
 import AdminStorefrontLeadsTab from './AdminStorefrontLeadsTab';
 import AdminActivitiesManagement from './AdminActivitiesManagement';
 import GuideManagementHub from '../../components/guides/GuideManagementHub';
@@ -95,6 +97,7 @@ const SIDEBAR_GROUPS = [
     label: 'Customers',
     items: [
       { id: 'bookings', label: 'Booking Management', icon: <Calendar size={15} /> },
+      { id: 'online_bookings', label: 'Online Bookings', icon: <Globe size={15} />, staffOnly: true },
       { id: 'storefront_leads', label: 'Storefront Visitor Leads', icon: <Compass size={15} /> },
       { id: 'reviews', label: 'Customer Reviews', icon: <Star size={15} /> },
       { id: 'lead_management', label: 'Lead Management (AI)', icon: <Users size={15} /> },
@@ -118,6 +121,7 @@ const SIDEBAR_GROUPS = [
       { id: 'platform_settings', label: 'Platform Settings', icon: <Settings size={15} /> },
       { id: 'hotel_booking_settings', label: 'Hotel Booking Settings', icon: <Hotel size={15} /> },
       { id: 'payment_settings', label: 'Payment Gateways', icon: <CreditCard size={15} /> },
+      { id: 'two_step_login', label: 'Two-Step Login', icon: <Shield size={15} /> },
     ]
   },
   {
@@ -832,6 +836,10 @@ export default function AdminPortalPage({
         return <AdminCustomerManagement usersList={liveUsers} bookings={liveBookings} currentUser={currentUser} onRefresh={loadAllAdminData} />;
       case 'add_users':
         return <AdminCustomerManagement usersList={liveUsers} bookings={liveBookings} initialOpenAddUser={true} currentUser={currentUser} onRefresh={loadAllAdminData} />;
+      case 'online_bookings':
+        // Admin / Super Admin (the server refuses sub-admins); full info, supplier cost and vendor status per booking
+        if (currentUser?.role === 'subadmin' || currentUser?.role === 'sub_admin') return <div className="p-4 text-muted">Online bookings are managed by Admin and Super Admin.</div>;
+        return <div className="p-4"><OnlineBookingsView title="Online bookings" /></div>;
       case 'bookings':
         return (
           <AdminBookingManagement
@@ -910,6 +918,8 @@ export default function AdminPortalPage({
         return <div className="p-4"><div className="rounded-3 shadow-sm border" style={{ background: '#fff' }}><AdminMarkupPanel markups={markups} onSaveMarkup={onSaveMarkup} vendors={liveVendors} bookings={liveBookings} flights={flights} hotels={hotels} cars={cars} bikes={bikes} packages={allPackages} /></div></div>;
       case 'platform_settings':
         return <AdminPlatformSettings currentUser={currentUser} />;
+      case 'two_step_login':
+        return <TwoStepLoginPanel />;
       case 'hotel_booking_settings':
         return (
           <div className="p-4" style={{ minHeight: '100%' }}>

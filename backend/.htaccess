@@ -1,8 +1,9 @@
 # =============================================================================
 # WOW GOA backend - public web access rules
 #
-# Only 4 files in this folder are meant to be opened by URL:
+# Only 5 files in this folder are meant to be opened by URL:
 #   api.php              - all website / app / portal traffic (incl. payments)
+#   hannah.php           - Hannah (video receptionist) AI answers; same-site POST only, rate limited
 #   deploy_receiver.php  - receives GitHub Actions deployments
 #   cron_birthday.php    - daily birthday job (CLI or cron URL)
 #   cron_wallet.php      - daily cashback-wallet expiry job (CLI or cron URL)
@@ -26,8 +27,8 @@
   </IfModule>
 </FilesMatch>
 
-# --- 2. ...then re-allow only the 4 real entry points ---
-<FilesMatch "^(api|deploy_receiver|cron_birthday|cron_wallet)\.php$">
+# --- 2. ...then re-allow only the 5 real entry points ---
+<FilesMatch "^(api|hannah|deploy_receiver|cron_birthday|cron_wallet)\.php$">
   <IfModule mod_authz_core.c>
     Require all granted
   </IfModule>

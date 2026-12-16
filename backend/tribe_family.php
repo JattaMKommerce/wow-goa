@@ -543,6 +543,64 @@ function tribeBookingOut(PDO $pdo, array $b, bool $forStaff): array {
     return $out;
 }
 
+/** First name only, for the public seat map (never the surname, phone or email). */
+function tribeSeatFirstName(string $name): string {
+    $parts = preg_split('/\s+/u', trim($name)) ?: [];
+    $first = '';
+    foreach ($parts as $w) {
+        $w = trim($w, ". \t");
+        if ($w === '' || in_array(mb_strtolower($w), ['mr', 'mrs', 'ms', 'miss', 'dr', 'shri', 'smt'], true)) continue;
+        $first = $w;
+        break;
+    }
+    if ($first === '') return '';
+    $first = mb_substr($first, 0, 16);
+    return mb_strtoupper(mb_substr($first, 0, 1)) . mb_strtolower(mb_substr($first, 1));
+}
+
+/**
+ * Public "bus" seat map: one entry per seat, given in booking order (seat 1 = first booking).
+ *   BOOKED   - paid and confirmed: first name + city
+ *   RESERVED - booked but payment not confirmed yet: no name
+ *   FREE     - can be booked now
+ *   CLOSED   - within the group size but cannot be sold now (not enough rooms held, or bookings closed)
+ */
+function tribeSeatMapOut(PDO $pdo, array $dep, int $seatsLeft): array {
+    $total = $dep['max_travellers'] !== null && $dep['max_travellers'] !== '' ? (int)$dep['max_travellers'] : 0;
+    $in = implode(',', array_fill(0, count(TRIBE_ACTIVE_BOOKING_STATUSES), '?'));
+    $st = $pdo->prepare("SELECT status, lead_name, city, adults, children, infants, travellers_json FROM tribe_bookings WHERE departure_id = ? AND status IN ($in) ORDER BY created_at ASC, id ASC");
+    $st->execute(array_merge([$dep['id']], TRIBE_ACTIVE_BOOKING_STATUSES));
+    $seats = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $b) {
+        $count = (int)$b['adults'] + (int)$b['children'] + (int)$b['infants'];
+        $trav = json_decode((string)($b['travellers_json'] ?? ''), true) ?: [];
+        $names = is_array($trav['names'] ?? null) ? array_values($trav['names']) : [];
+        $city = mb_convert_case(tribeText((string)($b['city'] ?: ($trav['city'] ?? '')), 40), MB_CASE_TITLE, 'UTF-8');
+        for ($i = 0; $i < $count; $i++) {
+            if ($b['status'] === 'CONFIRMED') {
+                $first = tribeSeatFirstName((string)($names[$i] ?? ($i === 0 ? $b['lead_name'] : '')));
+                $seats[] = ['state' => 'BOOKED', 'name' => $first !== '' ? $first : 'Traveller', 'city' => $city];
+            } else {
+                $seats[] = ['state' => 'RESERVED'];
+            }
+        }
+    }
+    $taken = count($seats);
+    $total = max($total, $taken);
+    $free = max(0, min($seatsLeft, $total - $taken));
+    for ($i = 0; $i < $free; $i++) $seats[] = ['state' => 'FREE'];
+    while (count($seats) < $total) $seats[] = ['state' => 'CLOSED'];
+    foreach ($seats as $n => &$s) $s = ['no' => $n + 1] + $s;
+    unset($s);
+    return [
+        'total' => $total,
+        'booked' => count(array_filter($seats, fn($s) => $s['state'] === 'BOOKED')),
+        'reserved' => count(array_filter($seats, fn($s) => $s['state'] === 'RESERVED')),
+        'free' => $free,
+        'seats' => $seats,
+    ];
+}
+
 function tribePublicDepartureOut(PDO $pdo, array $dep): array {
     $hotel = tribeLoadHotel($pdo, $dep['hotel_id']);
     $blocks = tribeBlocksFor($pdo, $dep['id']);
@@ -573,6 +631,7 @@ function tribePublicDepartureOut(PDO $pdo, array $dep): array {
     $roomTypes = [];
     foreach ($stranger['options'] as $o) $roomTypes[$o['label']] = true;
     $cap = !empty($dep['captain_id']) ? tribeLoadCaptain($pdo, (string)$dep['captain_id']) : null;
+    $seatsLeft = tribeSeatsLeft($pdo, $dep, $blocks);
     return [
         'id' => $dep['id'], 'code' => $dep['code'], 'slug' => $dep['slug'] ?? null,
         'title' => $dep['title'], 'description' => $dep['description'] ?? '', 'image_url' => $dep['image_url'] ?? '',
@@ -591,7 +650,9 @@ function tribePublicDepartureOut(PDO $pdo, array $dep): array {
         'from_price' => $stranger['options'] ? min(array_column($stranger['options'], 'price')) : null, // cheapest seat (usually shared)
         'private_from_price' => ($pr = array_filter($stranger['options'], fn($o) => $o['room_option'] === 'PRIVATE')) ? min(array_column($pr, 'price')) : null,
         'group_size_max' => $dep['max_travellers'] !== null && $dep['max_travellers'] !== '' ? (int)$dep['max_travellers'] : null,
-        'seats_left' => tribeSeatsLeft($pdo, $dep, $blocks),
+        'seats_left' => $seatsLeft,
+        // bus seat map: first name + city of confirmed travellers only (no surname, phone or email)
+        'seat_map' => tribeSeatMapOut($pdo, $dep, $stranger['enabled'] ? $seatsLeft : 0),
         'room_types' => array_keys($roomTypes),
         'bookable' => $stranger['enabled'], 'not_bookable_reason' => $stranger['reason'],
         'hold_hours' => TRIBE_HOLD_HOURS,
@@ -860,7 +921,7 @@ function tribeFamilyPublicAction(PDO $pdo, string $action, array $p): void {
             $out = [];
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $d) {
                 $o = tribePublicDepartureOut($pdo, $d);
-                unset($o['rooms']);
+                unset($o['rooms'], $o['seat_map']); // names are shown on the trip page only
                 $o['content'] = ['gallery' => array_slice($o['content']['gallery'], 0, 1), 'highlights' => array_slice($o['content']['highlights'], 0, 3)]; // list cards only need the cover
                 $out[] = $o;
             }

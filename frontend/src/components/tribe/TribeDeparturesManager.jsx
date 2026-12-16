@@ -45,7 +45,10 @@ const HISTORY_LABELS = {
   ROOM_NO_SET: 'Room number set',
   CANCELLED: 'Booking cancelled',
   HOLD_EXPIRED: 'Hold expired (unpaid)',
+  SEATS_INCREASED: 'Seats increased',
 };
+
+const MAX_SEATS = 50; // same limit as the server (TRIBE_MAX_SEATS)
 
 const FIELD_LABELS = {
   title: 'title', description: 'description', image_url: 'image', package_id: 'linked package', hotel_id: 'hotel', captain_id: 'trip captain',
@@ -88,6 +91,205 @@ function Notice({ kind = 'info', children }) {
   return (
     <div className="rounded-3 small mb-3" style={{ background: tone.bg, color: tone.fg, border: `1px solid ${tone.bd}`, padding: '10px 14px' }}>
       {children}
+    </div>
+  );
+}
+
+/** People one room of this type takes when travellers share (pairs only), as the server counts it. */
+const roomShare = (rt) => rt.block?.share_size || Math.max(1, Math.min(2, rt.max_adults || 2));
+
+/**
+ * Seats and hotel rooms in one box. Shown when:
+ *   - the trip is full: "Trip full" + "Increase seats" (up to 50), with rooms for the new travellers;
+ *   - some seats cannot be sold because the held rooms are short (grey "Not available" seats on the
+ *     trip page, e.g. travellers took private rooms): "Add rooms".
+ * Seats and rooms are saved together by the server, or not at all.
+ */
+function IncreaseSeats({ dep, taken, seatsLeft, onDone }) {
+  const max = dep.max_travellers;
+  const full = !!max && taken >= max;
+  const needRooms = !!max && !full && seatsLeft !== null && seatsLeft !== undefined ? Math.max(0, max - taken - seatsLeft) : 0;
+  const [open, setOpen] = useState(false);
+  const [seats, setSeats] = useState('');
+  const [detail, setDetail] = useState(null);
+  const [adds, setAdds] = useState({}); // room_type_id -> rooms to add
+  const [prices, setPrices] = useState({}); // room_type_id -> room price (only for types without one)
+  const [touched, setTouched] = useState(false); // admin changed the rooms: stop auto-suggesting
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const hidden = !max || (!full && needRooms < 1) || dep.status === 'CANCELLED' || dep.has_started;
+  const canGrow = max < MAX_SEATS;
+  const seatCap = Math.max(MAX_SEATS, max || 0);
+  const stop = (e) => e.stopPropagation(); // the list row opens the departure on click
+
+  const types = (detail?.room_types || []).filter((rt) => rt.room_type_active || rt.held_by_this_departure > 0).map((rt) => ({
+    ...rt,
+    share: roomShare(rt),
+    canAdd: Math.max(0, (rt.max_holdable ?? 0) - rt.held_by_this_departure),
+    placesLeft: rt.block && rt.block.status === 'ACTIVE' ? rt.block.places_left : 0,
+  }));
+  const seatsTaken = detail ? detail.seats_taken : taken;
+  const placesLeft = types.reduce((s, rt) => s + rt.placesLeft, 0);
+  const n = Number(seats);
+  const bedsAdded = types.reduce((s, rt) => s + (Number(adds[rt.room_type_id]) || 0) * rt.share, 0);
+  const seatsValid = Number.isInteger(n) && n >= max && (n === max || n <= MAX_SEATS);
+  const seatsOk = seatsValid && (n > max || bedsAdded > 0); // same seats is fine when rooms are added
+  const bedsNeeded = seatsValid ? Math.max(0, n - seatsTaken - placesLeft) : 0;
+  const short = Math.max(0, bedsNeeded - bedsAdded);
+
+  // Suggest rooms for the missing beds, filling the room types in order
+  const suggest = (needed, list) => {
+    const out = {};
+    let left = needed;
+    for (const rt of list) {
+      if (left <= 0) break;
+      const k = Math.min(rt.canAdd, Math.ceil(left / rt.share));
+      if (k > 0) { out[rt.room_type_id] = k; left -= k * rt.share; }
+    }
+    return out;
+  };
+
+  const start = async (e) => {
+    stop(e);
+    const first = full ? Math.min(MAX_SEATS, max + 10) : max; // "Add rooms": keep the seats, fill the grey ones
+    setSeats(String(first)); setError(''); setAdds({}); setPrices({}); setTouched(false); setDetail(null);
+    setOpen(true); setLoading(true);
+    const res = await api.tribeAdminGetDeparture(dep.id);
+    setLoading(false);
+    if (!res.success) { setError(res.error || 'Could not load the hotel rooms.'); return; }
+    setDetail(res);
+  };
+  // keep the suggestion in step with the seat number until the admin edits the rooms
+  useEffect(() => {
+    if (!open || !detail || touched) return;
+    setAdds(suggest(bedsNeeded, types));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, detail, seats, touched]);
+
+  const close = (e) => { if (e) stop(e); if (!busy) setOpen(false); };
+  const save = async (e) => {
+    stop(e);
+    if (!seatsOk) { setError(seatsValid ? 'Add at least one room, or more seats.' : `Enter a number of seats from ${max} to ${seatCap}.`); return; }
+    const rooms = types.filter((rt) => Number(adds[rt.room_type_id]) > 0).map((rt) => ({
+      room_type_id: rt.room_type_id,
+      add: Number(adds[rt.room_type_id]),
+      ...(rt.block?.room_price ? {} : { room_price: prices[rt.room_type_id] ?? '' }),
+    }));
+    const noPrice = rooms.find((r) => 'room_price' in r && !(Number(r.room_price) > 0));
+    if (noPrice) { setError(`Enter the room price for ${types.find((t) => t.room_type_id === noPrice.room_type_id)?.room_type_name || 'the new room type'}.`); return; }
+    setBusy(true); setError('');
+    const res = await api.tribeAdminIncreaseSeats(dep.id, n, rooms);
+    setBusy(false);
+    if (!res.success) { setError(res.error || 'Could not save.'); return; }
+    setOpen(false);
+    onDone(res);
+  };
+
+  if (hidden) return null;
+  return (
+    <div className="mt-1" onClick={stop} data-testid={`seats-full-${dep.code}`}>
+      {full ? (
+        <span className="badge rounded-pill" style={{ background: '#FEE2E2', color: '#B91C1C' }}>Trip full · {taken}/{max}</span>
+      ) : (
+        <span className="badge rounded-pill" style={{ background: '#FEF3C7', color: '#B45309' }} title="The rooms held do not have beds for every seat, so these seats show as Not available on the trip page">
+          {needRooms} seat{needRooms === 1 ? '' : 's'} need rooms
+        </span>
+      )}
+      {full && !canGrow ? (
+        <div className="text-muted" style={{ fontSize: '11.5px' }}>Maximum {MAX_SEATS} seats reached.</div>
+      ) : (
+        <button type="button" className={`btn btn-sm ${full ? 'btn-outline-danger' : 'btn-outline-warning text-dark'} d-inline-flex align-items-center ms-1 py-0 px-2`} style={{ gap: 4, fontSize: '12px' }} onClick={start}>
+          <Plus size={13} /> {full ? 'Increase seats' : 'Add rooms'}
+        </button>
+      )}
+
+      {open && (
+        <div
+          role="dialog" aria-modal="true" aria-label="Increase seats and hotel rooms"
+          onClick={close}
+          style={{ position: 'fixed', inset: 0, zIndex: 1080, background: 'rgba(15, 23, 42, 0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, cursor: 'default' }}
+        >
+          <div className="bg-white rounded-4 shadow-lg" onClick={stop} style={{ width: '100%', maxWidth: 620, maxHeight: 'calc(100vh - 32px)', overflowY: 'auto', padding: '22px 24px' }}>
+            <div className="d-flex align-items-start justify-content-between mb-2" style={{ gap: 12 }}>
+              <div>
+                <h5 className="fw-bold mb-1">{full ? 'Increase seats' : 'Add rooms for the grey seats'}</h5>
+                <div className="text-muted small">{dep.title} · {dep.code} · {seatsTaken} of {max} seats booked</div>
+                {!full && (
+                  <div className="small mt-1" style={{ color: '#92400E' }}>
+                    {needRooms} seat{needRooms === 1 ? '' : 's'} show{needRooms === 1 ? 's' : ''} as "Not available" on the trip page because the rooms held have no free beds for {needRooms === 1 ? 'it' : 'them'}.
+                    Travellers who book a private room use a whole room.
+                  </div>
+                )}
+              </div>
+              <button type="button" className="btn btn-sm btn-light rounded-circle" onClick={close} aria-label="Close"><X size={16} /></button>
+            </div>
+
+            <div className="mb-3">
+              <label className="form-label small fw-semibold" htmlFor={`inc-seats-${dep.id}`}>{full ? `New number of seats (up to ${MAX_SEATS})` : `Number of seats (keep ${max}, or raise up to ${seatCap})`}</label>
+              <input id={`inc-seats-${dep.id}`} type="number" min={max} max={seatCap} step="1" className="form-control" style={{ maxWidth: 160 }} value={seats} onChange={(e) => setSeats(e.target.value)} autoFocus />
+            </div>
+
+            <div className="fw-semibold small mb-1 d-flex align-items-center" style={{ gap: 6 }}><BedDouble size={15} /> Hotel rooms</div>
+            {loading ? <div className="text-muted small py-3">Loading the hotel's rooms…</div> : !detail ? null : (
+              <>
+                <div className="text-muted mb-2" style={{ fontSize: '12.5px' }}>
+                  {detail.hotel?.name || dep.hotel_name}: free beds left in the rooms already held: <strong>{placesLeft}</strong>.
+                  {seatsValid && <> For {n} seats you need beds for <strong>{bedsNeeded}</strong> more {bedsNeeded === 1 ? 'person' : 'people'}.</>}
+                  {' '}A room takes 2 people when they share, 1 when private.
+                </div>
+                {types.length === 0 ? <Notice kind="warn">This hotel has no active room types to hold.</Notice> : (
+                  <div className="border rounded-3 mb-2">
+                    {types.map((rt, i) => {
+                      const needPrice = !rt.block?.room_price;
+                      return (
+                        <div key={rt.room_type_id} className={`d-flex flex-wrap align-items-center ${i ? 'border-top' : ''}`} style={{ gap: 10, padding: '10px 12px' }}>
+                          <div style={{ flex: '1 1 200px', minWidth: 0 }}>
+                            <div className="fw-semibold small">{rt.room_type_name}</div>
+                            <div className="text-muted" style={{ fontSize: '11.5px' }}>
+                              Held now: {rt.held_by_this_departure} · can add up to {rt.canAdd}
+                              {rt.block?.room_price ? ` · room price ${inr(rt.block.room_price)} for the stay` : ''}
+                            </div>
+                          </div>
+                          <div>
+                            <label className="form-label mb-0" style={{ fontSize: '11px' }} htmlFor={`inc-add-${rt.room_type_id}`}>Add rooms</label>
+                            <input
+                              id={`inc-add-${rt.room_type_id}`} type="number" min="0" max={rt.canAdd} step="1" className="form-control form-control-sm" style={{ width: 90 }}
+                              disabled={rt.canAdd < 1} value={adds[rt.room_type_id] ?? ''} placeholder="0"
+                              onChange={(e) => { setTouched(true); setAdds((a) => ({ ...a, [rt.room_type_id]: e.target.value })); }}
+                            />
+                          </div>
+                          {needPrice && Number(adds[rt.room_type_id]) > 0 && (
+                            <div>
+                              <label className="form-label mb-0" style={{ fontSize: '11px' }} htmlFor={`inc-price-${rt.room_type_id}`}>Room price for the stay (₹)</label>
+                              <input
+                                id={`inc-price-${rt.room_type_id}`} type="number" min="1" step="1" className="form-control form-control-sm" style={{ width: 140 }}
+                                value={prices[rt.room_type_id] ?? ''} placeholder="Final, incl. taxes"
+                                onChange={(e) => setPrices((p) => ({ ...p, [rt.room_type_id]: e.target.value }))}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {seatsValid && (short > 0 ? (
+                  <Notice kind="warn"><TriangleAlert size={14} className="me-1" />Still short of beds for {short} {short === 1 ? 'person' : 'people'}. Those seats will show as "Not available" until more rooms are held.</Notice>
+                ) : (
+                  <Notice kind="ok"><CheckCircle2 size={14} className="me-1" />Enough beds for {n} seats when travellers share.{bedsAdded > 0 ? ` Adding beds for ${bedsAdded}.` : ''}</Notice>
+                ))}
+              </>
+            )}
+
+            {error && <Notice kind="error">{error}</Notice>}
+            <div className="d-flex justify-content-end" style={{ gap: 8 }}>
+              <button type="button" className="btn btn-outline-secondary" disabled={busy} onClick={close}>Cancel</button>
+              <button type="button" className="btn btn-dark" disabled={busy || loading || !seatsOk} onClick={save}>{busy ? 'Saving…' : 'Save seats and rooms'}</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -257,7 +459,8 @@ function DepartureList({ onOpen, onNew }) {
                   <td data-testid={`list-bookings-${d.code}`}>
                     {(() => { const c = d.booking_counts || {}; return (
                       <>
-                        <div className="fw-semibold">{c.travellers || 0} traveller{c.travellers === 1 ? '' : 's'}</div>
+                        <div className="fw-semibold">{c.travellers || 0} traveller{c.travellers === 1 ? '' : 's'}{d.max_travellers ? ` / ${d.max_travellers} seats` : ''}</div>
+                        <IncreaseSeats dep={d} taken={c.travellers || 0} seatsLeft={d.seats_left} onDone={load} />
                         <div className="d-flex flex-wrap gap-1 mt-1">
                           {c.to_verify > 0 && <span className="badge rounded-pill" style={{ background: '#DBEAFE', color: '#1D4ED8' }}>{c.to_verify} to verify</span>}
                           {c.awaiting_payment > 0 && <span className="badge rounded-pill" style={{ background: '#FEF3C7', color: '#B45309' }}>{c.awaiting_payment} unpaid</span>}
@@ -523,8 +726,8 @@ function DepartureForm({ departure, options, hotelLocked, readOnly, onSaved }) {
             </div>
             <div className="col-md-4">
               <label className="form-label small fw-semibold" htmlFor="tribe-max">Maximum group size (seats)</label>
-              <input id="tribe-max" type="number" min="1" max="500" step="1" className="form-control" value={form.max_travellers} onChange={set('max_travellers')} placeholder="e.g. 12" />
-              <div className="form-text">Needed before publishing.</div>
+              <input id="tribe-max" type="number" min="1" max={MAX_SEATS} step="1" className="form-control" value={form.max_travellers} onChange={set('max_travellers')} placeholder="e.g. 12" />
+              <div className="form-text">Needed before publishing. Up to {MAX_SEATS}; when the trip is full you can increase it.</div>
             </div>
             <div className="col-md-4">
               <label className="form-label small fw-semibold" htmlFor="tribe-close">Bookings close on (optional)</label>
@@ -992,6 +1195,7 @@ function FamilyBookingsCard({ detail, onDetail }) {
             {waiting > 0 && <span className="ms-2 badge rounded-pill" style={{ background: '#DBEAFE', color: '#1D4ED8' }}>{waiting} payment{waiting === 1 ? '' : 's'} to verify</span>}
           </div>
         </div>
+        <div className="mb-3"><IncreaseSeats dep={dep} taken={detail.seats_taken} seatsLeft={detail.seats_left} onDone={onDetail} /></div>
         {list.length === 0 ? <div className="text-muted small">No bookings yet.</div> : list.map((b) => <BookingAdminCard key={b.id} b={b} onDetail={onDetail} />)}
       </div>
     </div>

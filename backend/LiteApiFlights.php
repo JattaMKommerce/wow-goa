@@ -1,0 +1,562 @@
+<?php
+/**
+ * LiteApiFlights.php
+ * Nuitee (LiteAPI) flights: airport search, flight search, price check (verify), and
+ * booking = prebook (passengers) + book, and cancel. Same key as the hotels (LITEAPI_KEY).
+ *
+ * Booking follows LiteApiService::bookingAllowed(): TEST key only, unless LITEAPI_LIVE_BOOKING=on,
+ * because a live Nuitee booking charges WOW GOA's card on file at once.
+ * Passengers: adults (12+), children (2-11) and infants (under 2, on an adult's lap).
+ * Extras: after the prebook, checked bags and seats can be attached (they are added to the price).
+ */
+require_once __DIR__ . '/LiteApiService.php';
+
+final class LiteApiFlights
+{
+    const SEARCH_CACHE_SECONDS = 300;   // offers expire after ~30 minutes
+    const AIRPORT_CACHE_SECONDS = 604800;
+    const MAX_JOURNEYS = 80;
+    const MAX_ADULTS = 6;
+    const MAX_CHILDREN = 6;
+    const PAX_TYPES = ['ADT' => 0, 'CHD' => 1, 'INF' => 2];
+    const CABINS = ['ECONOMY', 'PREMIUM_ECONOMY', 'BUSINESS', 'FIRST'];
+
+    // ── airports ───────────────────────────────────────────────────────────
+
+    public static function airports(string $q): array
+    {
+        $q = trim(preg_replace('/[^\p{L}\p{N} .-]/u', '', $q));
+        if (mb_strlen($q) < 2) return self::ok(['airports' => []]);
+        $q = mb_substr($q, 0, 40);
+        $file = self::cachePath('airports_' . md5(mb_strtolower($q)));
+        $rows = self::cached($file, self::AIRPORT_CACHE_SECONDS);
+        if ($rows === null) {
+            $res = LiteApiService::apiCall('GET', '/data/flights/airports/?' . http_build_query(['q' => $q]), null, 20);
+            if (empty($res['success'])) return $res;
+            $rows = (array)($res['json']['data'][0]['airports'] ?? []);
+            self::store($file, $rows);
+        }
+        $out = []; $seen = [];
+        foreach ($rows as $a) {
+            $iata = strtoupper(self::text($a['iata'] ?? ''));
+            if (!preg_match('/^[A-Z]{3}$/', $iata)) continue;
+            $name = self::text($a['name'] ?? '');
+            $key = $iata . '|' . $name;
+            if (isset($seen[$key])) continue;
+            $seen[$key] = true;
+            $out[] = ['iata' => $iata, 'name' => $name, 'city' => self::text($a['city'] ?? ''), 'country' => strtoupper(self::text($a['country'] ?? ''))];
+            if (count($out) >= 10) break;
+        }
+        // Indian airports first for an Indian site.
+        usort($out, function ($a, $b) { return ($b['country'] === 'IN') <=> ($a['country'] === 'IN'); });
+        return self::ok(['airports' => $out]);
+    }
+
+    // ── search ─────────────────────────────────────────────────────────────
+
+    public static function search(string $from, string $to, string $date, string $returnDate, int $adults, string $cabin,
+        array $childAges = [], array $infantAges = []): array
+    {
+        $from = strtoupper(trim($from)); $to = strtoupper(trim($to));
+        if (!preg_match('/^[A-Z]{3}$/', $from) || !preg_match('/^[A-Z]{3}$/', $to)) return self::err('Choose the From and To airports.', 400);
+        if ($from === $to) return self::err('From and To must be different.', 400);
+        if ($bad = self::validDate($date, 'Departure')) return $bad;
+        if ($returnDate !== '') {
+            if ($bad = self::validDate($returnDate, 'Return')) return $bad;
+            if ($returnDate < $date) return self::err('Return date must be on or after the departure date.', 400);
+        }
+        $adults = max(1, min(self::MAX_ADULTS, $adults));
+        $cabin = in_array(strtoupper($cabin), self::CABINS, true) ? strtoupper($cabin) : 'ECONOMY';
+        $childAges = array_values(array_slice($childAges, 0, self::MAX_CHILDREN));
+        foreach ($childAges as $a) if (!is_numeric($a) || (int)$a < 2 || (int)$a > 11) return self::err('Child age must be between 2 and 11.', 400);
+        $childAges = array_map('intval', $childAges);
+        $infantAges = array_values($infantAges);
+        foreach ($infantAges as $a) if (!is_numeric($a) || (int)$a < 0 || (int)$a > 1) return self::err('Infant age must be 0 or 1.', 400);
+        $infantAges = array_map('intval', $infantAges);
+        if (count($infantAges) > $adults) return self::err('Each infant must travel on an adult\'s lap: no more infants than adults.', 400);
+
+        $legs = [['origin' => $from, 'destination' => $to, 'date' => $date, 'direction' => 'OUTBOUND']];
+        if ($returnDate !== '') $legs[] = ['origin' => $to, 'destination' => $from, 'date' => $returnDate, 'direction' => 'INBOUND'];
+        $body = ['legs' => $legs, 'adults' => $adults, 'currency' => 'INR', 'cabinClass' => $cabin,
+            'sort' => ['sortBy' => 'price', 'sortOrder' => 'asc']];
+        if ($childAges) { $body['children'] = count($childAges); $body['childrenAges'] = $childAges; }
+        if ($infantAges) { $body['infants'] = count($infantAges); $body['infantAges'] = $infantAges; }
+
+        $file = self::cachePath('fsearch_' . md5(json_encode($body)));
+        $json = self::cached($file, self::SEARCH_CACHE_SECONDS);
+        if ($json === null) {
+            $res = LiteApiService::apiCall('POST', '/flights/rates', $body, 90);
+            if (empty($res['success'])) {
+                if (($res['api_status'] ?? 0) === 403) return self::err('Flights are not switched on for this Nuitee account.', 403);
+                return $res;
+            }
+            $json = $res['json'];
+            self::store($file, $json);
+        }
+
+        $journeys = [];
+        foreach ((array)($json['data'][0]['journeys'] ?? []) as $jr) {
+            $n = self::normJourney((array)$jr);
+            if ($n) $journeys[] = $n;
+            if (count($journeys) >= self::MAX_JOURNEYS) break;
+        }
+        usort($journeys, function ($a, $b) { return $a['price'] <=> $b['price']; });
+        $airlines = [];
+        foreach ($journeys as $j) foreach ($j['airlines'] as $code => $name) $airlines[$code] = $name;
+        asort($airlines);
+
+        return self::ok([
+            'from' => $from, 'to' => $to, 'date' => $date, 'return_date' => $returnDate,
+            'adults' => $adults, 'children' => count($childAges), 'infants' => count($infantAges),
+            'child_ages' => $childAges, 'infant_ages' => $infantAges,
+            'cabin' => $cabin, 'journeys' => $journeys, 'airlines' => $airlines,
+        ]);
+    }
+
+    // ── verify / book / cancel ─────────────────────────────────────────────
+
+    /** Re-checks one offer's price. The result is kept on the server for the booking step. */
+    public static function verify(string $offerId): array
+    {
+        if (!LiteApiService::bookingAllowed()) return self::err('Online booking for these flights is not switched on yet.', 403);
+        if (!self::validOffer($offerId)) return self::err('This fare is no longer available. Please search again.', 400);
+        $res = LiteApiService::apiCall('POST', '/flights/verify', ['offerId' => $offerId], 90);
+        if (empty($res['success'])) return self::bookingError($res);
+        $d = (array)($res['json']['data'][0] ?? []);
+        $jr = (array)($d['journey'] ?? []);
+        if (!$jr) return self::err('This fare is no longer available. Please search again.', 409);
+        $summary = self::normOffer($jr);
+        $summary['segments'] = self::normSegments((array)($jr['segments'] ?? []));
+        $summary['route'] = self::route($summary['segments']);
+        $req = (array)($jr['bookingRequirements'] ?? []);
+        $ch = (array)($d['changes'] ?? []);
+        $info = [
+            'offer_id' => $offerId,
+            'journey' => $summary,
+            'document_required' => strtolower((string)($req['document'] ?? '')) === 'required',
+            'nationality_required' => strtolower((string)($req['nationality'] ?? '')) === 'required',
+            'price_changed' => !empty($ch['priceChanged']),
+            'fare_changed' => !empty($ch['fareChanged']),
+            'messages' => array_slice(array_map([self::class, 'text'], (array)($ch['messages'] ?? [])), 0, 4),
+        ];
+        self::store(self::cachePath('fverify_' . md5($offerId)), $info);
+        return self::ok(['verify' => $info]);
+    }
+
+    public static function savedVerify(string $offerId): ?array
+    {
+        if (!self::validOffer($offerId)) return null;
+        return self::cached(self::cachePath('fverify_' . md5($offerId)), 1800);
+    }
+
+    /**
+     * Prebook: sends passengers + contact, holds the fare and returns the extras (bags, seats).
+     * passengers: [{type ADT|CHD|INF, title, first_name, last_name, birthday, gender, nationality,
+     *               document_number?, document_expiry?, document_country?}] (already validated).
+     * The prebook is kept on the server (no card data) for the extras and booking steps.
+     */
+    public static function prebook(string $offerId, array $contact, array $passengers): array
+    {
+        if (!LiteApiService::bookingAllowed()) return self::err('Online booking for these flights is not switched on yet.', 403);
+        $v = self::savedVerify($offerId);
+        if (!$v) return self::err('This fare has expired. Please search again.', 409);
+        $pax = [];
+        foreach ($passengers as $p) {
+            $x = [
+                'passengerType' => self::PAX_TYPES[$p['type']] ?? 0,
+                'title' => $p['title'],
+                'firstName' => $p['first_name'],
+                'lastName' => $p['last_name'],
+                'birthday' => $p['birthday'],
+                'gender' => $p['gender'],
+                'nationality' => $p['nationality'],
+            ];
+            if (!empty($p['document_number'])) {
+                $x['documentType'] = 'PASSPORT';
+                $x['documentNumber'] = $p['document_number'];
+                $x['documentExpiry'] = $p['document_expiry'];
+                $x['documentIssueCountry'] = $p['document_country'] ?? $p['nationality'];
+            }
+            $pax[] = $x;
+        }
+        $body = [
+            'offerId' => $offerId,
+            'usePaymentSdk' => false,
+            'contact' => [
+                'firstName' => $contact['first_name'], 'lastName' => $contact['last_name'], 'email' => $contact['email'],
+                'phoneCountryCode' => '91', 'phoneNumber' => $contact['phone'],
+            ],
+            'passengers' => $pax,
+        ];
+        $res = LiteApiService::apiCall('POST', '/flights/prebooks', $body, 90);
+        if (empty($res['success'])) return self::bookingError($res, true);
+        $pd = (array)($res['json']['data'][0] ?? ($res['json']['data'] ?? []));
+        $prebookId = (string)($pd['prebookId'] ?? '');
+        if (!preg_match('/^[A-Za-z0-9_-]{3,80}$/', $prebookId)) return self::err('Could not hold this fare. Please search again.', 502);
+        $types = array_map('strtoupper', (array)($pd['paymentTypes'] ?? []));
+        if ($types && !in_array('ACC_CREDIT_CARD', $types, true)) {
+            return self::err('This fare cannot be booked online right now. Please contact WOW GOA.', 409);
+        }
+
+        $segLabels = [];
+        foreach ((array)$v['journey']['segments'] as $sg) {
+            if (!empty($sg['key'])) $segLabels[$sg['key']] = $sg['from'] . '→' . $sg['to'] . ' · ' . $sg['flight_no'];
+        }
+        [$bags, $seats, $index] = self::normServices((array)($pd['servicesAttachable'] ?? []), $segLabels);
+        $info = [
+            'prebook_id' => $prebookId,
+            'offer_id' => $offerId,
+            'price' => round((float)($pd['price'] ?? 0), 2),
+            'base_price' => round((float)($pd['price'] ?? 0), 2),
+            'currency' => self::text($pd['currency'] ?? 'INR') ?: 'INR',
+            'extras_until' => self::text($pd['servicesAttachable']['expiresAt'] ?? ''),
+            'contact' => $contact,
+            'passengers' => array_map(function ($p) {
+                return ['type' => $p['type'], 'title' => $p['title'], 'first_name' => $p['first_name'], 'last_name' => $p['last_name']];
+            }, $passengers),
+            'services' => $index,
+            'selection' => [],
+            'journey' => $v['journey'],
+            'created' => time(),
+        ];
+        if ($info['price'] <= 0) return self::err('Could not hold this fare. Please search again.', 502);
+        self::store(self::cachePath('fprebook_' . $prebookId), $info);
+        return self::ok([
+            'prebook' => ['prebook_id' => $prebookId, 'price' => $info['price'], 'currency' => $info['currency'], 'extras_until' => $info['extras_until']],
+            'passengers' => $info['passengers'],
+            'bags' => $bags, 'seats' => $seats, 'segments' => $segLabels,
+        ]);
+    }
+
+    public static function savedPrebook(string $prebookId): ?array
+    {
+        if (!preg_match('/^[A-Za-z0-9_-]{3,80}$/', $prebookId)) return null;
+        return self::cached(self::cachePath('fprebook_' . $prebookId), 1800);
+    }
+
+    public static function forgetPrebook(string $prebookId): void
+    {
+        if (preg_match('/^[A-Za-z0-9_-]{3,80}$/', $prebookId)) @unlink(self::cachePath('fprebook_' . $prebookId));
+    }
+
+    /**
+     * Attaches extras. selections: [{passenger_index, service_id}] (replaces the earlier choice;
+     * empty = none). Only services offered for this prebook; one bag and one seat per passenger per flight.
+     */
+    public static function attachServices(string $prebookId, array $selections): array
+    {
+        $pb = self::savedPrebook($prebookId);
+        if (!$pb) return self::err('This fare hold has expired. Please search again.', 409);
+        $pax = (array)$pb['passengers'];
+        $sel = []; $used = []; $seatTaken = [];
+        foreach (array_slice($selections, 0, 60) as $x) {
+            $pi = (int)($x['passenger_index'] ?? -1);
+            $sid = (string)($x['service_id'] ?? '');
+            $svc = $pb['services'][md5($sid)] ?? null;
+            if (!$svc || $svc['id'] !== $sid || $pi < 0 || $pi >= count($pax)) return self::err('One of the extras is not available any more. Please choose again.', 400);
+            $ptype = $pax[$pi]['type'];
+            if ($ptype === 'INF') return self::err('Infants travel on an adult\'s lap: no seat or bag can be added for them.', 400);
+            if ($svc['pax_type'] !== 'ALL' && $svc['pax_type'] !== $ptype) return self::err('One of the extras does not fit that traveller. Please choose again.', 400);
+            if ($svc['category'] === 'seat' && $ptype === 'CHD' && in_array('no_child', $svc['restrictions'], true)) {
+                return self::err('Seat ' . $svc['label'] . ' is not allowed for children. Please choose another seat.', 400);
+            }
+            $k = $pi . '|' . $svc['category'] . '|' . $svc['segment'];
+            if (isset($used[$k])) return self::err('Choose only one ' . ($svc['category'] === 'seat' ? 'seat' : 'extra bag') . ' per traveller per flight.', 400);
+            $used[$k] = true;
+            if ($svc['category'] === 'seat') {
+                if (isset($seatTaken[$sid])) return self::err('Two travellers chose the same seat. Please choose again.', 400);
+                $seatTaken[$sid] = true;
+            }
+            $sel[] = ['passengerIndex' => $pi, 'serviceId' => $sid, 'quantity' => 1];
+        }
+        $res = LiteApiService::apiCall('POST', '/flights/prebooks/' . rawurlencode($prebookId) . '/services', ['selectedServices' => $sel], 90);
+        if (empty($res['success'])) {
+            $code = (string)($res['api_code'] ?? '');
+            if (in_array($code, ['54003', '44012'], true)) return self::err('A chosen seat was just taken. Please choose another seat.', 409);
+            if (in_array($code, ['44016', '44019'], true)) return self::err('Only one extra bag per traveller per flight.', 400);
+            return self::bookingError($res);
+        }
+        $d = (array)($res['json']['data'][0] ?? ($res['json']['data'] ?? []));
+        $price = round((float)($d['price'] ?? 0), 2);
+        if ($price <= 0) return self::err('Could not add the extras. Please try again.', 502);
+        $pb['price'] = $price;
+        $pb['selection'] = array_map(function ($x) use ($pb) {
+            $svc = $pb['services'][md5($x['serviceId'])];
+            return ['passenger_index' => $x['passengerIndex'], 'category' => $svc['category'], 'label' => $svc['label'],
+                'segment' => $svc['segment_label'], 'price' => $svc['price']];
+        }, $sel);
+        self::store(self::cachePath('fprebook_' . $prebookId), $pb);
+        return self::ok(['price' => $price, 'currency' => $pb['currency'], 'extras_total' => round($price - $pb['base_price'], 2), 'selection' => $pb['selection']]);
+    }
+
+    /** Books a held fare (with any extras) using the account card. */
+    public static function book(string $prebookId, string $clientReference): array
+    {
+        if (!LiteApiService::bookingAllowed()) return self::err('Online booking for these flights is not switched on yet.', 403);
+        $res = LiteApiService::apiCall('POST', '/flights/bookings/', [
+            'prebookId' => $prebookId,
+            'payment' => ['method' => 'ACC_CREDIT_CARD'],
+            'clientReference' => $clientReference,
+        ], 120);
+        if (empty($res['success'])) return self::bookingError($res);
+        $data = $res['json']['data'] ?? [];
+        $bk = (array)($data[0]['booking'] ?? ($data['booking'] ?? []));
+        $id = (string)($bk['bookingId'] ?? '');
+        if ($id === '') return self::err('Nuitee did not confirm the booking. Please contact WOW GOA before trying again.', 502);
+
+        $pnrs = [];
+        foreach ((array)($bk['airlineLocators'] ?? []) as $l) {
+            $v = self::text($l['airlinePnr'] ?? ''); if ($v !== '') $pnrs[] = $v;
+        }
+        foreach ((array)($bk['order']['reference']['airlineBookings'] ?? []) as $l) {
+            $v = self::text($l['airlinePnr'] ?? ($l['pnr'] ?? '')); if ($v !== '' && !in_array($v, $pnrs, true)) $pnrs[] = $v;
+        }
+        $pr = (array)($bk['pricing'] ?? []);
+        return self::ok(['booking' => [
+            'reference' => self::text($id),
+            'booking_ref' => self::text($bk['bookingRef'] ?? ''),
+            'status' => strtoupper(self::text($bk['status'] ?? '')),
+            'payment_status' => self::text($bk['paymentStatus'] ?? ''),
+            'pnr' => implode(', ', $pnrs),
+            'ticket_limit' => self::text($bk['ticketLimitTime'] ?? ''),
+            'price' => round((float)($pr['totalAmount'] ?? 0), 2),
+            'fare_amount' => round((float)($pr['subtotal'] ?? 0), 2),
+            'extras_amount' => round((float)($pr['servicesAmount'] ?? 0), 2),
+            'currency' => self::text($pr['currency'] ?? 'INR') ?: 'INR',
+        ]]);
+    }
+
+    /** [bags list, seats by segment, index by md5(serviceId)] */
+    private static function normServices(array $sa, array $segLabels): array
+    {
+        $bags = []; $seats = []; $index = [];
+        foreach ((array)($sa['groups'] ?? []) as $g) {
+            foreach ((array)($g['services'] ?? []) as $sv) {
+                $id = is_string($sv['serviceId'] ?? null) ? $sv['serviceId'] : '';
+                if ($id === '' || strlen($id) > 2000) continue;
+                $cat = strtolower((string)($sv['category'] ?? ($g['category'] ?? '')));
+                $seg = self::text($sv['segmentKey'] ?? '');
+                $price = round((float)($sv['pricing']['display']['amount'] ?? 0), 2);
+                $ptype = strtoupper(self::text($sv['passengerType'] ?? 'ALL')) ?: 'ALL';
+                $segLabel = $segLabels[$seg] ?? 'All flights';
+                if ($cat === 'baggage') {
+                    $m = (array)($sv['metadata']['baggage'] ?? []);
+                    if (($m['bagType'] ?? 'checked') !== 'checked') continue;
+                    $kg = (int)($m['weightKg'] ?? 0);
+                    $label = $kg ? "+{$kg} kg check-in bag" : self::text($sv['name'] ?? 'Extra bag');
+                    $row = ['id' => $id, 'label' => $label, 'kg' => $kg, 'price' => $price, 'segment' => $seg, 'segment_label' => $segLabel, 'pax_type' => $ptype];
+                    $bags[] = $row;
+                } elseif ($cat === 'seat') {
+                    $m = (array)($sv['metadata']['seat'] ?? []);
+                    if (empty($m['available'])) continue;
+                    $label = self::text($m['seatNumber'] ?? ($sv['name'] ?? 'Seat'));
+                    $row = ['id' => $id, 'label' => $label, 'row' => (int)($m['seatRow'] ?? 0), 'column' => self::text($m['seatColumn'] ?? ''),
+                        'position' => self::text($m['position'] ?? ''), 'kind' => str_replace('_', ' ', self::text($m['seatType'] ?? '')),
+                        'restrictions' => array_values(array_map([self::class, 'text'], (array)($m['restrictions'] ?? []))),
+                        'price' => $price, 'segment' => $seg, 'segment_label' => $segLabel, 'pax_type' => $ptype];
+                    $seats[] = $row;
+                } else {
+                    continue;
+                }
+                $index[md5($id)] = ['id' => $id, 'category' => $cat === 'seat' ? 'seat' : 'bag', 'label' => $row['label'], 'price' => $price,
+                    'segment' => $seg, 'segment_label' => $segLabel, 'pax_type' => $ptype, 'restrictions' => $row['restrictions'] ?? []];
+            }
+        }
+        usort($bags, function ($a, $b) { return [$a['segment'], $a['kg']] <=> [$b['segment'], $b['kg']]; });
+        usort($seats, function ($a, $b) { return [$a['segment'], $a['row'], $a['column']] <=> [$b['segment'], $b['row'], $b['column']]; });
+        return [$bags, array_slice($seats, 0, 400), $index];
+    }
+
+    public static function cancel(string $reference): array
+    {
+        if (!preg_match('/^[A-Za-z0-9_-]{3,80}$/', $reference)) return self::err('Booking not found.', 404);
+        $res = LiteApiService::apiCall('POST', '/flights/bookings/' . rawurlencode($reference) . '/cancellations', null, 120);
+        if (empty($res['success'])) {
+            $code = (string)($res['api_code'] ?? '');
+            if ($code === '46004') return self::ok(['cancel' => ['status' => 'CANCELLED', 'final' => true, 'refund_amount' => null, 'cancellation_fee' => null, 'currency' => '']]);
+            if ($code === '46005') return self::err('This booking is being updated. Please try again in a minute.', 409);
+            if ($code === '46006') return self::err('This booking can no longer be cancelled online. Please contact WOW GOA.', 409);
+            return $res;
+        }
+        $d = (array)($res['json']['data'] ?? []);
+        $st = strtoupper(self::text($d['status'] ?? ''));
+        return self::ok(['cancel' => [
+            'status' => $st,
+            'final' => in_array($st, ['CANCELLED', 'CANCELLED_WITH_CHARGES'], true),
+            'refund_amount' => isset($d['refund_amount']) ? (float)$d['refund_amount'] : null,
+            'cancellation_fee' => isset($d['cancellation_fee']) ? (float)$d['cancellation_fee'] : null,
+            'currency' => self::text($d['currency'] ?? ''),
+        ]]);
+    }
+
+    // ── normalising ────────────────────────────────────────────────────────
+
+    private static function normJourney(array $jr): ?array
+    {
+        $segs = self::normSegments((array)($jr['segments'] ?? []));
+        if (!$segs) return null;
+        $offers = [];
+        foreach ((array)($jr['offers'] ?? []) as $o) {
+            $n = self::normOffer((array)$o);
+            if ($n['offer_id'] !== '' && $n['price'] > 0) $offers[] = $n;
+            if (count($offers) >= 5) break;
+        }
+        if (!$offers) return null;
+        usort($offers, function ($a, $b) { return $a['price'] <=> $b['price']; });
+        $airlines = [];
+        foreach ($segs as $s) if ($s['airline_code'] !== '') $airlines[$s['airline_code']] = $s['airline'];
+        $legs = [];
+        foreach (['OUTBOUND', 'INBOUND'] as $dir) {
+            $ls = array_values(array_filter($segs, function ($s) use ($dir) { return $s['direction'] === $dir; }));
+            if (!$ls) continue;
+            $first = $ls[0]; $last = $ls[count($ls) - 1];
+            $mins = 0;
+            foreach ((array)($jr['legDurations'] ?? []) as $ld) {
+                if (strtoupper((string)($ld['direction'] ?? '')) === $dir) $mins = (int)($ld['duration']['minutes'] ?? 0);
+            }
+            if (!$mins) $mins = (int)round((strtotime($last['arrive']) - strtotime($first['depart'])) / 60);
+            $legs[] = [
+                'direction' => $dir, 'from' => $first['from'], 'to' => $last['to'],
+                'depart' => $first['depart'], 'arrive' => $last['arrive'],
+                'minutes' => max(0, $mins), 'stops' => count($ls) - 1 + array_sum(array_column($ls, 'tech_stops')),
+                'via' => array_values(array_unique(array_map(function ($s) { return $s['to']; }, array_slice($ls, 0, -1)))),
+                'airline' => $first['airline'], 'airline_code' => $first['airline_code'], 'logo' => $first['logo'],
+                'flight_no' => $first['flight_no'],
+            ];
+        }
+        if (!$legs) return null;
+        return [
+            'key' => self::text($jr['journeyKey'] ?? md5(json_encode($segs))),
+            'price' => $offers[0]['price'], 'currency' => $offers[0]['currency'],
+            'legs' => $legs, 'segments' => $segs, 'offers' => $offers, 'airlines' => $airlines,
+        ];
+    }
+
+    private static function normSegments(array $segs): array
+    {
+        $out = [];
+        foreach ($segs as $s) {
+            if (!is_array($s)) continue;
+            $c = (array)($s['carrier'] ?? []);
+            $code = strtoupper(self::text($c['marketingCode'] ?? ''));
+            $logo = (string)($c['marketingLogo'] ?? '');
+            $out[] = [
+                'direction' => strtoupper(self::text($s['direction'] ?? 'OUTBOUND')) ?: 'OUTBOUND',
+                'from' => strtoupper(self::text($s['originCode'] ?? '')),
+                'from_name' => self::text($s['originName'] ?? ''),
+                'to' => strtoupper(self::text($s['destinationCode'] ?? '')),
+                'to_name' => self::text($s['destinationName'] ?? ''),
+                'depart' => self::text($s['departureTime'] ?? ''),
+                'arrive' => self::text($s['arrivalTime'] ?? ''),
+                'minutes' => (int)($s['duration']['minutes'] ?? 0),
+                'airline' => self::text($c['marketingName'] ?? $code),
+                'airline_code' => $code,
+                'operated_by' => (strtoupper((string)($c['operatingCode'] ?? $code)) !== $code) ? self::text($c['operatingName'] ?? '') : '',
+                'logo' => preg_match('#^https://[A-Za-z0-9.-]+/[A-Za-z0-9._/-]+$#', $logo) ? $logo : '',
+                'flight_no' => trim($code . ' ' . self::text($s['flight']['marketingNumber'] ?? '')),
+                'tech_stops' => (int)($s['stopCount'] ?? 0),
+                'key' => self::text($s['segmentKey'] ?? ''),
+            ];
+        }
+        return $out;
+    }
+
+    private static function normOffer(array $o): array
+    {
+        $disp = (array)($o['pricing']['display'] ?? []);
+        $bag = (array)($o['baggage'] ?? []);
+        $checked = 0; $cabin = 0;
+        foreach ((array)($bag['included'] ?? []) as $b) {
+            if (strtoupper((string)($b['passengerType'] ?? 'ADT')) !== 'ADT') continue;
+            $kg = (int)($b['weightKg'] ?? 0) * max(1, (int)($b['pieces'] ?? 1));
+            if (($b['bagType'] ?? '') === 'checked') $checked += $kg;
+            if (($b['bagType'] ?? '') === 'cabin') $cabin += $kg;
+        }
+        $terms = (array)($o['terms'] ?? []);
+        return [
+            'offer_id' => is_string($o['offerId'] ?? null) ? $o['offerId'] : '',
+            'price' => round((float)($disp['total'] ?? 0), 2),
+            'currency' => self::text($disp['currency'] ?? 'INR') ?: 'INR',
+            'base' => round((float)($disp['base'] ?? 0), 2),
+            'taxes' => round((float)($disp['taxes'] ?? 0) + (float)($disp['fees'] ?? 0), 2),
+            'fare_family' => self::text($o['fare']['family'] ?? ''),
+            'seats_left' => isset($o['fare']['seatsRemaining']) ? (int)$o['fare']['seatsRemaining'] : null,
+            'checked_kg' => $checked, 'cabin_kg' => $cabin,
+            'has_checked_bag' => !empty($bag['hasCheckedBag']),
+            'refundable' => !empty($terms['refundable']),
+            'changeable' => !empty($terms['changeable']),
+            'terms' => array_slice(array_values(array_filter(array_map(function ($t) { return self::text($t['message'] ?? ''); }, (array)($terms['summary'] ?? [])))), 0, 5),
+            'expires' => self::text($o['expiration'] ?? ''),
+        ];
+    }
+
+    public static function route(array $segs): string
+    {
+        $out = [];
+        foreach (['OUTBOUND', 'INBOUND'] as $dir) {
+            $ls = array_values(array_filter($segs, function ($s) use ($dir) { return $s['direction'] === $dir; }));
+            if ($ls) $out[] = $ls[0]['from'] . '→' . $ls[count($ls) - 1]['to'];
+        }
+        return implode(' / ', $out);
+    }
+
+    // ── helpers ────────────────────────────────────────────────────────────
+
+    private static function bookingError(array $res, bool $prebook = false): array
+    {
+        $st = (int)($res['api_status'] ?? 0);
+        $code = (string)($res['api_code'] ?? '');
+        if ($st === 404) return self::err('This fare has expired. Please search again.', 409);
+        if (in_array($code, ['52020', '52021', '53021'], true)) return self::err('The fare changed since your search. Please search again.', 409);
+        if ($prebook && $st === 400 && !empty($res['api_description'])) {
+            return self::err('Please check the passenger details: ' . $res['api_description'], 400);
+        }
+        if ($st === 409) return self::err('This booking is still being processed. Please wait a minute and check My Bookings.', 409);
+        return $res;
+    }
+
+    private static function validDate(string $d, string $label): ?array
+    {
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) || !strtotime($d)) return self::err("Choose the $label date.", 400);
+        if ($d < date('Y-m-d')) return self::err("$label date cannot be in the past.", 400);
+        if ($d > date('Y-m-d', strtotime('+330 days'))) return self::err("$label date must be within the next 11 months.", 400);
+        return null;
+    }
+
+    private static function validOffer(string $id): bool
+    {
+        return (bool)preg_match('#^[A-Za-z0-9_\-+/=.:]{8,8000}$#', $id);
+    }
+
+    private static function text($v): string
+    {
+        return is_scalar($v) ? trim(strip_tags((string)$v)) : '';
+    }
+
+    private static function cachePath(string $name): string
+    {
+        return rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'wg_liteapi_' . preg_replace('/[^a-z0-9_]/i', '', $name) . '.json';
+    }
+
+    private static function cached(string $file, int $maxAge)
+    {
+        if (!is_file($file) || (time() - filemtime($file)) >= $maxAge) return null;
+        $v = json_decode((string)@file_get_contents($file), true);
+        return is_array($v) ? $v : null;
+    }
+
+    private static function store(string $file, array $data): void
+    {
+        @file_put_contents($file, json_encode($data), LOCK_EX);
+    }
+
+    private static function ok(array $data): array
+    {
+        return array_merge(['success' => true, 'environment' => LiteApiService::environment()], $data);
+    }
+
+    private static function err(string $msg, int $code): array
+    {
+        return ['success' => false, 'error' => $msg, 'http_code' => $code];
+    }
+}

@@ -248,6 +248,7 @@ export default function CustomerCabsPage({ onBookCab, isNativeApp = false, cabUs
 
   // Active Confirmed Trip State (Persisted only if rider actively booked in current session)
   const [isBooking, setIsBooking] = useState(false);
+  const [bookingError, setBookingError] = useState('');
   const [activeConfirmedRide, setActiveConfirmedRide] = useState(() => {
     try {
       const saved = localStorage.getItem('wowgoa_active_ride');
@@ -718,6 +719,7 @@ export default function CustomerCabsPage({ onBookCab, isNativeApp = false, cabUs
   const handleConfirmRide = async (e) => {
     e?.preventDefault();
     setIsBooking(true);
+    setBookingError('');
 
     const calculatedFare = calculateFare(selectedVehicle);
     const pName = touristName || 'Valued Goa Guest';
@@ -727,7 +729,10 @@ export default function CustomerCabsPage({ onBookCab, isNativeApp = false, cabUs
     let generatedOtp = String(Math.floor(1000 + Math.random() * 9000));
     let generatedRef = 'WG-TX-' + Math.floor(100000 + Math.random() * 900000);
 
-    // Call real SQLite backend to create booking & dispatch with notification to vendor
+    // Call the backend to create booking & dispatch with notification to vendor.
+    // Part 1.1: only show "confirmed" when the server really saved the booking.
+    let saved = false;
+    let saveError = '';
     try {
       const backendRes = await createCabBooking({
         customer_name: pName,
@@ -740,15 +745,23 @@ export default function CustomerCabsPage({ onBookCab, isNativeApp = false, cabUs
         service_type: serviceType || 'Airport Transfer',
         vendor_id: 'taxi_vendor_goa'
       });
-      if (backendRes?.success) {
-        if (backendRes.dispatch_id) generatedRef = backendRes.dispatch_id;
+      if (backendRes?.success && backendRes.dispatch_id) {
+        saved = true;
+        generatedRef = backendRes.dispatch_id;
         if (backendRes.otp) generatedOtp = String(backendRes.otp);
+      } else {
+        saveError = backendRes?.error || '';
       }
     } catch (err) {
-      console.warn('Backend booking sync error, continuing with fallback:', err);
+      console.warn('Backend booking error:', err);
     }
 
     setIsBooking(false);
+
+    if (!saved) {
+      setBookingError(saveError || 'Sorry, we could not book your cab right now. Nothing was booked. Please try again.');
+      return;
+    }
 
     setActiveConfirmedRide({
       refId: generatedRef,
@@ -1178,6 +1191,11 @@ export default function CustomerCabsPage({ onBookCab, isNativeApp = false, cabUs
                 )}
               </button>
             </div>
+            {bookingError && (
+              <div role="alert" data-testid="cab-booking-error" style={{ margin: '0 14px 10px', padding: '10px 12px', borderRadius: '10px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '13px', fontWeight: 600 }}>
+                {bookingError}
+              </div>
+            )}
 
           </div>
 
