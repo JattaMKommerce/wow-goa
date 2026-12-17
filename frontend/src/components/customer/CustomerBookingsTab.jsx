@@ -258,6 +258,9 @@ export default function CustomerBookingsTab({
       return true;
     }
 
+    // A plain hotel stay (e.g. Nuitee hotels) is never a trip package.
+    if (type === 'hotel' || itemId.startsWith('nu-') || String(b.booking_channel || '').toLowerCase().startsWith('nuitee')) return false;
+
     if (itemId.startsWith('car-') || itemId.startsWith('car_') || itemId.startsWith('bike-') || itemId.startsWith('bk-')) return false;
 
     // If it explicitly indicates car rental or vehicle, it's not a trip package
@@ -565,8 +568,8 @@ export default function CustomerBookingsTab({
         {filteredBookings.map((b, idx) => {
           const totalAmt = parseFloat(b.total_amount || b.amount || 0);
           const paidAmt = parseFloat(b.paid_amount || b.total_paid || 0);
-          const pendingAmt = parseFloat(b.pending_amount || (totalAmt > paidAmt ? totalAmt - paidAmt : 0));
-          const isPaid = paidAmt >= totalAmt && totalAmt > 0;
+          const isPaid = (paidAmt >= totalAmt && totalAmt > 0) || String(b.payment_status || '').toLowerCase() === 'paid';
+          const pendingAmt = isPaid ? 0 : parseFloat(b.pending_amount || (totalAmt > paidAmt ? totalAmt - paidAmt : 0));
 
           return (
             <div key={b.id || idx} className="col-12">
@@ -683,7 +686,7 @@ export default function CustomerBookingsTab({
               {filteredBookings.map((b, idx) => {
                 const totalAmt = parseFloat(b.total_amount || b.amount || 0);
                 const paidAmt = parseFloat(b.paid_amount || b.total_paid || 0);
-                const isPaid = paidAmt >= totalAmt && totalAmt > 0;
+                const isPaid = (paidAmt >= totalAmt && totalAmt > 0) || String(b.payment_status || '').toLowerCase() === 'paid';
 
                 return (
                   <tr key={b.id || idx} style={{ borderBottom: '1px solid #f1f5f9' }}>

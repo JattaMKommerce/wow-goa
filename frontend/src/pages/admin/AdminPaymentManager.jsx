@@ -5,7 +5,7 @@ import {
   DollarSign, Landmark, Check, Send, Eye, FileText
 } from 'lucide-react';
 import * as api from '../../services/api';
-import { getBookingServiceType } from './AdminBookingManagement';
+import { getBookingServiceType, isNuiteeBooking } from './AdminBookingManagement';
 
 export default function AdminPaymentManager({
   liveBookings = [],
@@ -48,7 +48,7 @@ export default function AdminPaymentManager({
       totalVendorAmounts += vendAmt;
 
       const sType = getBookingServiceType(b);
-      const isPlatformManaged = ['TRIP', 'ACTIVITY'].includes(sType);
+      const isPlatformManaged = ['TRIP', 'ACTIVITY'].includes(sType) || isNuiteeBooking(b);
       if (isPlatformManaged && !b.parent_booking_id && b.customer_payment_utr && pVerif === 'Pending Verification' && (b.status || '').toLowerCase() !== 'cancelled') {
         pendingVerificationCount++;
       }
@@ -79,7 +79,7 @@ export default function AdminPaymentManager({
       // Tab Filtering
       if (filterTab === 'pending_verification') {
         const sType = getBookingServiceType(b);
-        const isPlatformManaged = ['TRIP', 'ACTIVITY'].includes(sType);
+        const isPlatformManaged = ['TRIP', 'ACTIVITY'].includes(sType) || isNuiteeBooking(b);
         if (!isPlatformManaged || b.parent_booking_id || !b.customer_payment_utr || pVerif !== 'Pending Verification') {
           return false;
         }
@@ -447,7 +447,7 @@ export default function AdminPaymentManager({
                     <td className="px-3 py-2.5 text-end pe-3">
                       <div className="d-flex align-items-center justify-content-end gap-1.5 flex-wrap">
                         {/* If Pending Verification: Show Approve and Reject ONLY for Platform trips & activities */}
-                        {['TRIP', 'ACTIVITY'].includes(getBookingServiceType(b)) && !b.parent_booking_id && b.customer_payment_utr && verifStatus === 'Pending Verification' && !isCancelled && (
+                        {(['TRIP', 'ACTIVITY'].includes(getBookingServiceType(b)) || isNuiteeBooking(b)) && !b.parent_booking_id && b.customer_payment_utr && verifStatus === 'Pending Verification' && !isCancelled && (
                           <>
                             <button
                               type="button"

@@ -34,7 +34,7 @@ function wgDemoPanelEnabled() {
 }
 
 function wgDemoAccountsEnabled() {
-  return Boolean(import.meta.env.DEV); // demo account buttons: local development only
+  return false; // 17 Dec 2026: demo account buttons hidden everywhere (was: local development only)
 }
 
 /** The demo list with any usernames / passwords from the local file merged in (development only). */

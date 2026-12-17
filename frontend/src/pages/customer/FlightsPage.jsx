@@ -4,6 +4,10 @@ import * as api from '../../services/api';
 import { getFlightDefaultImage } from '../../utils/bookingImageHelper';
 import LiteApiFlightsSection from '../../components/liteapi/LiteApiFlightsSection';
 
+// 17 Dec 2026: the old flight results list (own flights) is hidden; flights now come only from
+// the Nuitee "Live flights" section below. Set to true to show the old list again.
+const SHOW_OLD_FLIGHT_RESULTS = false;
+
 // "2h 30m", "1h 00m", "59m", "3h" → { h, m }. Missing/unreadable → 2h 30m (the old default).
 function parseFlightDuration(d) {
   const s = String(d || '');
@@ -276,6 +280,7 @@ export default function FlightsPage({
 
   return (
     <div id="results-section" className="py-4 bg-light min-vh-100" style={{ backgroundColor: '#f2f2f2' }}>
+      {SHOW_OLD_FLIGHT_RESULTS && (<>
       <div className="bg-white shadow-sm mb-4" style={{ borderBottom: '1px solid #e5e7eb' }}>
         <div className="container py-3 d-flex justify-content-between align-items-center">
           <div>
@@ -483,6 +488,7 @@ export default function FlightsPage({
           </div>
         </div>
       </div>
+      </>)}
 
       {/* Live flights from Nuitee (only when backend/.env has LITEAPI_KEY) */}
       <LiteApiFlightsSection pickupLoc={pickupLoc} dropLoc={dropLoc} pickupDate={pickupDate} flightAdults={flightAdults} flightClass={flightClass} />

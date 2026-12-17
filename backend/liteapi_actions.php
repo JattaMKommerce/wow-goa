@@ -28,6 +28,47 @@
 require_once __DIR__ . '/LiteApiService.php';
 require_once __DIR__ . '/hotelbeds_actions.php'; // hotelbedsPlatformUpi(), hotelbedsToInr()
 
+/**
+ * WOW GOA markup on Nuitee prices, from the admin Markups rules (same resolver as the rest of the site):
+ * a rule for vendor "nuitee" + service hotel/flight, else vendor "nuitee" + all, else a global rule; none = no markup.
+ */
+function liteapiMarkupRule(PDO $pdo, string $service): array
+{
+    static $cache = [];
+    if (isset($cache[$service])) return $cache[$service];
+    $rule = ['type' => 'percentage', 'value' => 0.0];
+    if (function_exists('resolveServiceMarkupRule')) {
+        try {
+            $r = resolveServiceMarkupRule($pdo, 'nuitee', $service, 'b2c');
+            if ((int)($r['priority'] ?? 5) >= 5) $r = resolveServiceMarkupRule($pdo, 'nuitee', $service . 's', 'b2c');
+            $type = strtolower((string)($r['markup_type'] ?? 'percentage'));
+            $rule = ['type' => in_array($type, ['percentage', 'percent', '%'], true) ? 'percentage' : 'fixed',
+                     'value' => max(0.0, (float)($r['markup_value'] ?? 0))];
+        } catch (Throwable $e) {}
+    }
+    return $cache[$service] = $rule;
+}
+
+/** Customer price (INR, whole rupees) for a Nuitee net amount. Add-ons (bags/seats) get the percentage only. */
+function liteapiSell(PDO $pdo, string $service, float $netInr, bool $withFixed = true): float
+{
+    if ($netInr <= 0) return $netInr;
+    $r = liteapiMarkupRule($pdo, $service);
+    $sell = $r['type'] === 'fixed' ? $netInr + ($withFixed ? $r['value'] : 0) : $netInr * (1 + $r['value'] / 100);
+    return (float)ceil($sell);
+}
+
+/** Marks up every 'price' inside the flight extras lists (bags / seats). */
+function liteapiSellExtras(PDO $pdo, $node, string $currency)
+{
+    if (!is_array($node)) return $node;
+    foreach ($node as $k => $v) {
+        if ($k === 'price' && is_numeric($v)) $node[$k] = liteapiSell($pdo, 'flight', hotelbedsToInr((float)$v, $currency), false);
+        elseif (is_array($v)) $node[$k] = liteapiSellExtras($pdo, $v, $currency);
+    }
+    return $node;
+}
+
 function liteapiRespond(array $res): void
 {
     if (empty($res['success'])) http_response_code((int)($res['http_code'] ?? 500));
@@ -38,23 +79,57 @@ function liteapiRespond(array $res): void
 
 function liteapiHandleAction(PDO $pdo, string $action, array $p): void
 {
+    // Staff-only live booking (LITEAPI_LIVE_BOOKING=staff or dummy): only a logged-in admin / super admin may book.
+    if (LiteApiService::environment() === 'live' && in_array(LiteApiService::liveBookingMode(), ['staff', 'dummy'], true) && function_exists('authenticateRequest')) {
+        $actor = authenticateRequest($pdo, false);
+        $role = is_array($actor) ? strtolower(trim((string)($actor['role'] ?? ''))) : '';
+        LiteApiService::setStaffRequest(in_array($role, ['superadmin', 'super_admin', 'admin'], true));
+    }
     if ($action === 'liteapi_status') {
         liteapiRespond(LiteApiService::status());
     }
     if ($action === 'liteapi_search') {
-        liteapiRespond(LiteApiService::search(
+        $res = LiteApiService::search(
             (string)($p['checkin'] ?? ''),
             (string)($p['checkout'] ?? ''),
-            (int)($p['adults'] ?? 2)
-        ));
+            (int)($p['adults'] ?? 2),
+            !empty($p['include_all'])
+        );
+        if (!empty($res['success'])) {
+            foreach ($res['hotels'] as &$h) {
+                if ($h['min_total'] !== null) {
+                    $h['min_total'] = liteapiSell($pdo, 'hotel', hotelbedsToInr((float)$h['min_total'], (string)$h['currency']));
+                    $h['currency'] = 'INR';
+                }
+                foreach ($h['rooms'] as &$rm) {
+                    $rm['total'] = liteapiSell($pdo, 'hotel', hotelbedsToInr((float)$rm['total'], (string)$rm['currency']));
+                    $rm['currency'] = 'INR';
+                }
+                unset($rm);
+            }
+            unset($h);
+            $res['cashback_percent'] = 10;
+        }
+        liteapiRespond($res);
     }
     if ($action === 'liteapi_hotel') {
-        liteapiRespond(LiteApiService::hotel(
+        $res = LiteApiService::hotel(
             (string)($p['hotel_id'] ?? ''),
             (string)($p['checkin'] ?? ''),
             (string)($p['checkout'] ?? ''),
             (int)($p['adults'] ?? 2)
-        ));
+        );
+        if (!empty($res['success']) && is_array($res['rooms'] ?? null)) {
+            foreach ($res['rooms'] as &$r) {
+                if (isset($r['total']) && is_numeric($r['total'])) {
+                    $r['total'] = liteapiSell($pdo, 'hotel', hotelbedsToInr((float)$r['total'], (string)($r['currency'] ?? 'INR')));
+                    $r['currency'] = 'INR';
+                }
+            }
+            unset($r);
+            $res['cashback_percent'] = 10;
+        }
+        liteapiRespond($res);
     }
     if ($action === 'liteapi_payment_info') {
         $upi = hotelbedsPlatformUpi($pdo);
@@ -67,8 +142,11 @@ function liteapiHandleAction(PDO $pdo, string $action, array $p): void
         $res = LiteApiService::prebook((string)($p['offer_id'] ?? ''));
         if (!empty($res['success'])) {
             $pb = $res['prebook'];
-            $res['total_inr'] = hotelbedsToInr((float)$pb['price'], (string)$pb['currency']);
+            $res['total_inr'] = liteapiSell($pdo, 'hotel', hotelbedsToInr((float)$pb['price'], (string)$pb['currency']));
+            $res['prebook']['price'] = $res['total_inr'];
+            $res['prebook']['currency'] = 'INR';
             $res['prebook']['created'] = null;
+            $res['cashback_inr'] = round($res['total_inr'] * 0.10, 2);
         }
         liteapiRespond($res);
     }
@@ -127,24 +205,29 @@ function liteapiBook(PDO $pdo, array $p): void
     $checkout = $b['checkout'] ?: $pb['checkout'];
     $price = $b['price'] > 0 ? $b['price'] : (float)$pb['price'];
     $currency = $b['price'] > 0 ? $b['currency'] : $pb['currency'];
-    $totalInr = hotelbedsToInr($price, $currency);
+    $netInr = hotelbedsToInr($price, $currency);
+    $totalInr = liteapiSell($pdo, 'hotel', $netInr);
+    $cashback = round($totalInr * 0.10, 2);
     $nights = ($checkin && $checkout) ? (int)(new DateTime($checkin))->diff(new DateTime($checkout))->days : 0;
     $hotelName = $b['hotel_name'];
-    if ($hotelName === '' && $pb['hotel_id'] !== '') {
-        $info = LiteApiService::hotel((string)$pb['hotel_id']);
-        $hotelName = (string)($info['hotel']['name'] ?? '');
-    }
+    $info = $pb['hotel_id'] !== '' ? LiteApiService::hotel((string)$pb['hotel_id']) : [];
+    if ($hotelName === '') $hotelName = (string)($info['hotel']['name'] ?? '');
+    $hotelAddress = trim((string)($info['hotel']['address'] ?? ''));
     $hotelName = $hotelName !== '' ? $hotelName : 'Hotel';
-    $env = LiteApiService::environment();
+    $env = !empty($b['dummy']) ? 'dummy' : LiteApiService::environment();
     $custom = [
         'supplier' => 'nuitee',
         'environment' => $env,
         'nu_reference' => $b['reference'],
         'nu_status' => $b['status'],
         'nu_hotel_id' => $pb['hotel_id'],
+        'hotel_address' => $hotelAddress,
+        'hotel_location' => $hotelAddress,
         'nu_hotel_confirmation' => $b['hotel_confirmation_code'],
         'nu_price' => $price,
         'nu_currency' => $currency,
+        'supplier_cost_inr' => $netInr,
+        'markup_inr' => $totalInr - $netInr,
         'room_name' => $pb['room_name'],
         'board' => $pb['board'],
         'adults' => max(1, (int)($p['adults'] ?? 2)),
@@ -154,7 +237,7 @@ function liteapiBook(PDO $pdo, array $p): void
     ];
     $guestName = trim($first . ' ' . $last);
     $itemName = $hotelName . ' — ' . $pb['room_name'];
-    $channel = $env === 'live' ? 'nuitee' : 'nuitee_test';
+    $channel = $env === 'live' ? 'nuitee' : 'nuitee_test'; // test + dummy bookings stay out of the live channel
 
     try {
         $stmt = $pdo->prepare("INSERT INTO bookings
@@ -162,16 +245,17 @@ function liteapiBook(PDO $pdo, array $p): void
              item_id, item_name, booking_days, total_amount, amount_paid, remaining_amount, total_paid,
              status, payment_status, payment_method, customizations, created_at, type, hotel_name,
              check_in_date, check_out_date, meal_plan, booking_channel, customer_price,
-             payment_reference, customer_payment_utr, payment_verification_status, vendor_id)
+             payment_reference, customer_payment_utr, payment_verification_status, vendor_id,
+             cashback_earned, cashback_status)
             VALUES (?, ?, ?, ?, 'Goa', 'Goa', ?, '2:00 PM', ?, '11:00 AM', ?, ?, ?, ?, ?, 0, 0,
                     'Pending', 'Pending Verification', 'Static QR (UPI)', ?, ?, 'hotel', ?, ?, ?, ?, ?, ?,
-                    ?, ?, 'Pending Verification', 'nuitee')");
+                    ?, ?, 'Pending Verification', 'nuitee', ?, 'Pending')");
         $stmt->execute([
             $bookingId, $guestName, $phone, $email, $checkin, $checkout,
             'nu-' . $pb['hotel_id'], $itemName, $nights, $totalInr, $totalInr,
             json_encode($custom, JSON_UNESCAPED_UNICODE), date('Y-m-d H:i:s'), $hotelName,
             $checkin, $checkout, $pb['board'], $channel, $totalInr,
-            $utr, $utr,
+            $utr, $utr, $cashback,
         ]);
         if (is_file(__DIR__ . '/sales_online.php')) {
             require_once __DIR__ . '/sales_online.php';
@@ -182,7 +266,7 @@ function liteapiBook(PDO $pdo, array $p): void
         error_log('[Nuitee] booking ' . $b['reference'] . ' confirmed but local save failed: ' . $e->getMessage());
         liteapiRespond(['success' => true, 'saved' => false, 'booking_id' => null,
             'warning' => 'Confirmed with Nuitee but could not be saved here. Nuitee reference: ' . $b['reference'] . '. Please contact WOW GOA.',
-            'booking' => $b + ['room_name' => $pb['room_name'], 'board' => $pb['board'], 'hotel_name' => $hotelName], 'total_inr' => $totalInr]);
+            'booking' => ['price' => $totalInr, 'currency' => 'INR'] + $b + ['room_name' => $pb['room_name'], 'board' => $pb['board'], 'hotel_name' => $hotelName], 'total_inr' => $totalInr]);
     }
 
     $emailResult = null;
@@ -195,8 +279,9 @@ function liteapiBook(PDO $pdo, array $p): void
         'success' => true,
         'saved' => true,
         'booking_id' => $bookingId,
-        'booking' => $b + ['room_name' => $pb['room_name'], 'board' => $pb['board'], 'hotel_name' => $hotelName, 'checkin' => $checkin, 'checkout' => $checkout],
+        'booking' => ['price' => $totalInr, 'currency' => 'INR'] + $b + ['room_name' => $pb['room_name'], 'board' => $pb['board'], 'hotel_name' => $hotelName, 'checkin' => $checkin, 'checkout' => $checkout],
         'total_inr' => $totalInr,
+        'cashback_inr' => $cashback,
         'payment' => ['method' => 'Static QR (UPI)', 'utr' => $utr, 'status' => 'Pending Verification'],
         'voucher_email' => $emailResult === null ? 'not_sent' : (!empty($emailResult['success']) ? 'sent' : 'failed'),
     ]);
@@ -237,28 +322,51 @@ function liteapiFlightAction(PDO $pdo, string $action, array $p): void
         liteapiRespond(LiteApiFlights::airports((string)($p['q'] ?? '')));
     }
     if ($action === 'liteapi_flight_search') {
-        liteapiRespond(LiteApiFlights::search(
+        $res = LiteApiFlights::search(
             (string)($p['from'] ?? ''), (string)($p['to'] ?? ''), (string)($p['date'] ?? ''),
             (string)($p['return_date'] ?? ''), (int)($p['adults'] ?? 1), (string)($p['cabin'] ?? 'ECONOMY'),
             is_array($p['child_ages'] ?? null) ? $p['child_ages'] : [], is_array($p['infant_ages'] ?? null) ? $p['infant_ages'] : []
-        ));
+        );
+        if (!empty($res['success'])) {
+            foreach ($res['journeys'] as &$j) {
+                foreach ($j['offers'] as &$o) {
+                    $o['price'] = liteapiSell($pdo, 'flight', hotelbedsToInr((float)$o['price'], (string)($o['currency'] ?? 'INR')));
+                    $o['currency'] = 'INR';
+                }
+                unset($o);
+                $j['price'] = liteapiSell($pdo, 'flight', hotelbedsToInr((float)$j['price'], (string)($j['currency'] ?? 'INR')));
+                $j['currency'] = 'INR';
+            }
+            unset($j);
+            $res['cashback_percent'] = 10;
+        }
+        liteapiRespond($res);
     }
     if ($action === 'liteapi_flight_verify') {
         $res = LiteApiFlights::verify((string)($p['offer_id'] ?? ''));
         if (!empty($res['success'])) {
             $j = $res['verify']['journey'];
-            $res['total_inr'] = hotelbedsToInr((float)$j['price'], (string)$j['currency']);
+            $res['total_inr'] = liteapiSell($pdo, 'flight', hotelbedsToInr((float)$j['price'], (string)$j['currency']));
+            $res['verify']['journey']['price'] = $res['total_inr'];
+            $res['verify']['journey']['currency'] = 'INR';
+            $res['cashback_inr'] = round($res['total_inr'] * 0.10, 2);
         }
         liteapiRespond($res);
     }
     if ($action === 'liteapi_flight_prebook') {
-        liteapiFlightPrebook($p);
+        liteapiFlightPrebook($pdo, $p);
     }
     if ($action === 'liteapi_flight_services') {
         $res = LiteApiFlights::attachServices((string)($p['prebook_id'] ?? ''), is_array($p['selections'] ?? null) ? $p['selections'] : []);
         if (!empty($res['success'])) {
-            $res['total_inr'] = hotelbedsToInr((float)$res['price'], (string)$res['currency']);
-            $res['extras_inr'] = hotelbedsToInr((float)$res['extras_total'], (string)$res['currency']);
+            $cur = (string)$res['currency'];
+            $res['extras_inr'] = liteapiSell($pdo, 'flight', hotelbedsToInr((float)$res['extras_total'], $cur), false);
+            $res['total_inr'] = liteapiSell($pdo, 'flight', hotelbedsToInr((float)$res['price'] - (float)$res['extras_total'], $cur)) + $res['extras_inr'];
+            $res['price'] = $res['total_inr'];
+            $res['extras_total'] = $res['extras_inr'];
+            $res['currency'] = 'INR';
+            $res['selection'] = liteapiSellExtras($pdo, $res['selection'] ?? [], $cur);
+            $res['cashback_inr'] = round($res['total_inr'] * 0.10, 2);
         }
         liteapiRespond($res);
     }
@@ -272,7 +380,7 @@ function liteapiFlightAction(PDO $pdo, string $action, array $p): void
 }
 
 /** Travellers + contact -> Nuitee prebook (fare held) -> extras on offer. */
-function liteapiFlightPrebook(array $p): void
+function liteapiFlightPrebook(PDO $pdo, array $p): void
 {
     $fail = function (string $msg, int $code = 400) { liteapiRespond(['success' => false, 'error' => $msg, 'http_code' => $code]); };
     if (!LiteApiService::bookingAllowed()) $fail('Online booking for these flights is not switched on yet.', 403);
@@ -337,7 +445,13 @@ function liteapiFlightPrebook(array $p): void
 
     $res = LiteApiFlights::prebook($offerId, ['first_name' => $first, 'last_name' => $last, 'email' => $email, 'phone' => $phone], $clean);
     if (!empty($res['success'])) {
-        $res['total_inr'] = hotelbedsToInr((float)$res['prebook']['price'], (string)$res['prebook']['currency']);
+        $cur = (string)$res['prebook']['currency'];
+        $res['total_inr'] = liteapiSell($pdo, 'flight', hotelbedsToInr((float)$res['prebook']['price'], $cur));
+        $res['prebook']['price'] = $res['total_inr'];
+        $res['prebook']['currency'] = 'INR';
+        if (isset($res['bags'])) $res['bags'] = liteapiSellExtras($pdo, $res['bags'], $cur);
+        if (isset($res['seats'])) $res['seats'] = liteapiSellExtras($pdo, $res['seats'], $cur);
+        $res['cashback_inr'] = round($res['total_inr'] * 0.10, 2);
     }
     liteapiRespond($res);
 }
@@ -373,14 +487,20 @@ function liteapiFlightBook(PDO $pdo, array $p): void
     $c = (array)$pb['contact'];
     $price = $b['price'] > 0 ? $b['price'] : (float)$pb['price'];
     $currency = $b['price'] > 0 ? $b['currency'] : (string)$pb['currency'];
-    $totalInr = hotelbedsToInr($price, $currency);
+    // Customer price = marked-up fare + marked-up extras (same sums as shown on the extras step).
+    $extrasNet = $b['price'] > 0 ? (float)$b['extras_amount'] : (float)$pb['price'] - (float)($pb['base_price'] ?? $pb['price']);
+    $extrasNetInr = hotelbedsToInr(max(0.0, $extrasNet), $currency);
+    $netInr = hotelbedsToInr($price, $currency);
+    $extrasInr = liteapiSell($pdo, 'flight', $extrasNetInr, false);
+    $totalInr = liteapiSell($pdo, 'flight', max(0, $netInr - $extrasNetInr)) + $extrasInr;
+    $cashback = round($totalInr * 0.10, 2);
     $out = array_values(array_filter($segs, function ($s) { return $s['direction'] === 'OUTBOUND'; })) ?: $segs;
     $in = array_values(array_filter($segs, function ($s) { return $s['direction'] === 'INBOUND'; }));
     $o1 = $out[0]; $oN = $out[count($out) - 1];
     $route = LiteApiFlights::route($segs);
     $itemName = trim(($o1['airline'] ?: 'Flight') . ' ' . $o1['flight_no']) . ' · ' . $route;
     $types = array_count_values(array_column((array)$pb['passengers'], 'type'));
-    $env = LiteApiService::environment();
+    $env = !empty($b['dummy']) ? 'dummy' : LiteApiService::environment();
     $custom = [
         'supplier' => 'nuitee',
         'product' => 'flight',
@@ -395,6 +515,9 @@ function liteapiFlightBook(PDO $pdo, array $p): void
         'nu_fare_amount' => $b['fare_amount'],
         'nu_extras_amount' => $b['extras_amount'],
         'nu_currency' => $currency,
+        'supplier_cost_inr' => $netInr,
+        'markup_inr' => $totalInr - $netInr,
+        'extras_inr' => $extrasInr,
         'route' => $route,
         'segments' => $segs,
         'fare_family' => $j['fare_family'] ?? '',
@@ -409,7 +532,7 @@ function liteapiFlightBook(PDO $pdo, array $p): void
         'passengers' => $pb['passengers'],
         'extras' => $pb['selection'] ?? [],
     ];
-    $channel = $env === 'live' ? 'nuitee_flight' : 'nuitee_flight_test';
+    $channel = $env === 'live' ? 'nuitee_flight' : 'nuitee_flight_test'; // test + dummy bookings stay out of the live channel
     $lastSeg = $in ? $in[count($in) - 1] : $oN;
 
     try {
@@ -417,10 +540,11 @@ function liteapiFlightBook(PDO $pdo, array $p): void
             (id, name, phone, email, pickup_loc, drop_loc, pickup_date, pickup_time, drop_date, drop_time,
              item_id, item_name, booking_days, total_amount, amount_paid, remaining_amount, total_paid,
              status, payment_status, payment_method, customizations, created_at, type, booking_channel, customer_price,
-             payment_reference, customer_payment_utr, payment_verification_status, vendor_id)
+             payment_reference, customer_payment_utr, payment_verification_status, vendor_id,
+             cashback_earned, cashback_status)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 0, 0,
                     'Pending', 'Pending Verification', 'Static QR (UPI)', ?, ?, 'flight', ?, ?,
-                    ?, ?, 'Pending Verification', 'nuitee')");
+                    ?, ?, 'Pending Verification', 'nuitee', ?, 'Pending')");
         $stmt->execute([
             $bookingId, trim(($c['first_name'] ?? '') . ' ' . ($c['last_name'] ?? '')), (string)($c['phone'] ?? ''), (string)($c['email'] ?? ''),
             $o1['from'], $oN['to'],
@@ -429,7 +553,7 @@ function liteapiFlightBook(PDO $pdo, array $p): void
             'nuf-' . preg_replace('/[^A-Z0-9]/', '', strtoupper((string)$o1['flight_no'])), $itemName,
             $totalInr, $totalInr,
             json_encode($custom, JSON_UNESCAPED_UNICODE), date('Y-m-d H:i:s'), $channel, $totalInr,
-            $utr, $utr,
+            $utr, $utr, $cashback,
         ]);
         if (is_file(__DIR__ . '/sales_online.php')) {
             require_once __DIR__ . '/sales_online.php';
@@ -439,7 +563,7 @@ function liteapiFlightBook(PDO $pdo, array $p): void
         error_log('[Nuitee flight] booking ' . $b['reference'] . ' made but local save failed: ' . $e->getMessage());
         liteapiRespond(['success' => true, 'saved' => false, 'booking_id' => null,
             'warning' => 'Booked with Nuitee but could not be saved here. Nuitee reference: ' . $b['booking_ref'] . '. Please contact WOW GOA.',
-            'booking' => $b + ['route' => $route], 'total_inr' => $totalInr]);
+            'booking' => ['price' => $totalInr, 'currency' => 'INR', 'extras_amount' => $extrasInr, 'fare_amount' => $totalInr - $extrasInr] + $b + ['route' => $route], 'total_inr' => $totalInr]);
     }
 
     $emailResult = null;
@@ -451,9 +575,11 @@ function liteapiFlightBook(PDO $pdo, array $p): void
         'success' => true,
         'saved' => true,
         'booking_id' => $bookingId,
-        'booking' => $b + ['route' => $route],
+        'booking' => ['price' => $totalInr, 'currency' => 'INR', 'extras_amount' => $extrasInr, 'fare_amount' => $totalInr - $extrasInr] + $b + ['route' => $route],
         'total_inr' => $totalInr,
-        'extras' => $pb['selection'] ?? [],
+        'extras_inr' => $extrasInr,
+        'cashback_inr' => $cashback,
+        'extras' => liteapiSellExtras($pdo, $pb['selection'] ?? [], $currency),
         'payment' => ['method' => 'Static QR (UPI)', 'utr' => $utr, 'status' => 'Pending Verification'],
         'voucher_email' => $emailResult === null ? 'not_sent' : (!empty($emailResult['success']) ? 'sent' : 'failed'),
     ]);

@@ -97,6 +97,11 @@ export function getBookingServiceType(b) {
   return 'VEHICLE';
 }
 
+/** Nuitee (LiteAPI) hotel / flight: WOW GOA collects the payment, so admin approves the UTR here. */
+export function isNuiteeBooking(b) {
+  return !!b && (String(b.booking_channel || '').toLowerCase().startsWith('nuitee') || String(b.vendor_id || '').toLowerCase() === 'nuitee');
+}
+
 export function getBookingChannel(b) {
   if (!b) return 'D2C';
   const ch = String(b.booking_channel || '').trim().toUpperCase();
@@ -641,7 +646,7 @@ export default function AdminBookingManagement({
   const pendingUtrCount = useMemo(() => {
     return (bookingsList || []).filter(b => {
       const sType = getBookingServiceType(b);
-      return ['TRIP', 'ACTIVITY'].includes(sType) &&
+      return (['TRIP', 'ACTIVITY'].includes(sType) || isNuiteeBooking(b)) &&
         !b.parent_booking_id &&
         b.customer_payment_utr &&
         b.payment_verification_status === 'Pending Verification' &&
@@ -1624,7 +1629,7 @@ export default function AdminBookingManagement({
                       <td className="pe-3 text-end" style={{ whiteSpace: 'nowrap' }}>
                         <div className="d-flex align-items-center justify-content-end gap-1 flex-wrap">
                           {/* ONLY show Approve UTR for Platform Managed services (TRIP, ACTIVITY) with a customer UTR */}
-                          {['TRIP', 'ACTIVITY'].includes(svcType) && !b.parent_booking_id && b.customer_payment_utr && b.payment_verification_status === 'Pending Verification' && (
+                          {(['TRIP', 'ACTIVITY'].includes(svcType) || isNuiteeBooking(b)) && !b.parent_booking_id && b.customer_payment_utr && b.payment_verification_status === 'Pending Verification' && (
                             <button
                               type="button"
                               className="btn btn-sm btn-success text-white fw-bold px-2 py-0.5 rounded-pill shadow-xs"

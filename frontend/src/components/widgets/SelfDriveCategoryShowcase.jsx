@@ -1,7 +1,10 @@
-import React, { useRef, useMemo, useEffect } from 'react';
+import React, { useRef, useMemo, useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Bike, Car, Crown, Sparkles, Star, Camera } from 'lucide-react';
 import { getMarkupPrice } from '../../utils/pricingHelper';
 import SelfDriveSpotlight from './SelfDriveSpotlight';
+import SelfDriveGrid from './SelfDriveGrid';
+import { LaunchingSoonAd, LaunchingSoonModal } from './SelfDriveLaunching';
+import { SELF_DRIVE_LAUNCHING_SOON, SHOWCASE_TWO_WHEELERS, SHOWCASE_FOUR_WHEELERS, SHOWCASE_LUXURY_CARS } from '../../config/selfDriveLaunch';
 
 // ─── CURATED VEHICLE FLEET DATA (Matching Reference Layout & Fallbacks) ────────
 const DEFAULT_TWO_WHEELERS = [
@@ -470,7 +473,12 @@ function CategoryRow({
       {/* ─── Left Brand / Category Banner ─── */}
       <div 
         className="sd-category-banner"
-        style={{ background: badgeGradient }}
+        style={{ background: badgeGradient, cursor: onViewAll ? 'pointer' : undefined }}
+        role={onViewAll ? 'button' : undefined}
+        tabIndex={onViewAll ? 0 : undefined}
+        title={onViewAll ? `See all ${badgeTitle}` : undefined}
+        onClick={onViewAll}
+        onKeyDown={(e) => { if (onViewAll && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onViewAll(); } }}
       >
         <div className="sd-category-icon-wrap">
           <BadgeIcon size={36} strokeWidth={2.4} className="text-white" />
@@ -524,7 +532,9 @@ function CategoryRow({
                   e.preventDefault();
                   return;
                 }
-                if (onViewVehicle) onViewVehicle(v);
+                // any card opens the full grid of this category
+                if (onViewAll) onViewAll();
+                else if (onViewVehicle) onViewVehicle(v);
                 else if (onBookVehicle) onBookVehicle(v);
               }}
             >
@@ -705,6 +715,7 @@ export default function SelfDriveCategoryShowcase({
 }) {
   // 1. Process Two Wheelers (incoming live bikes + curated defaults)
   const twoWheelers = useMemo(() => {
+    if (SELF_DRIVE_LAUNCHING_SOON) return SHOWCASE_TWO_WHEELERS; // launching soon: clean showcase only
     const liveBikes = (bikes || []).map(b => ({ 
       ...b, 
       type: 'bike',
@@ -745,6 +756,7 @@ export default function SelfDriveCategoryShowcase({
 
   // 2. Process Four Wheelers (Standard non-luxury cars + curated defaults)
   const fourWheelers = useMemo(() => {
+    if (SELF_DRIVE_LAUNCHING_SOON) return SHOWCASE_FOUR_WHEELERS;
     const liveStandardCars = (cars || []).filter(c => !isBike(c) && !isLuxuryCar(c)).map(c => ({ 
       ...c, 
       type: 'car',
@@ -778,6 +790,7 @@ export default function SelfDriveCategoryShowcase({
 
   // 3. Process Luxury Cars (Luxury cars + curated defaults)
   const luxuryCars = useMemo(() => {
+    if (SELF_DRIVE_LAUNCHING_SOON) return SHOWCASE_LUXURY_CARS;
     const liveLuxuryCars = (cars || []).filter(c => isLuxuryCar(c)).map(c => ({ 
       ...c, 
       type: 'car',
@@ -809,24 +822,50 @@ export default function SelfDriveCategoryShowcase({
     return filtered.filter(v => matchesVehicleFilters(v, appliedFilters, 'Luxury Cars'));
   }, [cars, markups, searchQuery, appliedFilters]);
 
-  const handleViewAllBikes = () => {
-    if (setActiveTab) setActiveTab('bikes');
+  // "View All" / the coloured category box open the full grid of that category, in place
+  const [gridCat, setGridCat] = useState(null);
+  const [notify, setNotify] = useState(null); // { vehicle } while the Launching Soon popup is open
+  const openVehicle = (v) => {
+    if (SELF_DRIVE_LAUNCHING_SOON) { setNotify({ vehicle: v || null }); return; }
+    if (onViewVehicle) onViewVehicle(v); else if (onBookVehicle) onBookVehicle(v);
   };
-
-  const handleViewAllCars = () => {
-    if (setActiveTab) setActiveTab('cars');
+  const sectionRef = useRef(null);
+  const scrollToSection = () => {
+    setTimeout(() => {
+      const el = sectionRef.current;
+      if (el) window.scrollTo({ top: Math.max(0, el.getBoundingClientRect().top + window.scrollY - 90), behavior: 'smooth' });
+    }, 30);
   };
-
-  const handleViewAllLuxury = () => {
-    if (setActiveTab) setActiveTab('cars');
-  };
+  const openGrid = (cat) => { setGridCat(cat); scrollToSection(); };
+  const handleViewAllBikes = () => openGrid('two');
+  const handleViewAllCars = () => openGrid('four');
+  const handleViewAllLuxury = () => openGrid('luxury');
 
   const hasAnyMatches = twoWheelers.length > 0 || fourWheelers.length > 0 || luxuryCars.length > 0;
 
   return (
-    <section className="sd-category-showcase-section" id="self-drive-categories">
+    <section className="sd-category-showcase-section" id="self-drive-categories" ref={sectionRef}>
       <div className="container px-md-3">
-        <SelfDriveSpotlight twoWheelers={twoWheelers} luxuryCars={luxuryCars} />
+        {SELF_DRIVE_LAUNCHING_SOON && <LaunchingSoonAd onNotify={() => setNotify({ vehicle: null })} />}
+        {notify && <LaunchingSoonModal vehicle={notify.vehicle} onClose={() => setNotify(null)} />}
+        {gridCat ? (
+          <SelfDriveGrid
+            category={gridCat}
+            lists={{ two: twoWheelers, four: fourWheelers, luxury: luxuryCars }}
+            onChangeCategory={(k) => setGridCat(k)}
+            onBack={() => { setGridCat(null); scrollToSection(); }}
+            onOpen={openVehicle}
+            launching={SELF_DRIVE_LAUNCHING_SOON}
+          />
+        ) : (<>
+        <SelfDriveSpotlight
+          twoWheelers={twoWheelers}
+          luxuryCars={luxuryCars}
+          onOpenVehicle={openVehicle}
+          launching={SELF_DRIVE_LAUNCHING_SOON}
+          onViewAllBikes={handleViewAllBikes}
+          onViewAllLuxury={handleViewAllLuxury}
+        />
         {!hasAnyMatches ? (
           <div className="text-center py-5 bg-white rounded-4 shadow-sm border p-4 my-4">
             <h5 className="fw-bold text-dark mb-2">No Vehicles Match Your Selected Filters</h5>
@@ -888,6 +927,7 @@ export default function SelfDriveCategoryShowcase({
             )}
           </>
         )}
+        </>)}
       </div>
     </section>
   );

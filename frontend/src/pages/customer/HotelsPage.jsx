@@ -23,6 +23,9 @@ import UnifiedGalleryViewer from '../../components/UnifiedGalleryViewer';
 import HotelbedsHotelsSection from '../../components/hotelbeds/HotelbedsHotelsSection';
 import LiteApiHotelsSection from '../../components/liteapi/LiteApiHotelsSection';
 
+// 17 Dec 2026: the Hotelbeds section runs on a test key, so it is hidden. Nuitee is the hotel source.
+const SHOW_HOTELBEDS_TEST = false;
+
 // "Beaches" -> "Beach", "Restaurants" -> "Restaurant" (for the "Nearest ..." label)
 const singularCategory = (c = '') => {
   const s = String(c).trim();
@@ -70,6 +73,7 @@ export default function HotelsPage({
   pickupDate,
   dropDate,
   hotelAdults,
+  hotelArea = '',
   hotelPriceRange,
   setHotelPriceRange,
   markups = [],
@@ -261,6 +265,11 @@ export default function HotelsPage({
     <div className="wowgoa-hotels-container animate-fade-in-up pb-5" style={{ maxWidth: '1240px', margin: '0 auto' }}>
       <style>{PROXIMITY_CSS}</style>
 
+      {/* ─── 0. NUITEE (LiteAPI) GOA HOTELS WITH LIVE PRICES: the main hotel list (only when backend/.env has LITEAPI_KEY) ─── */}
+      <LiteApiHotelsSection checkin={pickupDate} checkout={dropDate} adults={hotelAdults} area={hotelArea} />
+
+      {/* Own (approved) hotels: shown only when there is at least one; hidden while the list is empty. */}
+      {displayHotels.length > 0 && (<>
       {/* ─── 1. PAGE HEADER & QUICK FILTER CHIPS ─── */}
       <div className="d-flex flex-column flex-md-row justify-content-between align-items-start align-items-md-center gap-3 pt-2 pb-4 mb-4 border-bottom">
         <div>
@@ -712,11 +721,10 @@ export default function HotelsPage({
         </div>
       )}
 
-      {/* ─── 2b. LIVE HOTELBEDS RATES (only when backend/.env has Hotelbeds keys) ─── */}
-      <HotelbedsHotelsSection checkin={pickupDate} checkout={dropDate} adults={hotelAdults} />
+      </>)}
 
-      {/* ─── 2c. NUITEE (LiteAPI) GOA HOTELS WITH LIVE PRICES (only when backend/.env has LITEAPI_KEY) ─── */}
-      <LiteApiHotelsSection checkin={pickupDate} checkout={dropDate} adults={hotelAdults} />
+      {/* ─── 2b. LIVE HOTELBEDS RATES (test key): hidden; set SHOW_HOTELBEDS_TEST to true to show again ─── */}
+      {SHOW_HOTELBEDS_TEST && <HotelbedsHotelsSection checkin={pickupDate} checkout={dropDate} adults={hotelAdults} />}
 
       {/* ─── 3. INTERACTIVE IMAGE GALLERY VIEWER MODAL ─── */}
       {galleryHotel && (

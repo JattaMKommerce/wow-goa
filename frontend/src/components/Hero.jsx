@@ -2,11 +2,20 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { 
   MapPin, Calendar,
   Users, Search, ChevronRight, X, Sparkles, Navigation, 
-  Compass, Car, Hotel, Check, Info, Clock, ArrowRight, ShieldCheck
+  Compass, Car, Hotel, Plane, Check, Info, Clock, ArrowRight, ShieldCheck, Plus, Minus
 } from 'lucide-react';
 import { getTodayDateStr, getNextDayDateStr, addDays } from '../utils/dateUtils';
 import { useIntroDone } from '../utils/introGate';
 import { GOA_DESTINATIONS, TYPEWRITER_WORDS } from '../data/goaDestinations';
+import { GOA_BEACHES } from '../data/goaPlaces';
+
+// Suggestions for the hotel "where to stay" box: towns + beaches.
+const HOTEL_AREAS = [
+  'Panjim', 'Calangute', 'Baga', 'Candolim', 'Anjuna', 'Vagator', 'Arpora', 'Siolim', 'Morjim', 'Arambol',
+  'Mapusa', 'Porvorim', 'Dona Paula', 'Vasco da Gama', 'Bogmalo', 'Margao', 'Colva', 'Benaulim', 'Majorda',
+  'Varca', 'Cavelossim', 'Verna', 'Palolem', 'Agonda',
+  ...GOA_BEACHES.map((b) => b.name),
+].filter((v, i, all) => all.indexOf(v) === i);
 
 // ─── HIGH-PRECISION TYPEWRITER ENGINE ─────────────────────────────────────────
 // Adds letter-by-letter, pauses for reading, and smoothly deletes back
@@ -98,6 +107,8 @@ export default function Hero({
   setHotelAdults,
   hotelRooms = 1,
   setHotelRooms,
+  hotelArea = '',
+  setHotelArea,
   handleSearchSubmit,
   setSearchTriggered,
   searchQuery = '',
@@ -127,6 +138,18 @@ export default function Hero({
   const fixStart = () => { if (startOk(localCheckIn) !== localCheckIn) changeStart(todayStr); };
   const fixEnd = () => { if (!localCheckOut || localCheckOut < endMin) setLocalCheckOut(endMin); };
   const [localGuests, setLocalGuests] = useState(hotelAdults || 2);
+  // Hotels: own "where to stay" box. It is never filled in automatically (the rotating banner
+  // used to overwrite it); empty = all of Goa.
+  const [hotelWhere, setHotelWhere] = useState(hotelArea || '');
+  const [guestsOpen, setGuestsOpen] = useState(false);
+  const guestsRef = useRef(null);
+  useEffect(() => {
+    if (!guestsOpen) return undefined;
+    const close = (e) => { if (guestsRef.current && !guestsRef.current.contains(e.target)) setGuestsOpen(false); };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [guestsOpen]);
+  const HOTEL_MAX_ADULTS = 6;
   const [transferPickup, setTransferPickup] = useState(pickupLoc || 'Manohar Intl Airport, Mopa (GOX)');
   const [transferDropoff, setTransferDropoff] = useState(dropLoc || 'Candolim & Calangute Beach');
   const [activityType, setActivityType] = useState('Scuba Diving & Grand Island Cruise');
@@ -204,6 +227,9 @@ export default function Hero({
     }
   };
 
+  // Tabs that open their own page under the hero (no search fields in this box)
+  const pageTab = ['flights', 'craftmytrip'].includes(activeTab) ? activeTab : null;
+
   const scrollToResultsSection = () => {
     const performScroll = () => {
       const el = document.getElementById('results-section');
@@ -253,8 +279,10 @@ export default function Hero({
     }
 
     if (searchTab === 'hotels') {
-      if (setPickupLoc && localDestination) setPickupLoc(localDestination);
-      if (setSearchQuery && localDestination) setSearchQuery(localDestination);
+      const area = hotelWhere.replace(/,?\s*goa\s*$/i, '').trim();
+      if (setHotelArea) setHotelArea(area);
+      if (setHotelAdults) setHotelAdults(localGuests);
+      if (setHotelRooms) setHotelRooms(1);
       if (setPickupDate && checkIn) setPickupDate(checkIn);
       if (setDropDate && checkOut) setDropDate(checkOut);
       if (setSearchTriggered) setSearchTriggered(true);
@@ -824,6 +852,33 @@ export default function Hero({
           color: rgba(255, 255, 255, 0.65);
         }
 
+        .hero-guests-pop {
+          position: absolute;
+          bottom: calc(100% + 8px);
+          left: 0;
+          right: 0;
+          min-width: 240px;
+          z-index: 30;
+          background: #0f1a2e;
+          border: 1px solid rgba(245, 197, 24, 0.5);
+          border-radius: 12px;
+          padding: 14px;
+          color: #fff;
+          font-size: 13px;
+          box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+          cursor: default;
+        }
+        .hero-guests-btn {
+          width: 30px; height: 30px; border-radius: 50%;
+          border: 1px solid rgba(245, 197, 24, 0.7); background: transparent; color: #F5C518;
+          display: inline-flex; align-items: center; justify-content: center;
+        }
+        .hero-guests-btn:disabled { opacity: 0.35; }
+        .hero-guests-done {
+          margin-top: 10px; width: 100%; border: 0; border-radius: 8px; padding: 7px 0;
+          background: #F5C518; color: #111; font-weight: 700;
+        }
+
         .search-field-input[type="date"]::-webkit-calendar-picker-indicator {
           filter: invert(1);
           cursor: pointer;
@@ -1038,7 +1093,7 @@ export default function Hero({
             <div className="hero-search-tabs">
               <button
                 type="button"
-                className={`hero-tab-btn ${searchTab === 'selfdrive' ? 'active' : ''}`}
+                className={`hero-tab-btn ${!pageTab && searchTab === 'selfdrive' ? 'active' : ''}`}
                 onClick={() => {
                   setSearchTab('selfdrive');
                   if (onNavigateTab) onNavigateTab('selfdrive');
@@ -1046,24 +1101,25 @@ export default function Hero({
                 }}
               >
                 <Car size={14} />
-                <span>Self Drive Holidays</span>
+                <span>Self Drive Holiday Package</span>
               </button>
 
+              {/* Opens the Craft My Trip builder (its own page, no search fields here) */}
               <button
                 type="button"
-                className={`hero-tab-btn ${searchTab === 'cabs' ? 'active' : ''}`}
+                className={`hero-tab-btn ${pageTab === 'craftmytrip' ? 'active' : ''}`}
                 onClick={() => {
-                  setSearchTab('cabs');
-                  if (onNavigateTab) onNavigateTab('cabs');
+                  if (onNavigateTab) onNavigateTab('craftmytrip');
+                  scrollToResultsSection();
                 }}
               >
-                <Navigation size={14} />
-                <span>🚕 Taxis &amp; Cabs</span>
+                <Sparkles size={14} />
+                <span>Design Your Own Package</span>
               </button>
 
               <button
                 type="button"
-                className={`hero-tab-btn ${searchTab === 'packages' ? 'active' : ''}`}
+                className={`hero-tab-btn ${!pageTab && searchTab === 'packages' ? 'active' : ''}`}
                 onClick={() => {
                   setSearchTab('packages');
                   if (onNavigateTab) onNavigateTab('packages');
@@ -1072,6 +1128,45 @@ export default function Hero({
               >
                 <Compass size={14} />
                 <span>Trip Packages</span>
+              </button>
+
+              <button
+                type="button"
+                className={`hero-tab-btn ${pageTab === 'flights' ? 'active' : ''}`}
+                onClick={() => {
+                  if (onNavigateTab) onNavigateTab('flights');
+                  else window.location.assign('/flights');
+                  scrollToResultsSection();
+                }}
+              >
+                <Plane size={14} />
+                <span>Flights</span>
+              </button>
+
+              <button
+                type="button"
+                className={`hero-tab-btn ${!pageTab && searchTab === 'hotels' ? 'active' : ''}`}
+                onClick={() => {
+                  setSearchTab('hotels');
+                  if (onNavigateTab) onNavigateTab('hotels');
+                  scrollToResultsSection();
+                }}
+              >
+                <Hotel size={14} />
+                <span>Hotels</span>
+              </button>
+
+              <button
+                type="button"
+                className={`hero-tab-btn ${!pageTab && searchTab === 'activities' ? 'active' : ''}`}
+                onClick={() => {
+                  setSearchTab('activities');
+                  if (onNavigateTab) onNavigateTab('activities');
+                  scrollToResultsSection();
+                }}
+              >
+                <MapPin size={14} />
+                <span>Sightseeing &amp; Activities</span>
               </button>
 
               <button
@@ -1089,45 +1184,28 @@ export default function Hero({
 
               <button
                 type="button"
-                className={`hero-tab-btn ${searchTab === 'hotels' ? 'active' : ''}`}
+                className={`hero-tab-btn ${!pageTab && searchTab === 'cabs' ? 'active' : ''}`}
                 onClick={() => {
-                  setSearchTab('hotels');
-                  if (onNavigateTab) onNavigateTab('hotels');
-                  scrollToResultsSection();
+                  setSearchTab('cabs');
+                  if (onNavigateTab) onNavigateTab('cabs');
                 }}
               >
-                <Hotel size={14} />
-                <span>Hotels</span>
-              </button>
-
-              <button
-                type="button"
-                className={`hero-tab-btn ${searchTab === 'activities' ? 'active' : ''}`}
-                onClick={() => {
-                  setSearchTab('activities');
-                  if (onNavigateTab) onNavigateTab('activities');
-                  scrollToResultsSection();
-                }}
-              >
-                <MapPin size={14} />
-                <span>Sightseeing &amp; Activities</span>
-              </button>
-
-              {/* Opens the Craft My Trip builder (its own page, no search fields here) */}
-              <button
-                type="button"
-                className="hero-tab-btn"
-                onClick={() => {
-                  if (onNavigateTab) onNavigateTab('craftmytrip');
-                  scrollToResultsSection();
-                }}
-              >
-                <Sparkles size={14} />
-                <span>Design Your Own Package</span>
+                <Navigation size={14} />
+                <span>🚕 Taxis &amp; Cabs</span>
               </button>
             </div>
 
             {/* Dynamic Search Fields based on Selected Tab */}
+            {pageTab ? (
+              <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 px-2 pt-3 pb-1 text-white">
+                <span className="small opacity-75">
+                  {pageTab === 'flights' ? 'Search flights to and from Goa just below.' : 'Build your own Goa package step by step just below.'}
+                </span>
+                <button type="button" className="btn btn-warning btn-sm fw-bold rounded-pill px-3" onClick={scrollToResultsSection}>
+                  {pageTab === 'flights' ? 'Go to flight search' : 'Start designing'} ↓
+                </button>
+              </div>
+            ) : (
             <form onSubmit={handleSearchClick} className={`hero-search-fields-grid${(searchTab === 'selfdrive' || searchTab === 'packages') ? ' three-fields' : ''}`}>
               
               {/* TAB 1: SELF DRIVE (CARS & BIKES) */}
@@ -1312,10 +1390,15 @@ export default function Hero({
                       <input 
                         type="text"
                         className="search-field-input"
-                        placeholder="e.g. Calangute, Candolim, Palolem"
-                        value={localDestination}
-                        onChange={(e) => setLocalDestination(e.target.value)}
+                        placeholder="All of Goa, or type an area: Calangute, Candolim…"
+                        value={hotelWhere}
+                        list="hero-hotel-areas"
+                        autoComplete="off"
+                        onChange={(e) => setHotelWhere(e.target.value)}
                       />
+                      <datalist id="hero-hotel-areas">
+                        {HOTEL_AREAS.map((a) => <option key={a} value={a} />)}
+                      </datalist>
                     </div>
                   </div>
 
@@ -1349,14 +1432,35 @@ export default function Hero({
                     </div>
                   </div>
 
-                  <div className="search-field-box">
+                  <div className="search-field-box" ref={guestsRef} style={{ cursor: 'pointer' }}
+                    onClick={() => setGuestsOpen(true)}>
                     <Users size={17} className="search-field-icon" />
                     <div className="search-field-content">
                       <span className="search-field-label">Guests &amp; Rooms</span>
-                      <div className="search-field-input" style={{ paddingTop: '2px' }}>
-                        {localGuests} Adults • {hotelRooms} Room
-                      </div>
+                      <button type="button" className="search-field-input text-start" style={{ paddingTop: '2px', cursor: 'pointer' }}
+                        aria-expanded={guestsOpen} onClick={(e) => { e.stopPropagation(); setGuestsOpen((x) => !x); }}>
+                        {localGuests} Adult{localGuests === 1 ? '' : 's'} • 1 Room
+                      </button>
                     </div>
+                    {guestsOpen && (
+                      <div className="hero-guests-pop" onClick={(e) => e.stopPropagation()}>
+                        <div className="d-flex align-items-center justify-content-between gap-3">
+                          <div>
+                            <div className="fw-semibold">Adults</div>
+                            <div style={{ fontSize: 11, opacity: 0.65 }}>Age 12+ · up to {HOTEL_MAX_ADULTS} in 1 room</div>
+                          </div>
+                          <div className="d-flex align-items-center gap-2">
+                            <button type="button" className="hero-guests-btn" aria-label="Fewer adults" disabled={localGuests <= 1}
+                              onClick={() => setLocalGuests((n) => Math.max(1, n - 1))}><Minus size={14} /></button>
+                            <span className="fw-bold" style={{ minWidth: 18, textAlign: 'center' }}>{localGuests}</span>
+                            <button type="button" className="hero-guests-btn" aria-label="More adults" disabled={localGuests >= HOTEL_MAX_ADULTS}
+                              onClick={() => setLocalGuests((n) => Math.min(HOTEL_MAX_ADULTS, n + 1))}><Plus size={14} /></button>
+                          </div>
+                        </div>
+                        <div className="mt-2" style={{ fontSize: 11, opacity: 0.65 }}>Prices are for 1 room.</div>
+                        <button type="button" className="hero-guests-done" onClick={() => setGuestsOpen(false)}>Done</button>
+                      </div>
+                    )}
                   </div>
 
                   <div className="hero-search-cta-col">
@@ -1430,6 +1534,7 @@ export default function Hero({
               )}
 
             </form>
+            )}
 
           </div>
         </div>

@@ -684,10 +684,11 @@ if (!$connected) {
             $pdo->exec("UPDATE bookings SET vendor_payout_utr = vendor_payout_reference WHERE (vendor_payout_utr IS NULL OR vendor_payout_utr = '') AND vendor_payout_reference IS NOT NULL AND vendor_payout_reference != ''");
         } catch (Exception $e) {}
 
-        // Seed default flights if flights table is empty
+        // Sample flights are no longer auto-added when the flights table is empty (17 Dec 2026):
+        // flights now come from the Nuitee API, and an empty list must stay empty.
         try {
             $flCount = $pdo->query("SELECT COUNT(*) FROM flights")->fetchColumn();
-            if (intval($flCount) === 0) {
+            if (false && intval($flCount) === 0) {
                 $seedFl = $pdo->prepare("INSERT INTO flights (airline, flight_number, departure_time, arrival_time, price, from_loc, to_loc, duration, seats, vendor_id, admin_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
                 $seedFl->execute(['IndiGo', '6E-204', '06:15', '08:45', 4850, 'GOI', 'DEL', '2h 30m', 180, 'vendor-4', 'admin']);
                 $seedFl->execute(['Air India', 'AI-840', '09:30', '10:45', 3950, 'GOI', 'BOM', '1h 15m', 160, 'admin', 'admin']);

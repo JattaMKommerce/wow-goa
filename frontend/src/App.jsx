@@ -229,6 +229,7 @@ export default function App() {
   const [selectedFlightOffer, setSelectedFlightOffer] = useState(null);
   const [hotelRooms, setHotelRooms] = useState(1);
   const [hotelAdults, setHotelAdults] = useState(2);
+  const [hotelArea, setHotelArea] = useState(''); // "where to stay" from the top hotel search ('' = all Goa)
   const [hotelChildren, setHotelChildren] = useState(0);
   const [hotelPriceRange, setHotelPriceRange] = useState('All');
   
@@ -2694,8 +2695,12 @@ export default function App() {
             setHotelRooms={setHotelRooms}
             hotelAdults={hotelAdults}
             setHotelAdults={setHotelAdults}
+            hotelArea={hotelArea}
+            setHotelArea={setHotelArea}
           />
-          {(activeTab === 'flights' || activeTab === 'visa') && (
+          {/* 17 Dec 2026: the big search box is no longer shown on the Flights page; the top menu
+              already links every service, and flights are searched in the Nuitee "Live flights" box. */}
+          {activeTab === 'visa' && (
             <SearchWidget
             activeTab={activeTab}
             setActiveTab={handleTabChange}
@@ -2965,6 +2970,7 @@ export default function App() {
               pickupDate={pickupDate}
               dropDate={dropDate}
               hotelAdults={hotelAdults}
+              hotelArea={hotelArea}
               hotelPriceRange={hotelPriceRange}
               setHotelPriceRange={setHotelPriceRange}
               markups={markups}

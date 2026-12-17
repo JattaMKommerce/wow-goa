@@ -29,9 +29,12 @@ function voucherBuildPdfData(PDO $pdo, array $b, array $ctx = []): array {
     $itemId = $str($b['item_id'] ?? '');
     $type = strtolower($first($b['type'] ?? '', $b['service_type'] ?? ''));
     $isHB = strpos($itemId, 'hb-') === 0 || ($c['supplier'] ?? '') === 'hotelbeds';
-    $isHotel = $isHB || $type === 'hotel' || strpos($type, 'hotel') !== false || $str($b['hotel_name'] ?? '') !== '';
+    // Nuitee (LiteAPI) hotel / flight booked through the website
+    $isNu = ($c['supplier'] ?? '') === 'nuitee';
+    $isNuFlight = $isNu && (($c['product'] ?? '') === 'flight' || $type === 'flight');
+    $isHotel = !$isNuFlight && ($isHB || $type === 'hotel' || strpos($type, 'hotel') !== false || $str($b['hotel_name'] ?? '') !== '');
     $isChauffeurTaxi = in_array($type, ['taxi', 'cab'], true) || (!empty($c['taxi']) && empty($c['vehicle']));
-    $isVehicle = !$isHotel && (in_array($type, ['vehicle', 'car', 'bike', 'scooter', 'self-drive', 'self_drive', 'rental', 'taxi', 'cab'], true)
+    $isVehicle = !$isHotel && !$isNuFlight && (in_array($type, ['vehicle', 'car', 'bike', 'scooter', 'self-drive', 'self_drive', 'rental', 'taxi', 'cab'], true)
         || $str($b['vehicle_name'] ?? '') !== '' || $str($b['assigned_vehicle_plate'] ?? '') !== '');
 
     $total = $num($b['total_amount'] ?? ($b['total_paid'] ?? 0));
@@ -50,7 +53,8 @@ function voucherBuildPdfData(PDO $pdo, array $b, array $ctx = []): array {
     $payLater = !$isPaid && !$underVerification && (bool)preg_match('/hotel|arrival|cash on|at property|pay later|handover/i', $method);
     $cancelled = strpos($bs, 'cancel') !== false;
     $confirmedStates = ['confirmed', 'completed', 'checked in', 'checked out', 'checked_in', 'checked_out', 'active', 'ongoing', 'in progress', 'delivered', 'returned'];
-    $status = $cancelled ? 'cancelled' : ((in_array($bs, $confirmedStates, true) || ($isHB && strtoupper((string)($c['hb_status'] ?? '')) === 'CONFIRMED')) ? 'confirmed' : 'pending');
+    $nuConfirmed = $isNu && in_array(strtoupper((string)($c['nu_status'] ?? '')), ['CONFIRMED', 'BOOKED', 'TICKETED', 'ISSUED'], true);
+    $status = $cancelled ? 'cancelled' : ((in_array($bs, $confirmedStates, true) || ($isHB && strtoupper((string)($c['hb_status'] ?? '')) === 'CONFIRMED') || $nuConfirmed) ? 'confirmed' : 'pending');
 
     $d = [
         'booking_id' => $str($b['id'] ?? ''),
@@ -101,6 +105,30 @@ function voucherBuildPdfData(PDO $pdo, array $b, array $ctx = []): array {
                 . ($str($c['hb_supplier_vat'] ?? '') !== '' ? ' VAT: ' . $str($c['hb_supplier_vat']) . '.' : '')
                 . ($str($c['hb_reference'] ?? '') !== '' ? ' Reference: ' . $str($c['hb_reference']) . '.' : '')];
             if (($c['environment'] ?? '') === 'test') $d['info_lines'][] = 'TEST booking made in the Hotelbeds test environment. No real room is reserved.';
+            $meal = $first($c['board'] ?? '', $b['meal_plan'] ?? '');
+            $guestsN = $guestsN ?: (int)($c['adults'] ?? 0);
+        } elseif ($isNu) {
+            // Nuitee hotel: address, stars, photo and check-in times from Nuitee's hotel details (cached).
+            $info = [];
+            try {
+                require_once __DIR__ . '/LiteApiService.php';
+                $r = LiteApiService::hotel($str($c['nu_hotel_id'] ?? ''));
+                if (!empty($r['success']) && is_array($r['hotel'] ?? null)) $info = $r['hotel'];
+            } catch (Throwable $e) { $info = []; }
+            $d['address'] = $first($c['hotel_address'] ?? '', $info['address'] ?? '', $b['pickup_loc'] ?? '');
+            if (!empty($info['city']) && stripos($d['address'], (string)$info['city']) === false) $d['address'] .= ', ' . $info['city'];
+            $d['stars'] = (int)($info['stars'] ?? 0);
+            $imageUrl = $str($info['images'][0]['url'] ?? '');
+            if ($str($info['checkin_time'] ?? '') !== '') $inTime = $clock($info['checkin_time']);
+            if ($str($info['checkout_time'] ?? '') !== '') $outTime = $clock($info['checkout_time']);
+            $conf = $str($c['nu_hotel_confirmation'] ?? '');
+            $d['ref_label'] = $conf !== '' ? 'Hotel Confirmation No' : 'Booking Reference';
+            $d['ref_value'] = $conf !== '' ? $conf : $str($c['nu_reference'] ?? '');
+            $d['info_title'] = 'BOOKING INFORMATION';
+            $d['info_lines'] = ['Booked by WOW GOA through our hotel partner. Partner reference: ' . $first($c['nu_reference'] ?? '', '—')
+                . ($conf !== '' ? '. Hotel confirmation: ' . $conf : '') . '. Quote these if the hotel asks.'];
+            if (($c['environment'] ?? '') === 'test') $d['info_lines'][] = 'TEST booking made in the Nuitee test environment. No real room is reserved.';
+            if (($c['environment'] ?? '') === 'dummy') $d['info_lines'][] = 'DUMMY TEST BOOKING: made to test the WOW GOA booking flow. Not sent to the hotel. No room is reserved.';
             $meal = $first($c['board'] ?? '', $b['meal_plan'] ?? '');
             $guestsN = $guestsN ?: (int)($c['adults'] ?? 0);
         } else {
@@ -197,6 +225,96 @@ function voucherBuildPdfData(PDO $pdo, array $b, array $ctx = []): array {
             }
             $d['cancellation'][] = 'No-show or early departure: no refund.';
         }
+        // Nuitee hotel: the rate's own cancellation rules, saved at booking.
+        if ($isNu && !$d['cancellation']) {
+            $rules = is_array($c['cancellation'] ?? null) ? $c['cancellation'] : [];
+            if (empty($c['refundable']) || !$rules) {
+                $d['cancellation'][] = empty($c['refundable'])
+                    ? 'Non-refundable: this rate cannot be cancelled free of charge.'
+                    : 'Free cancellation as per the hotel rate. Contact our helpline to cancel.';
+            } else {
+                $bookedTs = strtotime($str($b['created_at'] ?? '')) ?: time();
+                foreach ($rules as $i => $p) {
+                    if (!is_array($p)) continue;
+                    $fromDt = date_create((string)($p['from'] ?? ''));
+                    $from = $fromDt ? $fromDt->format('d M Y, h:i A') : '';
+                    if ($i === 0 && $from !== '') {
+                        $d['cancellation'][] = $fromDt->getTimestamp() > $bookedTs
+                            ? 'Free cancellation until ' . $from . ' (hotel local time).'
+                            : 'Non-refundable: this rate cannot be cancelled free of charge.';
+                    }
+                    $fee = $num($p['amount'] ?? 0);
+                    $cur = strtoupper($str($p['currency'] ?? ''));
+                    if ($fee > 0) $d['cancellation'][] = ($from !== '' ? 'From ' . $from . ': ' : '') . 'cancellation fee '
+                        . (($cur === '' || $cur === 'INR') ? VoucherPdf::inr($fee) : $fee . ' ' . $cur) . '.';
+                }
+            }
+            $d['cancellation'][] = 'No-show or early departure: no refund.';
+        }
+    } elseif ($isNuFlight) {
+        // ── Flight (Nuitee) ──
+        $hm = function ($v) use ($str) { $t = strtotime($str($v)); return $t ? date('h:i A', $t) : ''; };
+        $segs = array_values(array_filter(is_array($c['segments'] ?? null) ? $c['segments'] : [], 'is_array'));
+        $airlines = array_values(array_unique(array_filter(array_map(function ($s) use ($str) { return $str($s['airline'] ?? ''); }, $segs))));
+        $d['title'] = $first($c['route'] ?? '', $b['item_name'] ?? '', 'Flight');
+        $d['subtitle'] = trim(implode(' / ', $airlines) . ($str($c['fare_family'] ?? '') !== '' ? ' · ' . $str($c['fare_family']) . ' fare' : ''));
+        $pnr = $str($c['pnr'] ?? '');
+        $d['ref_label'] = $pnr !== '' ? 'Airline PNR' : 'Booking Reference';
+        $d['ref_value'] = $pnr !== '' ? $pnr : $first($c['nu_booking_ref'] ?? '', $c['nu_reference'] ?? '');
+        $d['info_title'] = 'BOOKING INFORMATION';
+        $d['info_lines'] = ['Booked by WOW GOA through our flight partner. Partner reference: ' . $first($c['nu_booking_ref'] ?? '', $c['nu_reference'] ?? '', '—')
+            . ($pnr !== '' ? '. Airline PNR: ' . $pnr . ' (use it for web check-in on the airline website)' : '. The airline PNR is shared once the ticket is issued') . '.'];
+        if (($c['environment'] ?? '') === 'test') $d['info_lines'][] = 'TEST booking made in the Nuitee test environment. No real ticket is issued.';
+        if (($c['environment'] ?? '') === 'dummy') $d['info_lines'][] = 'DUMMY TEST BOOKING: made to test the WOW GOA booking flow. Not sent to the airline. No ticket is issued.';
+
+        foreach (['OUTBOUND' => 'Onward Flight', 'INBOUND' => 'Return Flight'] as $dir => $label) {
+            $ls = array_values(array_filter($segs, function ($s) use ($dir) { return strtoupper((string)($s['direction'] ?? 'OUTBOUND')) === $dir; }));
+            if (!$ls) continue;
+            $f = $ls[0]; $l = $ls[count($ls) - 1];
+            $stops = count($ls) - 1;
+            $d['rows'][] = ['label' => $label . ' · ' . ($stops ? $stops . ' stop' . ($stops > 1 ? 's' : '') : 'Non-stop'), 'cols' => [
+                ['Departs', $day($f['depart'] ?? ''), $hm($f['depart'] ?? '') . ' · ' . $str($f['from'] ?? '') . ($str($f['from_name'] ?? '') !== '' ? ' ' . $str($f['from_name']) : '')],
+                ['Arrives', $day($l['arrive'] ?? ''), $hm($l['arrive'] ?? '') . ' · ' . $str($l['to'] ?? '') . ($str($l['to_name'] ?? '') !== '' ? ' ' . $str($l['to_name']) : '')],
+            ]];
+            $lines = [];
+            foreach ($ls as $s) {
+                $lines[] = $str($s['flight_no'] ?? '') . '  ' . $str($s['from'] ?? '') . ' ' . $hm($s['depart'] ?? '') . ' → ' . $str($s['to'] ?? '') . ' ' . $hm($s['arrive'] ?? '')
+                    . ($str($s['airline'] ?? '') !== '' ? '  (' . $str($s['airline']) . ($str($s['operated_by'] ?? '') !== '' ? ', operated by ' . $str($s['operated_by']) : '') . ')' : '');
+            }
+            $d['rows'][] = ['label' => count($ls) . ' Flight' . (count($ls) > 1 ? 's' : ''), 'title' => implode(', ', array_map(function ($s) use ($str) { return $str($s['flight_no'] ?? ''); }, $ls)), 'lines' => $lines];
+        }
+        $pax = array_values(array_filter(is_array($c['passengers'] ?? null) ? $c['passengers'] : [], 'is_array'));
+        $typeName = ['ADT' => 'Adult', 'CHD' => 'Child', 'INF' => 'Infant'];
+        $paxLines = array_map(function ($p) use ($str, $typeName) {
+            return trim($str($p['title'] ?? '') . ' ' . $str($p['first_name'] ?? '') . ' ' . $str($p['last_name'] ?? '')) . ' (' . ($typeName[$str($p['type'] ?? 'ADT')] ?? 'Adult') . ')';
+        }, $pax);
+        $d['rows'][] = ['label' => max(1, count($pax)) . ' Traveller' . (count($pax) === 1 ? '' : 's'), 'title' => $paxLines[0] ?? $name,
+            'lines' => array_merge(array_slice($paxLines, 1), [implode('  |  ', array_filter([voucherPhone($str($b['phone'] ?? '')), $str($b['email'] ?? '')]))])];
+        $bag = [];
+        $bag[] = (int)($c['checked_kg'] ?? 0) > 0 ? 'Check-in baggage: ' . (int)$c['checked_kg'] . ' kg per adult' : 'Check-in baggage: not included';
+        if ((int)($c['cabin_kg'] ?? 0) > 0) $bag[] = 'Cabin baggage: ' . (int)$c['cabin_kg'] . ' kg per adult';
+        foreach ((is_array($c['extras'] ?? null) ? $c['extras'] : []) as $x) {
+            if (is_array($x) && $str($x['label'] ?? '') !== '') $bag[] = 'Added: ' . $str($x['label']) . ($str($x['segment'] ?? '') !== '' ? ' (' . $str($x['segment']) . ')' : '');
+        }
+        $d['rows'][] = ['label' => 'Baggage & Extras', 'title' => !empty($c['refundable']) ? 'Refundable fare' : 'Non-refundable fare', 'lines' => $bag];
+        $d['notes'] = [
+            'Reach the airport at least 2 hours before departure. Check-in counters close 45 to 60 minutes before departure.',
+            'Every traveller needs a valid photo ID matching the name on the ticket (Aadhaar, Passport, Driving Licence or Voter ID).',
+            'Do web check-in on the airline website using the PNR above.',
+        ];
+        $extrasInr = $num($c['extras_inr'] ?? 0);
+        $d['price_rows'][] = ['Airfare incl. taxes and fees', max(0, $total - $extrasInr), 'normal'];
+        if ($extrasInr > 0) $d['price_rows'][] = ['Bags and seats', $extrasInr, 'normal'];
+        $d['cancellation'][] = !empty($c['refundable'])
+            ? 'Refundable fare: the airline cancellation fee applies. Contact our helpline to cancel or change.'
+            : 'Non-refundable fare: no refund on cancellation (some airport taxes may be refundable).';
+        $d['cancellation'][] = 'No-show: the fare is not refunded.';
+        $d['policies_title'] = 'Travel Terms';
+        $d['policies'] = [
+            ['ID proof', ['Carry a valid Govt. photo ID for every traveller. Infants and children need age proof.']],
+            ['Changes and cancellation', ['Name changes are not allowed. Date or flight changes follow the airline rules and fare difference.']],
+            $fraud,
+        ];
     } elseif ($isVehicle) {
         // ── Vehicle ──
         $days = (int)($b['booking_days'] ?? 0) ?: max(1, (int)round((strtotime($str($b['drop_date'] ?? '')) - strtotime($str($b['pickup_date'] ?? ''))) / 86400));
@@ -339,7 +457,7 @@ function voucherBuildPdfData(PDO $pdo, array $b, array $ctx = []): array {
             ['At the property', ['Extra beds, food and other services not in this booking are paid directly at the property.', 'The property may refuse entry without valid ID or if house rules are not followed.']],
         ]);
         $d['policies'][] = $fraud;
-    } elseif (!$isVehicle) {
+    } elseif (!$isVehicle && !$isNuFlight) {
         $d['policies_title'] = 'Terms';
         $d['policies'] = [
             ['ID proof', ['Carry a valid Govt. photo ID for every guest.']],

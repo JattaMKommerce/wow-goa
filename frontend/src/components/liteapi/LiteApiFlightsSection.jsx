@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeftRight, Briefcase, Loader2, Plane, Search, Zap } from 'lucide-react';
+import StaffBookingNotice from './StaffBookingNotice';
 import * as api from '../../services/api';
 import LiteApiFlightModal from './LiteApiFlightModal';
 import { money, shortDate } from '../hotelbeds/hotelbedsUi';
@@ -8,6 +9,7 @@ import { dayShift, dur, hhmm, paxText } from './flightUi';
 const ymd = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 const addDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return ymd(d); };
 const CABINS = [['ECONOMY', 'Economy'], ['PREMIUM_ECONOMY', 'Premium Economy'], ['BUSINESS', 'Business'], ['FIRST', 'First']];
+const GOA_AIRPORTS = ['GOI', 'GOX']; // Dabolim, Mopa: every flight must start or end in Goa
 const iataOf = (v) => (/^[A-Za-z]{3}$/.test(String(v || '').trim()) ? String(v).trim().toUpperCase() : '');
 const PAGE = 15;
 
@@ -75,8 +77,11 @@ function LegRow({ leg }) {
 export default function LiteApiFlightsSection({ pickupLoc, dropLoc, pickupDate, flightAdults, flightClass }) {
   const [enabled, setEnabled] = useState(null);
   const [canBook, setCanBook] = useState(false);
-  const [from, setFrom] = useState(() => { const c = iataOf(pickupLoc) || 'GOI'; return { iata: c, label: c === 'GOI' ? 'Goa (GOI)' : c }; });
-  const [to, setTo] = useState(() => { const c = iataOf(dropLoc) || 'BOM'; return { iata: c, label: c === 'BOM' ? 'Mumbai (BOM)' : c }; });
+  const [staffBooking, setStaffBooking] = useState(''); // '' | 'staff' (real) | 'dummy' (simulated)
+  // Goa flights only: start with Goa as From unless the visitor's route already touches Goa.
+  const startsGoa = GOA_AIRPORTS.includes(iataOf(pickupLoc)) || GOA_AIRPORTS.includes(iataOf(dropLoc));
+  const [from, setFrom] = useState(() => { const c = (startsGoa && iataOf(pickupLoc)) || 'GOI'; return { iata: c, label: c === 'GOI' ? 'Goa (GOI)' : c }; });
+  const [to, setTo] = useState(() => { const c = (startsGoa && iataOf(dropLoc)) || 'BOM'; return { iata: c, label: c === 'BOM' ? 'Mumbai (BOM)' : c }; });
   const [date, setDate] = useState(() => (pickupDate && pickupDate >= addDays(0) ? pickupDate : addDays(7)));
   const [roundTrip, setRoundTrip] = useState(false);
   const [returnDate, setReturnDate] = useState(addDays(10));
@@ -96,16 +101,24 @@ export default function LiteApiFlightsSection({ pickupLoc, dropLoc, pickupDate, 
 
   useEffect(() => {
     let cancelled = false;
-    api.liteapiStatus().then((s) => {
+    const check = () => api.liteapiStatus().then((s) => {
       if (cancelled) return;
       setEnabled(Boolean(s && s.success && s.configured));
       setCanBook(Boolean(s && s.success && s.booking_enabled));
+      setStaffBooking(s && s.success && s.booking_enabled && ['staff', 'dummy'].includes(s.booking_mode) ? s.booking_mode : '');
     });
-    return () => { cancelled = true; };
+    check();
+    // Staff-only booking depends on who is logged in: check again when the user comes back to the tab.
+    window.addEventListener('focus', check);
+    return () => { cancelled = true; window.removeEventListener('focus', check); };
   }, []);
 
   const search = (e) => {
     if (e) e.preventDefault();
+    if (!GOA_AIRPORTS.includes(from.iata) && !GOA_AIRPORTS.includes(to.iata)) {
+      setState({ loading: false, error: 'We only offer flights to or from Goa. Choose Goa (GOI Dabolim or GOX Mopa) as From or To.', data: null });
+      return;
+    }
     const params = { from: from.iata, to: to.iata, date, return_date: roundTrip ? returnDate : '', adults, cabin, child_ages: childAges, infant_ages: infantAges };
     setState({ loading: true, error: '', data: null });
     setShown(PAGE); setAirline(''); setNonStop(false);
@@ -133,7 +146,9 @@ export default function LiteApiFlightsSection({ pickupLoc, dropLoc, pickupDate, 
     <section className="container mt-5 mb-4">
       <div className="bg-white rounded-4 shadow-sm p-3 p-md-4">
         <span className="badge rounded-pill bg-success-subtle text-success-emphasis border border-success-subtle mb-2"><Zap size={12} className="me-1" />Live flights · Nuitee</span>
-        <h3 className="fw-bold font-heading mb-3">Search live flights</h3>
+        <h3 className="fw-bold font-heading mb-1">Search live flights</h3>
+        <p className="text-muted small mb-3">Flights to or from Goa: Dabolim (GOI) and Mopa (GOX).</p>
+        {staffBooking && <StaffBookingNotice mode={staffBooking} />}
         <form onSubmit={search} className="row g-2 align-items-end">
           <div className="col-12 col-md-3"><AirportInput label="From" value={from} onChange={setFrom} /></div>
           <div className="col-auto d-none d-md-block">

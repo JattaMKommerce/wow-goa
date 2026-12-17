@@ -24,6 +24,58 @@ import {
   calculateCraftTaxiPrice,
 } from '../../utils/taxiHelper';
 import DobPicker from '../../components/common/DobPicker';
+import { AMENITY_LABELS, MEAL_LABELS, enrichHotel } from '../../components/liteapi/LiteApiHotelFilters';
+
+// Nuitee (LiteAPI) search works for up to 6 adults in 1 room / 6 adult flight passengers.
+const NUITEE_MAX_ADULTS = 6;
+
+/** A Nuitee hotel from liteapi_search in the shape this page uses. Prices are for the whole stay. */
+function mapNuiteeHotel(h, nights) {
+  const x = enrichHotel(h);
+  return {
+    ...x,
+    id: `nu-${h.id}`,
+    nuitee_id: h.id,
+    source: 'nuitee',
+    area: h.address || 'Goa',
+    location: h.address || 'Goa',
+    image: h.photo || '',
+    amenity_keys: h.amenities || [],
+    amenities: (h.amenities || []).filter((a) => a !== 'wifi' && a !== 'parking').map((a) => AMENITY_LABELS[a]).filter(Boolean),
+    price_per_night: h.min_total ? h.min_total / nights : 0,
+    rooms: (h.rooms || []).slice().sort((a, b) => a.total - b.total),
+  };
+}
+
+/** A Nuitee flight journey from liteapi_flight_search in the shape this page uses (price = per person). */
+function mapNuiteeFlight(j, travellers) {
+  const leg = (j.legs || [])[0] || {};
+  const mins = Number(leg.minutes) || 0;
+  const offer = (j.offers || [])[0] || {};
+  return {
+    id: j.key,
+    source: 'nuitee',
+    airline: leg.airline || 'Flight',
+    airline_code: leg.airline_code || '',
+    logo: leg.logo || '',
+    flight_number: leg.flight_no || '',
+    from_loc: leg.from,
+    to_loc: leg.to,
+    departure_date: String(leg.depart || '').slice(0, 10),
+    departure_time: String(leg.depart || '').slice(11, 16),
+    arrival_time: String(leg.arrive || '').slice(11, 16),
+    arrival_date: String(leg.arrive || '').slice(0, 10),
+    duration: mins ? `${Math.floor(mins / 60)}h ${mins % 60}m` : '',
+    stops: Number(leg.stops) || 0,
+    via: leg.via || [],
+    refundable: Boolean(offer.refundable),
+    checked_kg: offer.checked_kg || 0,
+    cabin_kg: offer.cabin_kg || 0,
+    fare_family: offer.fare_family || '',
+    total_price: j.price,
+    price: j.price / Math.max(1, travellers),
+  };
+}
 
 // Fallback seed vehicles if API is empty or connecting
 const FALLBACK_CARS = [
@@ -1036,6 +1088,7 @@ function Step2Hotel({ allHotels = [], pickupDate, dropDate, selectedHotel, setSe
   const [starFilter, setStarFilter] = useState('All');
   const [searchHotelName, setSearchHotelName] = useState(initialSearchQuery || '');
   const [detailsHotel, setDetailsHotel] = useState(null);
+  const [roomsOpenFor, setRoomsOpenFor] = useState(null); // Nuitee hotel whose room list is open
 
   const validPickup = pickupDate || getTodayDateStr();
   const validDrop = dropDate || getNextDayDateStr(validPickup);
@@ -1047,17 +1100,27 @@ function Step2Hotel({ allHotels = [], pickupDate, dropDate, selectedHotel, setSe
     setError('');
     
     try {
+      const locClean = (locationToSearch || 'Goa').toLowerCase().replace(/,?\s*goa\s*$/, '').replace(/\b(north|south)\b/g, '').trim();
+      // 1) Live Goa hotels from Nuitee (same list as the Hotels page).
+      const res = await api.liteapiSearch({ checkin: validPickup, checkout: validDrop, adults: Math.min(NUITEE_MAX_ADULTS, Math.max(1, memberCount || 2)) });
+      if (res && res.success) {
+        const pool = (res.hotels || []).filter((h) => h.min_total).map((h) => mapNuiteeHotel(h, nights));
+        const results = !locClean ? pool : pool.filter((h) => [h.name, h.address, ...(h.nearPlaces || []), h.beach && h.beach.km <= 2 ? h.beach.name : '']
+          .join(' | ').toLowerCase().includes(locClean));
+        setLiveHotels(results);
+        setHasSearched(true);
+        return;
+      }
+      // 2) Nuitee not set up: WOW GOA's own hotels.
       let pool = allHotels;
       if (!pool || pool.length === 0) {
         pool = await api.fetchHotels().catch(() => []);
       }
-      
-      const locClean = (locationToSearch || 'Goa').toLowerCase();
       const results = pool.filter(h => {
         const hName = (h.name || '').toLowerCase();
         const hArea = (h.area || '').toLowerCase();
         const hLoc = (h.location || '').toLowerCase();
-        return locClean === 'goa' || locClean === 'all goa' || hArea.includes(locClean) || hName.includes(locClean) || hLoc.includes(locClean);
+        return !locClean || hArea.includes(locClean) || hName.includes(locClean) || hLoc.includes(locClean);
       });
 
       setLiveHotels(results.length > 0 ? results : pool);
@@ -1069,11 +1132,26 @@ function Step2Hotel({ allHotels = [], pickupDate, dropDate, selectedHotel, setSe
     } finally {
       setLoadingLive(false);
     }
-  }, [searchLoc, allHotels]);
+  }, [searchLoc, allHotels, validPickup, validDrop, nights, memberCount]);
 
   useEffect(() => {
-    handleSearchLive('Goa');
-  }, []);
+    handleSearchLive(searchLoc || 'Goa');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [validPickup, validDrop, memberCount]);
+
+  const selectNuiteeRoom = (h, r, goNext = false) => {
+    setSelectedHotel({
+      ...h,
+      preselected_room: { name: r.name },
+      preselected_rate_plan: { meal_plan_label: MEAL_LABELS[r.meal] || 'Room Only', refundable: r.refundable },
+      _nightPrice: r.total / nights,
+      _totalPrice: r.total,
+      _nights: nights,
+    });
+    setRoomsOpenFor(null);
+    setError('');
+    if (goNext) onNext();
+  };
 
   const handleAreaClick = (area) => {
     const newLoc = area + ', Goa';
@@ -1082,7 +1160,7 @@ function Step2Hotel({ allHotels = [], pickupDate, dropDate, selectedHotel, setSe
   };
 
   const filteredHotels = liveHotels.filter(h => {
-    const stars = String(h.stars || h.star_rating || h.rating || '3');
+    const stars = String(h.stars || h.star_rating || (h.source === 'nuitee' ? '' : h.rating) || (h.source === 'nuitee' ? '' : '3'));
     const name = (h.name || '').toLowerCase();
     const area = (h.area || '').toLowerCase();
     const type = (h.property_type || h.type || '').toLowerCase();
@@ -1291,7 +1369,9 @@ function Step2Hotel({ allHotels = [], pickupDate, dropDate, selectedHotel, setSe
                 position: 'relative'
               }}
               onClick={() => {
-                if (onViewHotelDetails) {
+                if (h.source === 'nuitee') {
+                  setRoomsOpenFor(roomsOpenFor === h.id ? null : h.id);
+                } else if (onViewHotelDetails) {
                   onViewHotelDetails(h);
                 } else {
                   setDetailsHotel(h);
@@ -1303,7 +1383,7 @@ function Step2Hotel({ allHotels = [], pickupDate, dropDate, selectedHotel, setSe
                   <CheckCircle size={28} color="#0052ff" fill="#fff" />
                 </div>
               )}
-              <div className="mmt-hotel-img-wrapper" onClick={(e) => { e.stopPropagation(); if (onViewHotelDetails) onViewHotelDetails(h); else setDetailsHotel(h); }} style={{ cursor: 'pointer', position: 'relative' }}>
+              <div className="mmt-hotel-img-wrapper" onClick={(e) => { e.stopPropagation(); if (h.source === 'nuitee') setRoomsOpenFor(roomsOpenFor === h.id ? null : h.id); else if (onViewHotelDetails) onViewHotelDetails(h); else setDetailsHotel(h); }} style={{ cursor: 'pointer', position: 'relative' }}>
                 <img 
                   src={h.image || h.photo || `https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=400&q=80`} 
                   alt={h.name} 
@@ -1311,10 +1391,10 @@ function Step2Hotel({ allHotels = [], pickupDate, dropDate, selectedHotel, setSe
                   onError={(e) => { e.target.src = 'https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=400&q=80'; }}
                 />
                 <span className="position-absolute top-0 start-0 m-3 badge bg-dark text-white rounded-pill shadow-sm">
-                  {h.badge || 'Verified Stay'}
+                  {h.source === 'nuitee' ? (h.property_type && h.property_type !== 'Other' ? h.property_type : 'Live price') : (h.badge || 'Verified Stay')}
                 </span>
                 <div className="position-absolute bottom-0 end-0 m-2 badge bg-dark bg-opacity-75 text-white rounded shadow-sm">
-                  View Details
+                  {h.source === 'nuitee' ? 'Choose Room' : 'View Details'}
                 </div>
               </div>
               
@@ -1335,6 +1415,18 @@ function Step2Hotel({ allHotels = [], pickupDate, dropDate, selectedHotel, setSe
                     </div>
                   </div>
                   
+                  {h.source === 'nuitee' ? (h.rating ? (
+                    <div className="d-flex flex-column align-items-end">
+                      <div className="d-flex align-items-center bg-success text-white px-2 py-1 rounded mb-1">
+                        <span className="fw-bold fs-6">{Number(h.rating).toFixed(1)}</span>
+                        <span className="ms-1 small">/ 10</span>
+                      </div>
+                      <span className="small text-muted fw-semibold">
+                        {h.rating >= 9 ? 'Excellent' : h.rating >= 8 ? 'Very Good' : h.rating >= 7 ? 'Good' : 'Rated'}
+                        {h.review_count ? ` · ${h.review_count} reviews` : ''}
+                      </span>
+                    </div>
+                  ) : null) : (
                   <div className="d-flex flex-column align-items-end">
                     <div className="d-flex align-items-center bg-success text-white px-2 py-1 rounded mb-1">
                       <span className="fw-bold fs-6">{h.rating || 4.5}</span>
@@ -1342,12 +1434,25 @@ function Step2Hotel({ allHotels = [], pickupDate, dropDate, selectedHotel, setSe
                     </div>
                     <span className="small text-muted fw-semibold">Excellent</span>
                   </div>
+                  )}
                 </div>
 
                 <div className="mt-3">
+                  {h.source === 'nuitee' ? (
+                    <>
+                      {h.beach && <div className="small text-info-emphasis mb-1">🏖️ About {h.beach.km < 1 ? `${Math.max(100, Math.round(h.beach.km * 10) * 100)} m` : `${h.beach.km.toFixed(1)} km`} from {h.beach.name}</div>}
+                      <span className={`${h.refundable_available ? 'text-success' : 'text-danger'} small fw-bold d-flex align-items-center mb-1`}>
+                        <Check size={14} className="me-1" /> {h.refundable_available ? 'Free cancellation rooms available' : 'Non-refundable rates'}
+                      </span>
+                      {isSelected && selectedHotel?.preselected_room?.name && (
+                        <div className="small text-primary fw-semibold mb-1">✓ {selectedHotel.preselected_room.name} · {selectedHotel.preselected_rate_plan?.meal_plan_label}</div>
+                      )}
+                    </>
+                  ) : (
                   <span className="text-success small fw-bold d-flex align-items-center mb-1">
                     <Check size={14} className="me-1" /> Free Cancellation till 24 hrs before check-in
                   </span>
+                  )}
                   <div className="text-muted small">
                     {h.amenities ? (Array.isArray(h.amenities) ? h.amenities.slice(0, 4).join(' • ') : h.amenities) : 'Free WiFi • Pool • Breakfast'}
                   </div>
@@ -1355,10 +1460,11 @@ function Step2Hotel({ allHotels = [], pickupDate, dropDate, selectedHotel, setSe
 
                 <div className="mmt-hotel-price-row">
                   <div>
-                    <span className="mmt-hotel-price">₹{nightPrice.toLocaleString('en-IN')}</span>
+                    {h.source === 'nuitee' && <div className="text-muted" style={{ fontSize: '11px' }}>{isSelected ? 'Your room' : 'Starting from'}</div>}
+                    <span className="mmt-hotel-price">₹{Math.round(isSelected && selectedHotel?._nightPrice ? selectedHotel._nightPrice : nightPrice).toLocaleString('en-IN')}</span>
                     <span className="mmt-hotel-per-night"> / night</span>
                     <div className="text-muted" style={{ fontSize: '11px' }}>
-                      ₹{totalHotelPrice.toLocaleString('en-IN')} for {nights} night{nights > 1 ? 's' : ''} (excl. taxes)
+                      ₹{Math.round(isSelected && selectedHotel?._totalPrice ? selectedHotel._totalPrice : totalHotelPrice).toLocaleString('en-IN')} for {nights} night{nights > 1 ? 's' : ''}{h.source === 'nuitee' ? ' (1 room, live price)' : ' (excl. taxes)'}
                     </div>
                   </div>
                   <button 
@@ -1366,16 +1472,50 @@ function Step2Hotel({ allHotels = [], pickupDate, dropDate, selectedHotel, setSe
                     className={`btn btn-sm ${isSelected ? 'btn-success text-white' : 'btn-outline-primary'} px-3 fw-bold rounded-pill d-flex align-items-center gap-1`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (onViewHotelDetails) {
+                      if (h.source === 'nuitee') {
+                        setRoomsOpenFor(roomsOpenFor === h.id ? null : h.id);
+                      } else if (onViewHotelDetails) {
                         onViewHotelDetails(h);
                       } else {
                         setDetailsHotel(h);
                       }
                     }}
                   >
-                    {isSelected ? '✓ Selected • View Details' : 'View Details'}
+                    {h.source === 'nuitee'
+                      ? (isSelected ? '✓ Selected • Change Room' : (roomsOpenFor === h.id ? 'Hide Rooms' : 'Choose Room'))
+                      : (isSelected ? '✓ Selected • View Details' : 'View Details')}
                   </button>
                 </div>
+
+                {h.source === 'nuitee' && roomsOpenFor === h.id && (
+                  <div className="mt-3 border-top pt-2" onClick={(e) => e.stopPropagation()}>
+                    <div className="small fw-bold text-dark mb-2">Choose a room · price for {nights} night{nights > 1 ? 's' : ''}</div>
+                    {(h.rooms || []).slice(0, 10).map((r, ri) => {
+                      const roomSelected = isSelected && selectedHotel?.preselected_room?.name === r.name && selectedHotel?._totalPrice === r.total;
+                      return (
+                        <div key={ri} className={`d-flex align-items-center justify-content-between gap-2 py-2 ${ri ? 'border-top' : ''}`}>
+                          <div className="small" style={{ minWidth: 0 }}>
+                            <div className="fw-semibold text-dark text-truncate" title={r.name}>{r.name}</div>
+                            <div className="text-muted">
+                              {MEAL_LABELS[r.meal] || 'Room Only'} · <span className={r.refundable ? 'text-success' : 'text-danger'}>{r.refundable ? 'Free cancellation' : 'Non-refundable'}</span>
+                            </div>
+                          </div>
+                          <div className="text-end flex-shrink-0">
+                            <div className="fw-bold text-dark">₹{Math.round(r.total).toLocaleString('en-IN')}</div>
+                            <button type="button" className={`btn btn-sm ${roomSelected ? 'btn-success text-white' : 'btn-primary'} rounded-pill px-3 py-0 fw-bold`}
+                              onClick={() => selectNuiteeRoom(h, r)}>
+                              {roomSelected ? '✓ Selected' : 'Select'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {(h.rooms || []).length > 10 && <div className="small text-muted mt-1">Showing the 10 cheapest rooms.</div>}
+                    {memberCount > NUITEE_MAX_ADULTS && (
+                      <div className="small text-warning-emphasis mt-2">Prices are for 1 room (up to {NUITEE_MAX_ADULTS} guests). For {memberCount} guests WOW GOA will confirm the extra rooms with you.</div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           );
@@ -1813,9 +1953,27 @@ function Step4Flight({ selectedFlight, setSelectedFlight, withFlight, setWithFli
       setError('Please fill From, To, and Date fields.');
       return;
     }
+    if (!['GOI', 'GOX'].includes(fromAirport) && !['GOI', 'GOX'].includes(toAirport)) {
+      setError('We only offer flights to or from Goa. Use GOI (Dabolim) or GOX (Mopa) as From or To.');
+      return;
+    }
     setError('');
     setLoading(true);
     try {
+      // Live fares from Nuitee (same as the Flights page). Prices there are for all travellers together.
+      const travellers = Math.min(NUITEE_MAX_ADULTS, Math.max(1, memberCount || 1));
+      const res = await api.liteapiFlightSearch({ from: fromAirport, to: toAirport, date: flightDate, adults: travellers, cabin: 'ECONOMY' });
+      if (res && res.success) {
+        setFlights((res.journeys || []).slice(0, 40).map((j) => mapNuiteeFlight(j, travellers)));
+        setSearched(true);
+        return;
+      }
+      if (res && res.error && !/not set up/i.test(res.error)) {
+        setFlights([]);
+        setSearched(true);
+        setError(res.error);
+        return;
+      }
       const results = await api.searchFlights(fromAirport, toAirport, flightDate, memberCount, 0, 0, 'economy');
       setFlights(results || []);
       setSearched(true);
@@ -1878,7 +2036,7 @@ function Step4Flight({ selectedFlight, setSelectedFlight, withFlight, setWithFli
           {/* Search Form */}
           <div className="cmt-flight-search-form">
             <div className="cmt-flight-field">
-              <label><PlaneTakeoff size={14} /> From (IATA Code)</label>
+              <label><PlaneTakeoff size={14} /> From (Airport code)</label>
               <input
                 className="cmt-input"
                 placeholder="e.g. DEL, BOM, BLR"
@@ -1890,7 +2048,7 @@ function Step4Flight({ selectedFlight, setSelectedFlight, withFlight, setWithFli
               <label><PlaneLanding size={14} /> To (IATA Code)</label>
               <input
                 className="cmt-input"
-                placeholder="e.g. GOI"
+                placeholder="GOI or GOX"
                 value={toAirport}
                 onChange={e => setToAirport(e.target.value.toUpperCase())}
               />
@@ -1924,7 +2082,7 @@ function Step4Flight({ selectedFlight, setSelectedFlight, withFlight, setWithFli
               {flights.length === 0 && (
                 <div className="text-center py-5 bg-white rounded border">
                   <Plane size={40} opacity={0.3} className="mb-3" />
-                  <h4 className="text-muted">No direct flights found. Showing standard Goa flight options.</h4>
+                  <h4 className="text-muted">No flights found for this date. Try another date or airport.</h4>
                 </div>
               )}
               {flights.map((f, i) => {
@@ -1940,11 +2098,20 @@ function Step4Flight({ selectedFlight, setSelectedFlight, withFlight, setWithFli
                     key={f.id || i} 
                     className="card border-0 shadow-sm rounded mb-3" 
                     style={{ borderWidth: isSelected ? '2px' : '1px', borderStyle: 'solid', borderColor: isSelected ? '#0d6efd' : '#e5e7eb', cursor: 'pointer' }}
-                    onClick={() => onViewFlightDetails ? onViewFlightDetails(f) : setSelectedFlight(f)}
+                    onClick={() => (f.source === 'nuitee' ? setSelectedFlight(isSelected ? null : f) : (onViewFlightDetails ? onViewFlightDetails(f) : setSelectedFlight(f)))}
                   >
                     <div className="card-body p-3 d-flex flex-column flex-md-row align-items-center justify-content-between">
                       <div className="d-flex align-items-center gap-3">
-                        <div className="fw-bold text-dark">{airlineName} ({f.flight_number || '6E-204'})</div>
+                        {f.logo && <img src={f.logo} alt="" style={{ width: 32, height: 32, objectFit: 'contain' }} onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
+                        <div>
+                          <div className="fw-bold text-dark">{airlineName}{f.flight_number ? ` (${f.flight_number})` : ''}</div>
+                          {f.source === 'nuitee' && (
+                            <div className="small text-muted">
+                              {f.checked_kg ? `${f.checked_kg} kg check-in` : 'Cabin bag only'}{f.cabin_kg ? ` · ${f.cabin_kg} kg cabin` : ''}
+                              {' · '}<span className={f.refundable ? 'text-success' : 'text-danger'}>{f.refundable ? 'Refundable' : 'Non-refundable'}</span>
+                            </div>
+                          )}
+                        </div>
                       </div>
                       
                       <div className="d-flex align-items-center gap-4 my-2 my-md-0">
@@ -1952,7 +2119,10 @@ function Step4Flight({ selectedFlight, setSelectedFlight, withFlight, setWithFli
                           <div className="fw-bold text-dark">{depTime}</div>
                           <span className="text-muted small">{f.from_loc || fromAirport}</span>
                         </div>
-                        <span className="small text-muted">✈️ 2h 30m</span>
+                        <div className="text-center small text-muted">
+                          <div>✈️ {f.duration || ''}</div>
+                          {f.source === 'nuitee' && <div>{f.stops ? `${f.stops} stop${f.stops > 1 ? 's' : ''}${f.via && f.via.length ? ` via ${f.via.join(', ')}` : ''}` : 'Non-stop'}</div>}
+                        </div>
                         <div className="text-center">
                           <div className="fw-bold text-dark">{arrTime}</div>
                           <span className="text-muted small">{f.to_loc || toAirport}</span>
@@ -1960,21 +2130,23 @@ function Step4Flight({ selectedFlight, setSelectedFlight, withFlight, setWithFli
                       </div>
 
                       <div className="text-end">
-                        <div className="fw-bold text-dark fs-5">₹{price.toLocaleString('en-IN')}</div>
-                        <div className="small text-muted mb-2">Total: ₹{totalFlightPrice}</div>
+                        <div className="fw-bold text-dark fs-5">₹{Math.round(price).toLocaleString('en-IN')}<span className="small text-muted fw-normal"> / person</span></div>
+                        <div className="small text-muted mb-2">Total: ₹{f.total_price ? Math.round(f.total_price).toLocaleString('en-IN') : totalFlightPrice}</div>
                         <button 
                           type="button" 
                           className={`btn btn-sm ${isSelected ? 'btn-success text-white' : 'btn-outline-primary'} rounded-pill px-3 fw-bold`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            if (onViewFlightDetails) {
+                            if (f.source === 'nuitee') {
+                              setSelectedFlight(isSelected ? null : f);
+                            } else if (onViewFlightDetails) {
                               onViewFlightDetails(f);
                             } else {
                               setSelectedFlight(f);
                             }
                           }}
                         >
-                          {isSelected ? '✓ Selected • View Details' : 'View Details & Select'}
+                          {f.source === 'nuitee' ? (isSelected ? '✓ Selected' : 'Select Flight') : (isSelected ? '✓ Selected • View Details' : 'View Details & Select')}
                         </button>
                       </div>
                     </div>
@@ -2088,7 +2260,10 @@ function Step5ReviewPay({ selectedVehicle, selectedTaxi, selectedHotel, selected
   const taxiCalc = selectedTaxi ? calculateCraftTaxiPrice(selectedTaxi, { ...selectedTaxi, nights }) : { total: 0, unitPrice: 0, distanceKm: 0 };
   const taxiPrice = taxiCalc.total;
   const hotelPrice = selectedHotel ? (selectedHotel._totalPrice || (parseFloat(selectedHotel.price_per_night || selectedHotel.price || 2500) * nights)) : 0;
-  const flightPrice = withFlight && selectedFlight ? (parseFloat(selectedFlight.price) || 4500) * memberCount : 0;
+  // Nuitee fares are for all travellers together (total_price); others are per person.
+  const flightPrice = withFlight && selectedFlight
+    ? (selectedFlight.total_price && memberCount <= NUITEE_MAX_ADULTS ? Math.round(selectedFlight.total_price) : Math.round((parseFloat(selectedFlight.price) || 4500) * memberCount))
+    : 0;
   const activitiesPrice = (selectedActivities || []).reduce((sum, act) => sum + (parseFloat(act.price) || 0) * memberCount, 0);
 
   const subtotal = vehiclePrice + taxiPrice + hotelPrice + flightPrice + activitiesPrice;
@@ -2233,6 +2408,7 @@ function Step5ReviewPay({ selectedVehicle, selectedTaxi, selectedHotel, selected
           id: selectedHotel.id,
           name: selectedHotel.name,
           price: hotelPrice,
+          ...(selectedHotel.source === 'nuitee' ? { source: 'nuitee', nuitee_hotel_id: selectedHotel.nuitee_id, address: selectedHotel.address || '' } : {}),
           ...(selectedHotel.preselected_room?.name ? { room_type_name: selectedHotel.preselected_room.name } : {}),
           ...(selectedHotel.preselected_rate_plan?.meal_plan_label || selectedHotel.preselected_rate_plan?.name || selectedHotel.preselected_rate_plan?.meal_plan ? {
             meal_plan: selectedHotel.preselected_rate_plan?.meal_plan_label || selectedHotel.preselected_rate_plan?.name || selectedHotel.preselected_rate_plan?.meal_plan
@@ -2246,6 +2422,16 @@ function Step5ReviewPay({ selectedVehicle, selectedTaxi, selectedHotel, selected
           ...(selectedFlight.flight_number ? { flight_number: selectedFlight.flight_number } : {}),
           ...(selectedFlight.from_loc || selectedFlight.from ? { from: selectedFlight.from_loc || selectedFlight.from } : {}),
           ...(selectedFlight.to_loc || selectedFlight.to ? { to: selectedFlight.to_loc || selectedFlight.to } : {}),
+          ...(selectedFlight.source === 'nuitee' ? {
+            source: 'nuitee',
+            date: selectedFlight.departure_date,
+            departure_time: selectedFlight.departure_time,
+            arrival_time: selectedFlight.arrival_time,
+            stops: selectedFlight.stops,
+            checked_kg: selectedFlight.checked_kg,
+            refundable: selectedFlight.refundable,
+            note: 'Live Nuitee fare at selection; WOW GOA confirms the ticket',
+          } : {}),
           price: flightPrice
         } : null,
         members: memberCount,
@@ -2506,7 +2692,7 @@ function Step5ReviewPay({ selectedVehicle, selectedTaxi, selectedHotel, selected
                       </div>
                     )}
                     <div className="text-muted small">
-                      ₹{Number(selectedFlight.price || 4500).toLocaleString('en-IN')} × {memberCount} passenger{memberCount > 1 ? 's' : ''}
+                      ₹{Math.round(Number(selectedFlight.price || 4500)).toLocaleString('en-IN')} × {memberCount} passenger{memberCount > 1 ? 's' : ''}
                     </div>
                   </div>
                 </div>

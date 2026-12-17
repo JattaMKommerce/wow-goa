@@ -20,6 +20,7 @@ final class LiteApiFlights
     const MAX_CHILDREN = 6;
     const PAX_TYPES = ['ADT' => 0, 'CHD' => 1, 'INF' => 2];
     const CABINS = ['ECONOMY', 'PREMIUM_ECONOMY', 'BUSINESS', 'FIRST'];
+    const GOA_AIRPORTS = ['GOI', 'GOX'];   // Dabolim, Mopa: every flight must start or end here
 
     // ── airports ───────────────────────────────────────────────────────────
 
@@ -60,6 +61,10 @@ final class LiteApiFlights
         $from = strtoupper(trim($from)); $to = strtoupper(trim($to));
         if (!preg_match('/^[A-Z]{3}$/', $from) || !preg_match('/^[A-Z]{3}$/', $to)) return self::err('Choose the From and To airports.', 400);
         if ($from === $to) return self::err('From and To must be different.', 400);
+        // WOW GOA sells Goa flights only: one end must be a Goa airport (Dabolim GOI or Mopa GOX).
+        if (!in_array($from, self::GOA_AIRPORTS, true) && !in_array($to, self::GOA_AIRPORTS, true)) {
+            return self::err('We only offer flights to or from Goa. Choose Goa (GOI Dabolim or GOX Mopa) as From or To.', 400);
+        }
         if ($bad = self::validDate($date, 'Departure')) return $bad;
         if ($returnDate !== '') {
             if ($bad = self::validDate($returnDate, 'Return')) return $bad;
@@ -293,6 +298,25 @@ final class LiteApiFlights
     public static function book(string $prebookId, string $clientReference): array
     {
         if (!LiteApiService::bookingAllowed()) return self::err('Online booking for these flights is not switched on yet.', 403);
+        if (LiteApiService::isDummy()) {
+            // Dummy mode: no call to Nuitee, no ticket. A made-up booking from the held fare.
+            $pb = self::savedPrebook($prebookId) ?: [];
+            $price = (float)($pb['price'] ?? 0);
+            $base = (float)($pb['base_price'] ?? $price);
+            return self::ok(['booking' => [
+                'reference' => LiteApiService::dummyReference(),
+                'booking_ref' => 'TEST-' . strtoupper(bin2hex(random_bytes(3))),
+                'status' => 'BOOKED',
+                'payment_status' => 'DUMMY',
+                'pnr' => 'TEST' . strtoupper(bin2hex(random_bytes(1))),
+                'ticket_limit' => '',
+                'price' => $price,
+                'fare_amount' => $base,
+                'extras_amount' => round($price - $base, 2),
+                'currency' => (string)($pb['currency'] ?? 'INR'),
+                'dummy' => true,
+            ]]);
+        }
         $res = LiteApiService::apiCall('POST', '/flights/bookings/', [
             'prebookId' => $prebookId,
             'payment' => ['method' => 'ACC_CREDIT_CARD'],
@@ -370,6 +394,9 @@ final class LiteApiFlights
     public static function cancel(string $reference): array
     {
         if (!preg_match('/^[A-Za-z0-9_-]{3,80}$/', $reference)) return self::err('Booking not found.', 404);
+        if (LiteApiService::isDummyReference($reference)) {
+            return self::ok(['cancel' => ['status' => 'CANCELLED', 'final' => true, 'refund_amount' => null, 'cancellation_fee' => 0.0, 'currency' => 'INR', 'dummy' => true]]);
+        }
         $res = LiteApiService::apiCall('POST', '/flights/bookings/' . rawurlencode($reference) . '/cancellations', null, 120);
         if (empty($res['success'])) {
             $code = (string)($res['api_code'] ?? '');
@@ -535,7 +562,8 @@ final class LiteApiFlights
 
     private static function cachePath(string $name): string
     {
-        return rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'wg_liteapi_' . preg_replace('/[^a-z0-9_]/i', '', $name) . '.json';
+        // Test (sand_) and live (prod_) results are cached apart, so switching keys never shows old data.
+        return rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'wg_liteapi_' . LiteApiService::environment() . '_' . preg_replace('/[^a-z0-9_]/i', '', $name) . '.json';
     }
 
     private static function cached(string $file, int $maxAge)

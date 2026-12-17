@@ -968,12 +968,38 @@ function dispatchBookingVoucherEmail($pdo, $bookingId, $recipientOverride = null
     $bCustom = json_decode((string)($booking['customizations'] ?? ''), true);
     $hotelRoom = htmlspecialchars($booking['room_type'] ?? ((is_array($bCustom) && !empty($bCustom['room_name'])) ? (string)$bCustom['room_name'] : 'Standard Resort Room'));
 
+    // Nuitee (LiteAPI) hotel / flight bookings
+    $nuC = is_array($bCustom) ? $bCustom : [];
+    $isNuitee = ($nuC['supplier'] ?? '') === 'nuitee';
+    $isNuFlight = $isNuitee && (($nuC['product'] ?? '') === 'flight' || $bType === 'flight');
+    if ($isNuFlight) $isHotelBooking = false;
+    $dropLocLabel = 'Return / Drop Location';
+    $showDropLoc = true;
+
     $sectionHeader = $isHotelBooking ? 'Reserved Stay & Room Details' : 'Reserved Vehicle / Service Details';
     $primaryRowLabel = $isHotelBooking ? 'Room Category' : 'Commercial Plate';
     $primaryRowVal = $isHotelBooking ? $hotelRoom : $plate;
     $pickupLabel = $isHotelBooking ? 'Check-in Schedule' : 'Pickup Schedule';
     $dropLabel = $isHotelBooking ? 'Check-out Schedule' : 'Return Schedule';
     $locLabel = $isHotelBooking ? 'Property Location' : 'Pickup Location';
+    if ($isNuitee && $isHotelBooking) {
+        $addr = trim((string)($nuC['hotel_address'] ?? ''));
+        if ($addr !== '') $pickupLoc = htmlspecialchars($addr);
+        $ref = trim((string)($nuC['nu_hotel_confirmation'] ?? '')) ?: trim((string)($nuC['nu_reference'] ?? ''));
+        if (!empty($nuC['board'])) $hotelRoom .= ' · ' . htmlspecialchars((string)$nuC['board']);
+        $primaryRowVal = $hotelRoom . ($ref !== '' ? '<br><span style="color:#475569;font-weight:600;">Confirmation: ' . htmlspecialchars($ref) . '</span>' : '');
+        $showDropLoc = false;
+    }
+    if ($isNuFlight) {
+        $pnr = trim((string)($nuC['pnr'] ?? ''));
+        $sectionHeader = 'Flight Details';
+        $primaryRowLabel = $pnr !== '' ? 'Airline PNR' : 'Booking Reference';
+        $primaryRowVal = htmlspecialchars($pnr !== '' ? $pnr : (string)($nuC['nu_booking_ref'] ?? ($nuC['nu_reference'] ?? '—')));
+        $pickupLabel = 'Departure';
+        $dropLabel = 'Arrival';
+        $locLabel = 'From';
+        $dropLocLabel = 'To';
+    }
 
     $guidelinesHtml = $isHotelBooking ? <<<GUIDELINES
         <li>Please present a <strong>Valid Physical Government ID</strong> (Aadhaar / Passport / Voter ID) for all adult guests at hotel check-in.</li>
@@ -987,6 +1013,18 @@ GUIDELINES
         <li>Vehicle should be returned with the same fuel level as recorded during handover.</li>
         <li>For airport delivery, our handover executive coordinates directly outside arrivals.</li>
 GUIDELINES;
+
+    if ($isNuFlight) {
+        $guidelinesHtml = <<<GUIDELINES
+        <li>Reach the airport at least <strong>2 hours before departure</strong>. Check-in counters close 45 to 60 minutes before departure.</li>
+        <li>Every traveller needs a <strong>valid photo ID</strong> matching the name on the ticket (Aadhaar / Passport / Driving Licence / Voter ID).</li>
+        <li>Do <strong>web check-in</strong> on the airline website with your PNR. Full flight, traveller and baggage details are in the attached PDF.</li>
+        <li>For changes or cancellation, contact our 24x7 Goa support team.</li>
+GUIDELINES;
+    }
+    $dropLocRow = $showDropLoc
+        ? '<div class="info-row"><span class="info-label">' . $dropLocLabel . '</span><span class="info-val">📍 ' . $dropLoc . '</span></div>'
+        : '';
 
     $subject = "🎟️ Booking Voucher & Confirmation #{$bId} — {$itemName} | WOW GOA";
 
@@ -1056,7 +1094,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helve
       <div class="info-row"><span class="info-label">{$pickupLabel}</span><span class="info-val">{$pickupDate} at {$pickupTime}</span></div>
       <div class="info-row"><span class="info-label">{$locLabel}</span><span class="info-val">📍 {$pickupLoc}</span></div>
       <div class="info-row"><span class="info-label">{$dropLabel}</span><span class="info-val">{$dropDate} at {$dropTime}</span></div>
-      <div class="info-row"><span class="info-label">Return / Drop Location</span><span class="info-val">📍 {$dropLoc}</span></div>
+      {$dropLocRow}
     </div>
 
     <div class="highlight-box">
