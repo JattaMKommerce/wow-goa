@@ -195,13 +195,19 @@ final class LiteApiService
     public static function liveBookingMode(): string
     {
         $m = strtolower(trim(self::env('LITEAPI_LIVE_BOOKING')));
-        return in_array($m, ['on', 'staff', 'dummy'], true) ? $m : 'off';
+        return in_array($m, ['on', 'staff', 'dummy', 'demo'], true) ? $m : 'off';
     }
 
     /** True when bookings are simulated (dummy mode with the live key). */
     public static function isDummy(): bool
     {
-        return self::environment() === 'live' && self::liveBookingMode() === 'dummy';
+        return self::environment() === 'live' && in_array(self::liveBookingMode(), ['dummy', 'demo'], true);
+    }
+
+    /** 'demo' = every visitor can try the booking flow; bookings are simulated, no payment is asked. */
+    public static function isPublicDemo(): bool
+    {
+        return self::environment() === 'live' && self::liveBookingMode() === 'demo';
     }
 
     /** Reference of a simulated booking: DUMMY-XXXXXXXX. Such bookings are never sent to Nuitee. */
@@ -221,7 +227,7 @@ final class LiteApiService
             return in_array(PHP_SAPI, ['cli-server', 'cli'], true) || strtolower(self::env('LITEAPI_TEST_BOOKING')) === 'on';
         }
         $mode = self::liveBookingMode();
-        return $mode === 'on' || (in_array($mode, ['staff', 'dummy'], true) && self::$staffRequest);
+        return $mode === 'on' || $mode === 'demo' || (in_array($mode, ['staff', 'dummy'], true) && self::$staffRequest);
     }
 
     /** Confirms the price of one room offer. The result is kept on the server for the booking step. */

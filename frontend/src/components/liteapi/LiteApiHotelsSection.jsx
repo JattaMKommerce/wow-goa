@@ -47,7 +47,7 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
       if (cancelled) return;
       setEnabled(Boolean(s && s.success && s.configured));
       setCanBook(Boolean(s && s.success && s.booking_enabled));
-      setStaffBooking(s && s.success && s.booking_enabled && ['staff', 'dummy'].includes(s.booking_mode) ? s.booking_mode : '');
+      setStaffBooking(s && s.success && s.booking_enabled && ['staff', 'dummy', 'demo'].includes(s.booking_mode) ? s.booking_mode : '');
     });
     check();
     // Staff-only booking depends on who is logged in: check again when the user comes back to the tab.
@@ -311,7 +311,7 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
       </div>
 
       {openHotel && state.query && (
-        <LiteApiHotelModal hotel={openHotel} query={state.query} bookingEnabled={canBook} onClose={() => setOpenHotel(null)} />
+        <LiteApiHotelModal hotel={openHotel} query={state.query} bookingEnabled={canBook} demo={staffBooking === 'demo'} onClose={() => setOpenHotel(null)} />
       )}
       <style>{`
         .la-spin{animation:laspin 1s linear infinite}@keyframes laspin{to{transform:rotate(360deg)}}

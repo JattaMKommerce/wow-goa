@@ -179,6 +179,7 @@ function liteapiBook(PDO $pdo, array $p): void
     if (strlen($phone) < 10 || strlen($phone) > 15) liteapiRespond(['success' => false, 'error' => 'Please enter a valid mobile number.', 'http_code' => 400]);
     if (!filter_var($email, FILTER_VALIDATE_EMAIL)) liteapiRespond(['success' => false, 'error' => 'Please enter a valid email address (the voucher is sent there).', 'http_code' => 400]);
     $utr = strtoupper(preg_replace('/\s+/', '', (string)($p['utr'] ?? '')));
+    if (LiteApiService::isPublicDemo()) $utr = 'DEMO' . strtoupper(bin2hex(random_bytes(5))); // demo: no payment is asked
     if (!preg_match('/^[A-Z0-9]{6,22}$/', $utr)) {
         liteapiRespond(['success' => false, 'error' => 'Please pay with the UPI QR and enter the 12-digit UTR / transaction reference.', 'http_code' => 400]);
     }
@@ -465,6 +466,7 @@ function liteapiFlightBook(PDO $pdo, array $p): void
     $pb = LiteApiFlights::savedPrebook($prebookId);
     if (!$pb) $fail('This fare hold has expired. Please search again.', 409);
     $utr = strtoupper(preg_replace('/\s+/', '', (string)($p['utr'] ?? '')));
+    if (LiteApiService::isPublicDemo()) $utr = 'DEMO' . strtoupper(bin2hex(random_bytes(5))); // demo: no payment is asked
     if (!preg_match('/^[A-Z0-9]{6,22}$/', $utr)) $fail('Please pay with the UPI QR and enter the 12-digit UTR / transaction reference.');
     $dupe = $pdo->prepare("SELECT id FROM bookings WHERE payment_reference = ? OR customer_payment_utr = ? LIMIT 1");
     $dupe->execute([$utr, $utr]);

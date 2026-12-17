@@ -7,6 +7,18 @@ import { AlertTriangle, FlaskConical } from 'lucide-react';
  * mode 'staff': bookings are REAL and charged to WOW GOA's Nuitee account.
  */
 export default function StaffBookingNotice({ mode = 'staff' }) {
+  if (mode === 'demo') {
+    return (
+      <div className="alert alert-warning d-flex gap-2 align-items-start small mb-3">
+        <FlaskConical size={18} className="flex-shrink-0 mt-1" />
+        <div>
+          <strong>DEMO MODE: try our booking flow.</strong> Bookings made here are <strong>tests only</strong>:
+          nothing is booked with the hotel or airline and <strong>no payment is taken</strong>, so please do not pay anything.
+          You will get a demo voucher by email, marked &ldquo;not valid for travel&rdquo;.
+        </div>
+      </div>
+    );
+  }
   if (mode === 'dummy') {
     return (
       <div className="alert alert-info d-flex gap-2 align-items-start small mb-3">

@@ -55,7 +55,7 @@ function Segments({ segments }) {
  * Nuitee (LiteAPI) flight popup: trip + fare options -> price check (verify)
  * -> travellers + contact (fare held) -> extras: bags + seats -> UPI QR/UTR -> booked (-> optional cancel).
  */
-export default function LiteApiFlightModal({ journey, query, bookingEnabled = false, onClose }) {
+export default function LiteApiFlightModal({ journey, query, bookingEnabled = false, demo = false, onClose }) {
   useScrollLock(true, 'liteapi-flight');
   const [step, setStep] = useState('fares'); // fares | travellers | extras | pay | done
   const [busy, setBusy] = useState('');
@@ -122,12 +122,12 @@ export default function LiteApiFlightModal({ journey, query, bookingEnabled = fa
 
   const doBook = (e) => {
     e.preventDefault();
-    if (!/^[A-Za-z0-9]{6,22}$/.test(utr.replace(/\s+/g, ''))) {
+    if (!demo && !/^[A-Za-z0-9]{6,22}$/.test(utr.replace(/\s+/g, ''))) {
       setError('Please pay with the UPI QR first, then enter the 12-digit UTR / transaction reference.');
       return;
     }
     run('book', async () => {
-      const res = await api.liteapiFlightBook({ prebook_id: hold.prebook.prebook_id, utr });
+      const res = await api.liteapiFlightBook({ prebook_id: hold.prebook.prebook_id, utr: demo ? 'DEMOBOOKING' : utr });
       if (!res.success) { setError(res.error || 'Booking failed.'); return; }
       setBooking(res); setCancelInfo(null); setStep('done');
     });
@@ -178,6 +178,9 @@ export default function LiteApiFlightModal({ journey, query, bookingEnabled = fa
             </div>
           )}
 
+{demo && step !== 'done' && (
+            <div className="alert alert-warning small py-2 mb-3"><strong>DEMO MODE:</strong> this is a test of the booking flow. Nothing is booked with the airline and no payment is taken.</div>
+          )}
           {step === 'fares' && (
             <>
               <Segments segments={journey.segments} />
@@ -365,7 +368,11 @@ export default function LiteApiFlightModal({ journey, query, bookingEnabled = fa
                     {hold.passengers.map((p, i) => <li key={i}>{p.title} {p.first_name} {p.last_name} <span className="text-muted">({TYPE_LABEL[p.type]})</span></li>)}
                   </ul>
                   <h6 className="fw-bold mb-3">Payment</h6>
-                  {payInfo && payInfo.success ? (
+                  {demo ? (
+                    <div className="alert alert-warning small">
+                      <strong>Demo booking: no payment needed.</strong> This website is in test mode, so the flight is <strong>not really booked</strong> and nothing is charged. Do not pay anything. Your demo voucher will be emailed.
+                    </div>
+                  ) : payInfo && payInfo.success ? (
                     <StaticQRPaymentCard amount={totalInr} upiId={payInfo.upi_id} accountName={payInfo.account_name} vendorName="WOW GOA"
                       qrImageUrl={payInfo.qr_image_url} instructions={payInfo.instructions} serviceTitle={`Flight ${title}`}
                       paymentReference={utr} onReferenceChange={setUtr} />
@@ -377,14 +384,17 @@ export default function LiteApiFlightModal({ journey, query, bookingEnabled = fa
                   {ver.environment === 'test' && (
                     <div className="alert alert-info small py-2">Test booking: made in the Nuitee <strong>test</strong> system (no real ticket, no charge). Type any 12-digit number as the UTR.</div>
                   )}
-                  <button type="submit" className="btn btn-success w-100 fw-semibold py-2" disabled={!!busy || !(payInfo && payInfo.success) || utr.trim().length < 6}>
-                    {busy === 'book' ? <><Loader2 size={16} className="la-spin" /> Booking… (up to 30 seconds)</> : `I have paid · Confirm booking · ${money(totalInr, 'INR')}`}
+                  <button type="submit" className="btn btn-success w-100 fw-semibold py-2" disabled={!!busy || (!demo && (!(payInfo && payInfo.success) || utr.trim().length < 6))}>
+                    {busy === 'book' ? <><Loader2 size={16} className="la-spin" /> Booking… (up to 30 seconds)</> : demo ? `Confirm DEMO booking (no payment) · ${money(totalInr, 'INR')}` : `I have paid · Confirm booking · ${money(totalInr, 'INR')}`}
                   </button>
                 </form>
               </div>
             </div>
           )}
 
+{step === 'done' && booking && demo && (
+            <div className="alert alert-warning fw-semibold small mb-3">DEMO BOOKING - NOT VALID FOR TRAVEL. This was a test of the booking flow; nothing was booked and no payment was taken.</div>
+          )}
           {step === 'done' && booking && (
             <div className="mx-auto" style={{ maxWidth: 680 }}>
               <div className="text-center mb-3">

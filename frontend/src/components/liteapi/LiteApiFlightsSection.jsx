@@ -105,7 +105,7 @@ export default function LiteApiFlightsSection({ pickupLoc, dropLoc, pickupDate, 
       if (cancelled) return;
       setEnabled(Boolean(s && s.success && s.configured));
       setCanBook(Boolean(s && s.success && s.booking_enabled));
-      setStaffBooking(s && s.success && s.booking_enabled && ['staff', 'dummy'].includes(s.booking_mode) ? s.booking_mode : '');
+      setStaffBooking(s && s.success && s.booking_enabled && ['staff', 'dummy', 'demo'].includes(s.booking_mode) ? s.booking_mode : '');
     });
     check();
     // Staff-only booking depends on who is logged in: check again when the user comes back to the tab.
@@ -279,7 +279,7 @@ export default function LiteApiFlightsSection({ pickupLoc, dropLoc, pickupDate, 
         </div>
       )}
 
-      {open && q && <LiteApiFlightModal journey={open} query={q} bookingEnabled={canBook} onClose={() => setOpen(null)} />}
+      {open && q && <LiteApiFlightModal journey={open} query={q} bookingEnabled={canBook} demo={staffBooking === 'demo'} onClose={() => setOpen(null)} />}
       <style>{`.la-spin{animation:laspin 1s linear infinite}@keyframes laspin{to{transform:rotate(360deg)}}`}</style>
     </section>
   );

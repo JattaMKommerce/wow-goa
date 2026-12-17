@@ -15,7 +15,7 @@ import { CancellationList, money, shortDate } from '../hotelbeds/hotelbedsUi';
  * -> lead guest + UPI QR/UTR -> booked (-> optional cancel).
  * Booking shows only when the server allows it (test key, or live booking switched on).
  */
-export default function LiteApiHotelModal({ hotel, query, bookingEnabled = false, onClose }) {
+export default function LiteApiHotelModal({ hotel, query, bookingEnabled = false, demo = false, onClose }) {
   useScrollLock(true, 'liteapi-hotel');
   const [state, setState] = useState({ loading: true, error: '', data: null });
   const [photo, setPhoto] = useState(0);
@@ -61,12 +61,12 @@ export default function LiteApiHotelModal({ hotel, query, bookingEnabled = false
 
   const doBook = (e) => {
     e.preventDefault();
-    if (!/^[A-Za-z0-9]{6,22}$/.test(utr.replace(/\s+/g, ''))) {
+    if (!demo && !/^[A-Za-z0-9]{6,22}$/.test(utr.replace(/\s+/g, ''))) {
       setError('Please pay with the UPI QR first, then enter the 12-digit UTR / transaction reference.');
       return;
     }
     run('book', async () => {
-      const res = await api.liteapiBook({ prebook_id: pre.prebook.prebook_id, adults: query.adults, ...guest, utr });
+      const res = await api.liteapiBook({ prebook_id: pre.prebook.prebook_id, adults: query.adults, ...guest, utr: demo ? 'DEMOBOOKING' : utr });
       if (!res.success) { setError(res.error || 'Booking failed.'); return; }
       setBooking(res); setCancelInfo(null); setStep('done');
     });
@@ -129,6 +129,9 @@ export default function LiteApiHotelModal({ hotel, query, bookingEnabled = false
           )}
           {!state.loading && state.error && <div className="alert alert-warning">{state.error}</div>}
 
+{demo && step !== 'done' && (
+            <div className="alert alert-warning small py-2 mb-3"><strong>DEMO MODE:</strong> this is a test of the booking flow. Nothing is booked with the hotel and no payment is taken.</div>
+          )}
           {step === 'details' && d && (
             <>
               {images.length > 0 && (
@@ -285,7 +288,11 @@ export default function LiteApiHotelModal({ hotel, query, bookingEnabled = false
                     <div className="col-12"><input className="form-control" placeholder="Special request (optional)" value={guest.remark} onChange={setG('remark')} maxLength={200} /></div>
                   </div>
                   <h6 className="fw-bold mt-4 mb-3">Payment</h6>
-                  {payInfo && payInfo.success ? (
+                  {demo ? (
+                    <div className="alert alert-warning small">
+                      <strong>Demo booking: no payment needed.</strong> This website is in test mode, so the hotel room is <strong>not really booked</strong> and nothing is charged. Do not pay anything. Your demo voucher will be emailed.
+                    </div>
+                  ) : payInfo && payInfo.success ? (
                     <StaticQRPaymentCard
                       amount={pre.total_inr}
                       upiId={payInfo.upi_id}
@@ -307,14 +314,17 @@ export default function LiteApiHotelModal({ hotel, query, bookingEnabled = false
                       Test booking: the hotel is booked in the Nuitee <strong>test</strong> system (no real room, no charge). For testing, type any 12-digit number as the UTR. You don't need to pay.
                     </div>
                   )}
-                  <button type="submit" className="btn btn-success w-100 fw-semibold py-2" disabled={!!busy || !(payInfo && payInfo.success) || utr.trim().length < 6}>
-                    {busy === 'book' ? <><Loader2 size={16} className="la-spin" /> Booking…</> : `I have paid · Confirm booking · ${money(pre.total_inr, 'INR')}`}
+                  <button type="submit" className="btn btn-success w-100 fw-semibold py-2" disabled={!!busy || (!demo && (!(payInfo && payInfo.success) || utr.trim().length < 6))}>
+                    {busy === 'book' ? <><Loader2 size={16} className="la-spin" /> Booking…</> : demo ? `Confirm DEMO booking (no payment) · ${money(pre.total_inr, 'INR')}` : `I have paid · Confirm booking · ${money(pre.total_inr, 'INR')}`}
                   </button>
                 </form>
               </div>
             </div>
           )}
 
+{step === 'done' && booking && demo && (
+            <div className="alert alert-warning fw-semibold small mb-3">DEMO BOOKING - NOT VALID FOR STAY. This was a test of the booking flow; nothing was booked and no payment was taken.</div>
+          )}
           {step === 'done' && booking && (
             <div className="mx-auto" style={{ maxWidth: 640 }}>
               <div className="text-center mb-3">

@@ -128,7 +128,7 @@ function voucherBuildPdfData(PDO $pdo, array $b, array $ctx = []): array {
             $d['info_lines'] = ['Booked by WOW GOA through our hotel partner. Partner reference: ' . $first($c['nu_reference'] ?? '', '—')
                 . ($conf !== '' ? '. Hotel confirmation: ' . $conf : '') . '. Quote these if the hotel asks.'];
             if (($c['environment'] ?? '') === 'test') $d['info_lines'][] = 'TEST booking made in the Nuitee test environment. No real room is reserved.';
-            if (($c['environment'] ?? '') === 'dummy') $d['info_lines'][] = 'DUMMY TEST BOOKING: made to test the WOW GOA booking flow. Not sent to the hotel. No room is reserved.';
+            if (($c['environment'] ?? '') === 'dummy') $d['info_lines'][] = 'DEMO / TEST BOOKING - NOT VALID FOR STAY: made to test the WOW GOA booking flow. Not sent to the hotel, no room is reserved and no payment is taken.';
             $meal = $first($c['board'] ?? '', $b['meal_plan'] ?? '');
             $guestsN = $guestsN ?: (int)($c['adults'] ?? 0);
         } else {
@@ -265,7 +265,7 @@ function voucherBuildPdfData(PDO $pdo, array $b, array $ctx = []): array {
         $d['info_lines'] = ['Booked by WOW GOA through our flight partner. Partner reference: ' . $first($c['nu_booking_ref'] ?? '', $c['nu_reference'] ?? '', '—')
             . ($pnr !== '' ? '. Airline PNR: ' . $pnr . ' (use it for web check-in on the airline website)' : '. The airline PNR is shared once the ticket is issued') . '.'];
         if (($c['environment'] ?? '') === 'test') $d['info_lines'][] = 'TEST booking made in the Nuitee test environment. No real ticket is issued.';
-        if (($c['environment'] ?? '') === 'dummy') $d['info_lines'][] = 'DUMMY TEST BOOKING: made to test the WOW GOA booking flow. Not sent to the airline. No ticket is issued.';
+        if (($c['environment'] ?? '') === 'dummy') $d['info_lines'][] = 'DEMO / TEST BOOKING - NOT VALID FOR TRAVEL: made to test the WOW GOA booking flow. Not sent to the airline, no ticket is issued and no payment is taken.';
 
         foreach (['OUTBOUND' => 'Onward Flight', 'INBOUND' => 'Return Flight'] as $dir => $label) {
             $ls = array_values(array_filter($segs, function ($s) use ($dir) { return strtoupper((string)($s['direction'] ?? 'OUTBOUND')) === $dir; }));

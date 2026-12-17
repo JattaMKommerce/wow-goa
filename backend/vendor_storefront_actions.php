@@ -973,6 +973,7 @@ function dispatchBookingVoucherEmail($pdo, $bookingId, $recipientOverride = null
     $isNuitee = ($nuC['supplier'] ?? '') === 'nuitee';
     $isNuFlight = $isNuitee && (($nuC['product'] ?? '') === 'flight' || $bType === 'flight');
     if ($isNuFlight) $isHotelBooking = false;
+    $isDemoBooking = $isNuitee && (($nuC['environment'] ?? '') === 'dummy'); // simulated test booking
     $dropLocLabel = 'Return / Drop Location';
     $showDropLoc = true;
 
@@ -1027,6 +1028,11 @@ GUIDELINES;
         : '';
 
     $subject = "🎟️ Booking Voucher & Confirmation #{$bId} — {$itemName} | WOW GOA";
+    if ($isDemoBooking) $subject = "[DEMO - NOT VALID FOR TRAVEL] Test booking #{$bId} — {$itemName} | WOW GOA";
+    $demoBannerHtml = $isDemoBooking
+        ? '<div style="background:#FEF3C7;border:2px solid #F59E0B;border-radius:10px;padding:12px 14px;margin:0 0 16px;color:#92400E;font-size:13px;line-height:1.5;"><strong>DEMO / TEST BOOKING - NOT VALID FOR TRAVEL.</strong> This booking was made to test the WOW GOA website. Nothing was booked with the hotel or airline and no payment was taken.</div>'
+        : '';
+    $badgeText = $isDemoBooking ? 'DEMO BOOKING • Not valid for travel' : 'Confirmed';
 
     // Customer portal link: the site the booking came from (wowgoa.in on live), never localhost.
     $reqHost = preg_replace('/[^a-zA-Z0-9.\-:]/', '', $_SERVER['HTTP_HOST'] ?? '');
@@ -1080,9 +1086,10 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helve
   <div class="header">
     <h2 style="margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.5px;">WOW GOA RENTALS & EXPERIENCES</h2>
     <div style="font-size: 13px; opacity: 0.85; margin-top: 4px;">Official Travel Reservation Voucher</div>
-    <div class="badge">Booking #{$bId} • Confirmed</div>
+    <div class="badge">Booking #{$bId} • {$badgeText}</div>
   </div>
   <div class="content">
+    {$demoBannerHtml}
     <p style="font-size: 14px; margin-top: 0;">Dear <strong>{$custName}</strong>,</p>
     <p style="font-size: 13px; color: #475569; line-height: 1.5;">Thank you for booking with WOW GOA! Your reservation is confirmed. Please keep this voucher handy during service coordination.</p>
     {$pdfNoteHtml}
