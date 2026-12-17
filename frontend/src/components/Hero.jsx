@@ -16,6 +16,15 @@ const HOTEL_AREAS = [
   'Varca', 'Cavelossim', 'Verna', 'Palolem', 'Agonda',
   ...GOA_BEACHES.map((b) => b.name),
 ].filter((v, i, all) => all.indexOf(v) === i);
+const GOA_ZONES = ['All of Goa', 'North Goa', 'South Goa'];
+
+// What the hotel list filters on for the typed "Where to stay?" text ('' = all of Goa).
+function hotelAreaFromInput(text) {
+  const w = String(text || '').trim();
+  if (!w || /^(all\s*(of\s*)?)?goa$/i.test(w)) return '';
+  if (/^(north|south)\s+goa$/i.test(w)) return w.toLowerCase().startsWith('n') ? 'North Goa' : 'South Goa';
+  return w.replace(/,?\s*goa\s*$/i, '').trim();
+}
 
 // ─── HIGH-PRECISION TYPEWRITER ENGINE ─────────────────────────────────────────
 // Adds letter-by-letter, pauses for reading, and smoothly deletes back
@@ -123,7 +132,7 @@ export default function Hero({
 
   // Search Widget Internal State
   const [searchTab, setSearchTab] = useState('selfdrive'); // 'selfdrive' | 'cabs' | 'packages' | 'hotels' | 'activities'
-  const [localDestination, setLocalDestination] = useState('Calangute & Baga Beach');
+  const [localDestination, setLocalDestination] = useState(''); // empty = placeholder hint; never auto-filled
   const [localCheckIn, setLocalCheckIn] = useState(() => pickupDate || getTodayDateStr());
   const [localCheckOut, setLocalCheckOut] = useState(() => dropDate || getNextDayDateStr(3));
   // Dates: the calendar never offers past days; drop-off / check-out is at least 1 day after the start.
@@ -141,6 +150,18 @@ export default function Hero({
   // Hotels: own "where to stay" box. It is never filled in automatically (the rotating banner
   // used to overwrite it); empty = all of Goa.
   const [hotelWhere, setHotelWhere] = useState(hotelArea || '');
+  const [whereOpen, setWhereOpen] = useState(false);
+  const [whereIdx, setWhereIdx] = useState(-1);
+  // Our own suggestion list (the browser's datalist showed other places on its own).
+  const whereSuggestions = (() => {
+    const q = hotelWhere.trim().toLowerCase();
+    if (!q) return [...GOA_ZONES, ...HOTEL_AREAS.slice(0, 6)];
+    const zones = GOA_ZONES.filter((z) => z.toLowerCase().includes(q));
+    const areas = HOTEL_AREAS.filter((a) => a.toLowerCase().includes(q))
+      .sort((a, b) => (a.toLowerCase().startsWith(q) ? 0 : 1) - (b.toLowerCase().startsWith(q) ? 0 : 1));
+    return [...zones, ...areas].slice(0, 8);
+  })();
+  const pickWhere = (v) => { setHotelWhere(v); setWhereOpen(false); setWhereIdx(-1); };
   const [guestsOpen, setGuestsOpen] = useState(false);
   const guestsRef = useRef(null);
   useEffect(() => {
@@ -202,10 +223,8 @@ export default function Hero({
                d.highlightWord?.toLowerCase() === target ||
                d.name.toLowerCase().includes(target)
       );
-      if (foundIdx !== -1) {
-        setDestIdx(foundIdx);
-        setLocalDestination(`${GOA_DESTINATIONS[foundIdx].name}, Goa`);
-      }
+      // Only the banner changes; the search box keeps what the visitor typed.
+      if (foundIdx !== -1) setDestIdx(foundIdx);
       return nextWord;
     });
   }, []);
@@ -279,7 +298,8 @@ export default function Hero({
     }
 
     if (searchTab === 'hotels') {
-      const area = hotelWhere.replace(/,?\s*goa\s*$/i, '').trim();
+      setWhereOpen(false);
+      const area = hotelAreaFromInput(hotelWhere);
       if (setHotelArea) setHotelArea(area);
       if (setHotelAdults) setHotelAdults(localGuests);
       if (setHotelRooms) setHotelRooms(1);
@@ -852,6 +872,35 @@ export default function Hero({
           color: rgba(255, 255, 255, 0.65);
         }
 
+        .hero-where-pop {
+          position: absolute;
+          bottom: calc(100% + 8px);
+          left: 0;
+          right: 0;
+          z-index: 30;
+          margin: 0;
+          padding: 6px;
+          list-style: none;
+          background: #0f1a2e;
+          border: 1px solid rgba(245, 197, 24, 0.5);
+          border-radius: 12px;
+          box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+          max-height: 300px;
+          overflow-y: auto;
+        }
+        .hero-where-pop li {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: 8px 10px;
+          border-radius: 8px;
+          color: #fff;
+          font-size: 13.5px;
+          cursor: pointer;
+        }
+        .hero-where-pop li svg { opacity: 0.6; flex-shrink: 0; }
+        .hero-where-pop li.zone { font-weight: 700; color: #F5C518; }
+        .hero-where-pop li:hover, .hero-where-pop li.on { background: rgba(245, 197, 24, 0.16); }
         .hero-guests-pop {
           position: absolute;
           bottom: calc(100% + 8px);
@@ -1219,6 +1268,7 @@ export default function Hero({
                         type="text"
                         className="search-field-input"
                         placeholder="e.g. Mopa Airport / Calangute / Panaji"
+                        autoComplete="off"
                         value={localDestination}
                         onChange={(e) => setLocalDestination(e.target.value)}
                       />
@@ -1275,6 +1325,7 @@ export default function Hero({
                         type="text"
                         className="search-field-input"
                         placeholder="e.g. Manohar Intl Airport, Mopa (GOX)"
+                        autoComplete="off"
                         value={transferPickup}
                         onChange={(e) => setTransferPickup(e.target.value)}
                       />
@@ -1289,6 +1340,7 @@ export default function Hero({
                         type="text"
                         className="search-field-input"
                         placeholder="e.g. Candolim / Calangute / Baga"
+                        autoComplete="off"
                         value={transferDropoff}
                         onChange={(e) => setTransferDropoff(e.target.value)}
                       />
@@ -1340,6 +1392,7 @@ export default function Hero({
                         type="text"
                         className="search-field-input"
                         placeholder="e.g. North Goa Beaches, South Goa Villas"
+                        autoComplete="off"
                         value={localDestination}
                         onChange={(e) => setLocalDestination(e.target.value)}
                       />
@@ -1383,7 +1436,7 @@ export default function Hero({
               {/* TAB 4: HOTELS */}
               {searchTab === 'hotels' && (
                 <>
-                  <div className="search-field-box">
+                  <div className="search-field-box" style={{ position: 'relative' }}>
                     <MapPin size={17} className="search-field-icon" />
                     <div className="search-field-content">
                       <span className="search-field-label">Where to stay?</span>
@@ -1392,14 +1445,33 @@ export default function Hero({
                         className="search-field-input"
                         placeholder="All of Goa, or type an area: Calangute, Candolim…"
                         value={hotelWhere}
-                        list="hero-hotel-areas"
                         autoComplete="off"
-                        onChange={(e) => setHotelWhere(e.target.value)}
+                        role="combobox"
+                        aria-expanded={whereOpen}
+                        aria-controls="hero-where-list"
+                        onFocus={() => setWhereOpen(true)}
+                        onBlur={() => setTimeout(() => setWhereOpen(false), 150)}
+                        onChange={(e) => { setHotelWhere(e.target.value); setWhereOpen(true); setWhereIdx(-1); }}
+                        onKeyDown={(e) => {
+                          if (!whereOpen || !whereSuggestions.length) return;
+                          if (e.key === 'ArrowDown') { e.preventDefault(); setWhereIdx((i) => (i + 1) % whereSuggestions.length); }
+                          else if (e.key === 'ArrowUp') { e.preventDefault(); setWhereIdx((i) => (i <= 0 ? whereSuggestions.length - 1 : i - 1)); }
+                          else if (e.key === 'Enter' && whereIdx >= 0) { e.preventDefault(); pickWhere(whereSuggestions[whereIdx]); }
+                          else if (e.key === 'Escape') setWhereOpen(false);
+                        }}
                       />
-                      <datalist id="hero-hotel-areas">
-                        {HOTEL_AREAS.map((a) => <option key={a} value={a} />)}
-                      </datalist>
                     </div>
+                    {whereOpen && whereSuggestions.length > 0 && (
+                      <ul id="hero-where-list" role="listbox" className="hero-where-pop">
+                        {whereSuggestions.map((s, i) => (
+                          <li key={s} role="option" aria-selected={i === whereIdx}
+                            className={`${i === whereIdx ? 'on' : ''}${GOA_ZONES.includes(s) ? ' zone' : ''}`}
+                            onMouseDown={(e) => { e.preventDefault(); pickWhere(s); }}>
+                            <MapPin size={13} /> {s}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
 
                   <div className="search-field-box">
