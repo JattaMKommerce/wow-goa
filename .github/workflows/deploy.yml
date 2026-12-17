@@ -55,9 +55,16 @@ jobs:
           rm -f deploy_staging/backend/*.zip
           rm -f deploy_staging/backend/test_*.php
           rm -f deploy_staging/backend/scratch_*.php
+          # Big media that never changes is already on the server (a deploy only adds/overwrites
+          # files, it never deletes), so it is not sent again: this halves the upload, which
+          # Hostinger cut off after ~2 minutes. To update one of these files, upload it by hand.
+          rm -f deploy_staging/wowgoa-cabs.apk
+          rm -rf deploy_staging/videos
+          ls -la deploy_staging | head -40
           cd deploy_staging
-          zip -r ../deploy_bundle.zip .
+          zip -qr ../deploy_bundle.zip .
           cd ..
+          ls -lh deploy_bundle.zip
 
       - name: 🚀 Send Deployment to cPanel
         env:
@@ -70,7 +77,8 @@ jobs:
             exit 1
           fi
           echo "Uploading deploy package to cPanel (Binary Stream)..."
-          RESPONSE=$(curl -s -w "\n%{http_code}" -X POST \
+          # --retry: a cut-off upload is tried again (re-extracting the same files is harmless)
+          RESPONSE=$(curl -s --connect-timeout 30 --max-time 900 --retry 2 --retry-delay 15 --retry-all-errors -w "\n%{http_code}" -X POST \
             -H "X-Deploy-Secret: ${DEPLOY_SECRET}" \
             -H "Content-Type: application/octet-stream" \
             --data-binary "@deploy_bundle.zip" \
