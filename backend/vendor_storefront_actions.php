@@ -1000,6 +1000,14 @@ function dispatchBookingVoucherEmail($pdo, $bookingId, $recipientOverride = null
         $dropLabel = 'Arrival';
         $locLabel = 'From';
         $dropLocLabel = 'To';
+        // Full airport names (like the hotel's full address): "Mumbai (BOM)".
+        $nuSegs = array_values(array_filter(is_array($nuC['segments'] ?? null) ? $nuC['segments'] : [], 'is_array'));
+        $nuOut = array_values(array_filter($nuSegs, function ($s) { return strtoupper((string)($s['direction'] ?? 'OUTBOUND')) !== 'INBOUND'; })) ?: $nuSegs;
+        if ($nuOut) {
+            $aptName = function ($code, $nm) { $code = trim((string)$code); $nm = trim((string)$nm); return htmlspecialchars($nm !== '' ? $nm . ($code !== '' ? ' (' . $code . ')' : '') : $code); };
+            $pickupLoc = $aptName($nuOut[0]['from'] ?? '', $nuOut[0]['from_name'] ?? '') ?: $pickupLoc;
+            $dropLoc = $aptName($nuOut[count($nuOut) - 1]['to'] ?? '', $nuOut[count($nuOut) - 1]['to_name'] ?? '') ?: $dropLoc;
+        }
     }
 
     $guidelinesHtml = $isHotelBooking ? <<<GUIDELINES

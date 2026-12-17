@@ -258,6 +258,16 @@ function voucherBuildPdfData(PDO $pdo, array $b, array $ctx = []): array {
         $airlines = array_values(array_unique(array_filter(array_map(function ($s) use ($str) { return $str($s['airline'] ?? ''); }, $segs))));
         $d['title'] = $first($c['route'] ?? '', $b['item_name'] ?? '', 'Flight');
         $d['subtitle'] = trim(implode(' / ', $airlines) . ($str($c['fare_family'] ?? '') !== '' ? ' · ' . $str($c['fare_family']) . ' fare' : ''));
+        // Same hero as the hotel voucher: location line with pin + photo on the right.
+        $outSegs = array_values(array_filter($segs, function ($s) { return strtoupper((string)($s['direction'] ?? 'OUTBOUND')) !== 'INBOUND'; })) ?: $segs;
+        if ($outSegs) {
+            $o1 = $outSegs[0]; $oN = $outSegs[count($outSegs) - 1];
+            $apt = function ($code, $nm) use ($str) { $code = $str($code); $nm = $str($nm); return $nm !== '' ? $nm . ($code !== '' ? ' (' . $code . ')' : '') : $code; };
+            $hasReturn = count($outSegs) < count($segs);
+            $d['address'] = $apt($o1['from'] ?? '', $o1['from_name'] ?? '') . ' → ' . $apt($oN['to'] ?? '', $oN['to_name'] ?? '')
+                . ($hasReturn ? ' · Round trip' : '');
+        }
+        $imageUrl = 'images/vouchers/flight.jpg';
         $pnr = $str($c['pnr'] ?? '');
         $d['ref_label'] = $pnr !== '' ? 'Airline PNR' : 'Booking Reference';
         $d['ref_value'] = $pnr !== '' ? $pnr : $first($c['nu_booking_ref'] ?? '', $c['nu_reference'] ?? '');
@@ -297,11 +307,8 @@ function voucherBuildPdfData(PDO $pdo, array $b, array $ctx = []): array {
             if (is_array($x) && $str($x['label'] ?? '') !== '') $bag[] = 'Added: ' . $str($x['label']) . ($str($x['segment'] ?? '') !== '' ? ' (' . $str($x['segment']) . ')' : '');
         }
         $d['rows'][] = ['label' => 'Baggage & Extras', 'title' => !empty($c['refundable']) ? 'Refundable fare' : 'Non-refundable fare', 'lines' => $bag];
-        $d['notes'] = [
-            'Reach the airport at least 2 hours before departure. Check-in counters close 45 to 60 minutes before departure.',
-            'Every traveller needs a valid photo ID matching the name on the ticket (Aadhaar, Passport, Driving Licence or Voter ID).',
-            'Do web check-in on the airline website using the PNR above.',
-        ];
+        // Airport notes go in Travel Terms (page 2), so the photo hero still fits page 1 like the hotel voucher.
+        $d['notes'] = [];
         $extrasInr = $num($c['extras_inr'] ?? 0);
         $d['price_rows'][] = ['Airfare incl. taxes and fees', max(0, $total - $extrasInr), 'normal'];
         if ($extrasInr > 0) $d['price_rows'][] = ['Bags and seats', $extrasInr, 'normal'];
@@ -311,7 +318,14 @@ function voucherBuildPdfData(PDO $pdo, array $b, array $ctx = []): array {
         $d['cancellation'][] = 'No-show: the fare is not refunded.';
         $d['policies_title'] = 'Travel Terms';
         $d['policies'] = [
-            ['ID proof', ['Carry a valid Govt. photo ID for every traveller. Infants and children need age proof.']],
+            ['At the airport', [
+                'Reach the airport at least 2 hours before departure. Check-in counters close 45 to 60 minutes before departure.',
+                'Do web check-in on the airline website using the Airline PNR on page 1.',
+            ]],
+            ['ID proof', [
+                'Every traveller needs a valid photo ID matching the name on the ticket (Aadhaar, Passport, Driving Licence or Voter ID).',
+                'Infants and children need age proof.',
+            ]],
             ['Changes and cancellation', ['Name changes are not allowed. Date or flight changes follow the airline rules and fare difference.']],
             $fraud,
         ];
