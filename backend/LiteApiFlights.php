@@ -17,6 +17,7 @@ final class LiteApiFlights
     const AIRPORT_CACHE_SECONDS = 604800;
     const MAX_JOURNEYS = 80;
     const MAX_ADULTS = 6;
+    const MAX_LEGS = 4;          // multi-city: up to 4 flights in one booking
     const MAX_CHILDREN = 6;
     const PAX_TYPES = ['ADT' => 0, 'CHD' => 1, 'INF' => 2];
     const CABINS = ['ECONOMY', 'PREMIUM_ECONOMY', 'BUSINESS', 'FIRST'];
@@ -56,13 +57,34 @@ final class LiteApiFlights
     // ── search ─────────────────────────────────────────────────────────────
 
     public static function search(string $from, string $to, string $date, string $returnDate, int $adults, string $cabin,
-        array $childAges = [], array $infantAges = []): array
+        array $childAges = [], array $infantAges = [], array $multiLegs = []): array
     {
+        // Multi-city: 2-4 legs in travel order ({from, to, date} each). Replaces from/to/date/returnDate.
+        $legReq = [];
+        if ($multiLegs) {
+            if (count($multiLegs) < 2 || count($multiLegs) > self::MAX_LEGS) return self::err('Multi-city needs 2 to ' . self::MAX_LEGS . ' flights.', 400);
+            $prev = '';
+            foreach (array_values($multiLegs) as $i => $l) {
+                $lf = strtoupper(trim((string)($l['from'] ?? ''))); $lt = strtoupper(trim((string)($l['to'] ?? ''))); $ld = trim((string)($l['date'] ?? ''));
+                $n = $i + 1;
+                if (!preg_match('/^[A-Z]{3}$/', $lf) || !preg_match('/^[A-Z]{3}$/', $lt)) return self::err("Flight $n: choose the From and To airports.", 400);
+                if ($lf === $lt) return self::err("Flight $n: From and To must be different.", 400);
+                if ($bad = self::validDate($ld, "Flight $n")) return $bad;
+                if ($prev !== '' && $ld < $prev) return self::err("Flight $n must be on or after the date of flight $i.", 400);
+                $prev = $ld;
+                $legReq[] = ['from' => $lf, 'to' => $lt, 'date' => $ld];
+            }
+            $touchesGoa = false;
+            foreach ($legReq as $l) if (in_array($l['from'], self::GOA_AIRPORTS, true) || in_array($l['to'], self::GOA_AIRPORTS, true)) $touchesGoa = true;
+            if (!$touchesGoa) return self::err('We only offer flights to or from Goa: at least one flight must start or end in Goa (GOI Dabolim or GOX Mopa).', 400);
+            $from = $legReq[0]['from']; $to = $legReq[count($legReq) - 1]['to'];
+            $date = $legReq[0]['date']; $returnDate = '';
+        }
         $from = strtoupper(trim($from)); $to = strtoupper(trim($to));
         if (!preg_match('/^[A-Z]{3}$/', $from) || !preg_match('/^[A-Z]{3}$/', $to)) return self::err('Choose the From and To airports.', 400);
-        if ($from === $to) return self::err('From and To must be different.', 400);
+        if (!$legReq && $from === $to) return self::err('From and To must be different.', 400);
         // WOW GOA sells Goa flights only: one end must be a Goa airport (Dabolim GOI or Mopa GOX).
-        if (!in_array($from, self::GOA_AIRPORTS, true) && !in_array($to, self::GOA_AIRPORTS, true)) {
+        if (!$legReq && !in_array($from, self::GOA_AIRPORTS, true) && !in_array($to, self::GOA_AIRPORTS, true)) {
             return self::err('We only offer flights to or from Goa. Choose Goa (GOI Dabolim or GOX Mopa) as From or To.', 400);
         }
         if ($bad = self::validDate($date, 'Departure')) return $bad;
@@ -80,8 +102,13 @@ final class LiteApiFlights
         $infantAges = array_map('intval', $infantAges);
         if (count($infantAges) > $adults) return self::err('Each infant must travel on an adult\'s lap: no more infants than adults.', 400);
 
-        $legs = [['origin' => $from, 'destination' => $to, 'date' => $date, 'direction' => 'OUTBOUND']];
-        if ($returnDate !== '') $legs[] = ['origin' => $to, 'destination' => $from, 'date' => $returnDate, 'direction' => 'INBOUND'];
+        if ($legReq) {
+            // Nuitee: one entry per flight, in travel order.
+            $legs = array_map(function ($l) { return ['origin' => $l['from'], 'destination' => $l['to'], 'date' => $l['date']]; }, $legReq);
+        } else {
+            $legs = [['origin' => $from, 'destination' => $to, 'date' => $date, 'direction' => 'OUTBOUND']];
+            if ($returnDate !== '') $legs[] = ['origin' => $to, 'destination' => $from, 'date' => $returnDate, 'direction' => 'INBOUND'];
+        }
         $body = ['legs' => $legs, 'adults' => $adults, 'currency' => 'INR', 'cabinClass' => $cabin,
             'sort' => ['sortBy' => 'price', 'sortOrder' => 'asc']];
         if ($childAges) { $body['children'] = count($childAges); $body['childrenAges'] = $childAges; }
@@ -101,7 +128,7 @@ final class LiteApiFlights
 
         $journeys = [];
         foreach ((array)($json['data'][0]['journeys'] ?? []) as $jr) {
-            $n = self::normJourney((array)$jr);
+            $n = self::normJourney((array)$jr, array_column($legReq, 'to'));
             if ($n) $journeys[] = $n;
             if (count($journeys) >= self::MAX_JOURNEYS) break;
         }
@@ -112,6 +139,8 @@ final class LiteApiFlights
 
         return self::ok([
             'from' => $from, 'to' => $to, 'date' => $date, 'return_date' => $returnDate,
+            'trip' => $legReq ? 'multi' : ($returnDate !== '' ? 'round' : 'oneway'),
+            'legs_req' => $legReq,
             'adults' => $adults, 'children' => count($childAges), 'infants' => count($infantAges),
             'child_ages' => $childAges, 'infant_ages' => $infantAges,
             'cabin' => $cabin, 'journeys' => $journeys, 'airlines' => $airlines,
@@ -121,8 +150,10 @@ final class LiteApiFlights
     // ── verify / book / cancel ─────────────────────────────────────────────
 
     /** Re-checks one offer's price. The result is kept on the server for the booking step. */
-    public static function verify(string $offerId): array
+    public static function verify(string $offerId, array $legDest = []): array
     {
+        $legDest = array_slice(array_values(array_filter(array_map(function ($c) { return strtoupper(trim((string)$c)); }, $legDest),
+            function ($c) { return (bool)preg_match('/^[A-Z]{3}$/', $c); })), 0, self::MAX_LEGS);
         if (!LiteApiService::bookingAllowed()) return self::err('Online booking for these flights is not switched on yet.', 403);
         if (!self::validOffer($offerId)) return self::err('This fare is no longer available. Please search again.', 400);
         $res = LiteApiService::apiCall('POST', '/flights/verify', ['offerId' => $offerId], 90);
@@ -131,7 +162,7 @@ final class LiteApiFlights
         $jr = (array)($d['journey'] ?? []);
         if (!$jr) return self::err('This fare is no longer available. Please search again.', 409);
         $summary = self::normOffer($jr);
-        $summary['segments'] = self::normSegments((array)($jr['segments'] ?? []));
+        $summary['segments'] = self::assignLegs(self::normSegments((array)($jr['segments'] ?? [])), (array)($jr['legDurations'] ?? []), $legDest);
         $summary['route'] = self::route($summary['segments']);
         $req = (array)($jr['bookingRequirements'] ?? []);
         $ch = (array)($d['changes'] ?? []);
@@ -416,11 +447,71 @@ final class LiteApiFlights
         ]]);
     }
 
+    /**
+     * Current state of a booking: GET /flights/bookings/{bookingId}.
+     * Nuitee statuses: CREATED, PENDING_CONFIRMATION, CONFIRMED (tickets issued), CANCELLED, CANCELLED_WITH_CHARGES.
+     */
+    public static function retrieve(string $reference): array
+    {
+        if (!preg_match('/^[A-Za-z0-9_-]{3,80}$/', $reference) || LiteApiService::isDummyReference($reference)) return self::err('Booking not found.', 404);
+        $res = LiteApiService::apiCall('GET', '/flights/bookings/' . rawurlencode($reference), null, 60);
+        if (empty($res['success'])) return $res;
+        $data = $res['json']['data'] ?? [];
+        $bk = (array)($data[0]['booking'] ?? ($data['booking'] ?? ($data[0] ?? [])));
+        if (!$bk) return self::err('Booking not found.', 404);
+        $pnrs = [];
+        foreach ((array)($bk['airlineLocators'] ?? []) as $l) { $v = self::text($l['airlinePnr'] ?? ''); if ($v !== '') $pnrs[] = $v; }
+        foreach ((array)($bk['order']['reference']['airlineBookings'] ?? []) as $l) {
+            $v = self::text($l['airlinePnr'] ?? ($l['pnr'] ?? '')); if ($v !== '' && !in_array($v, $pnrs, true)) $pnrs[] = $v;
+        }
+        $cx = (array)($bk['cancellation'] ?? []);
+        return self::ok(['booking' => [
+            'status' => strtoupper(self::text($bk['status'] ?? '')),
+            'payment_status' => self::text($bk['paymentStatus'] ?? ''),
+            'pnr' => implode(', ', $pnrs),
+            'ticket_limit' => self::text($bk['ticketLimitTime'] ?? ''),
+            'ticketed_at' => self::text($bk['ticketData']['ticketedAt'] ?? ''),
+            'cancellation' => $cx ? [
+                'refund_amount' => isset($cx['refund_amount']) ? (float)$cx['refund_amount'] : null,
+                'cancellation_fee' => isset($cx['cancellation_fee']) ? (float)$cx['cancellation_fee'] : null,
+                'refund_type' => self::text($cx['refund_type'] ?? ''),
+                'currency' => self::text($cx['currency'] ?? ''),
+            ] : null,
+        ]]);
+    }
+
+    /**
+     * What a cancellation would cost, without cancelling: GET /flights/bookings/{bookingId}/cancellations.
+     * Amounts are Nuitee's estimate ("confidence"); the final cancel reply is what counts.
+     */
+    public static function cancelQuote(string $reference, bool $refundable = false): array
+    {
+        if (LiteApiService::isDummyReference($reference)) {
+            return self::ok(['quote' => ['confidence' => 'unknown', 'refundable' => $refundable, 'refund' => null, 'penalty' => null, 'currency' => 'INR', 'dummy' => true]]);
+        }
+        if (!preg_match('/^[A-Za-z0-9_-]{3,80}$/', $reference)) return self::err('Booking not found.', 404);
+        $res = LiteApiService::apiCall('GET', '/flights/bookings/' . rawurlencode($reference) . '/cancellations', null, 60);
+        if (empty($res['success'])) {
+            if ((string)($res['api_code'] ?? '') === '49007') return self::err('A cancellation is already being processed for this booking.', 409);
+            return $res;
+        }
+        $d = (array)($res['json']['data'] ?? []);
+        if (isset($d[0]) && is_array($d[0])) $d = $d[0];
+        return self::ok(['quote' => [
+            'confidence' => self::text($d['confidence'] ?? 'unknown'),
+            'refundable' => !empty($d['isRefundable']),
+            'refund' => isset($d['refund']['display']['amount']) ? (float)$d['refund']['display']['amount'] : null,
+            'penalty' => isset($d['penalty']['display']['amount']) ? (float)$d['penalty']['display']['amount'] : null,
+            'currency' => self::text($d['refund']['display']['currency'] ?? ($d['penalty']['display']['currency'] ?? 'INR')),
+        ]]);
+    }
+
     // ── normalising ────────────────────────────────────────────────────────
 
-    private static function normJourney(array $jr): ?array
+    private static function normJourney(array $jr, array $legDest = []): ?array
     {
-        $segs = self::normSegments((array)($jr['segments'] ?? []));
+        $legDurations = (array)($jr['legDurations'] ?? []);
+        $segs = self::assignLegs(self::normSegments((array)($jr['segments'] ?? [])), $legDurations, $legDest);
         if (!$segs) return null;
         $offers = [];
         foreach ((array)($jr['offers'] ?? []) as $o) {
@@ -433,17 +524,22 @@ final class LiteApiFlights
         $airlines = [];
         foreach ($segs as $s) if ($s['airline_code'] !== '') $airlines[$s['airline_code']] = $s['airline'];
         $legs = [];
-        foreach (['OUTBOUND', 'INBOUND'] as $dir) {
-            $ls = array_values(array_filter($segs, function ($s) use ($dir) { return $s['direction'] === $dir; }));
-            if (!$ls) continue;
+        $groups = self::legGroups($segs);
+        $multi = self::isMultiCity($segs);
+        foreach ($groups as $k => $ls) {
             $first = $ls[0]; $last = $ls[count($ls) - 1];
+            $dir = $multi ? 'LEG' . ($k + 1) : ($k === 0 ? 'OUTBOUND' : 'INBOUND');
             $mins = 0;
-            foreach ((array)($jr['legDurations'] ?? []) as $ld) {
-                if (strtoupper((string)($ld['direction'] ?? '')) === $dir) $mins = (int)($ld['duration']['minutes'] ?? 0);
+            if ($multi) {
+                $mins = (int)($legDurations[$k]['duration']['minutes'] ?? 0);   // one entry per flight, in order
+            } else {
+                foreach ($legDurations as $ld) {
+                    if (strtoupper((string)($ld['direction'] ?? '')) === $dir) $mins = (int)($ld['duration']['minutes'] ?? 0);
+                }
             }
             if (!$mins) $mins = (int)round((strtotime($last['arrive']) - strtotime($first['depart'])) / 60);
             $legs[] = [
-                'direction' => $dir, 'from' => $first['from'], 'to' => $last['to'],
+                'direction' => $dir, 'leg' => $k, 'from' => $first['from'], 'to' => $last['to'],
                 'depart' => $first['depart'], 'arrive' => $last['arrive'],
                 'minutes' => max(0, $mins), 'stops' => count($ls) - 1 + array_sum(array_column($ls, 'tech_stops')),
                 'via' => array_values(array_unique(array_map(function ($s) { return $s['to']; }, array_slice($ls, 0, -1)))),
@@ -520,11 +616,74 @@ final class LiteApiFlights
     public static function route(array $segs): string
     {
         $out = [];
-        foreach (['OUTBOUND', 'INBOUND'] as $dir) {
-            $ls = array_values(array_filter($segs, function ($s) use ($dir) { return $s['direction'] === $dir; }));
-            if ($ls) $out[] = $ls[0]['from'] . '→' . $ls[count($ls) - 1]['to'];
-        }
+        foreach (self::legGroups($segs) as $ls) $out[] = $ls[0]['from'] . '→' . $ls[count($ls) - 1]['to'];
         return implode(' / ', $out);
+    }
+
+    /**
+     * Marks each flight segment with its leg (0, 1, 2…).
+     * Round trip: Nuitee's OUTBOUND / INBOUND. Multi-city: Nuitee marks every segment OUTBOUND, so the legs are found
+     * from where each requested leg ends ($legDest), else from the longest waits between flights.
+     */
+    public static function assignLegs(array $segs, array $legDurations = [], array $legDest = []): array
+    {
+        $count = count($segs);
+        foreach ($segs as $s) {
+            if (($s['direction'] ?? '') === 'INBOUND') {
+                foreach ($segs as &$x) $x['leg'] = ($x['direction'] ?? '') === 'INBOUND' ? 1 : 0;
+                unset($x);
+                return $segs;
+            }
+        }
+        $n = $legDest ? count($legDest) : count($legDurations);
+        if ($n <= 1 || $count < $n) {
+            foreach ($segs as &$x) $x['leg'] = 0;
+            unset($x);
+            return $segs;
+        }
+        if ($legDest) {
+            $out = $segs; $i = 0;
+            foreach ($out as &$x) {
+                $x['leg'] = $i;
+                if ($i < $n - 1 && $x['to'] === $legDest[$i]) $i++;
+            }
+            unset($x);
+            if ($i === $n - 1 && $out[$count - 1]['to'] === $legDest[$n - 1]) return $out;
+        }
+        // Fallback: the n-1 longest waits between consecutive flights split the legs.
+        $gaps = [];
+        for ($k = 0; $k < $count - 1; $k++) {
+            $gaps[$k] = (strtotime((string)$segs[$k + 1]['depart']) ?: 0) - (strtotime((string)$segs[$k]['arrive']) ?: 0);
+        }
+        arsort($gaps);
+        $cuts = array_slice(array_keys($gaps), 0, $n - 1);
+        $leg = 0;
+        foreach ($segs as $k => &$x) {
+            $x['leg'] = $leg;
+            if (in_array($k, $cuts, true)) $leg++;
+        }
+        unset($x);
+        return $segs;
+    }
+
+    /** Segments grouped by leg, in order (old bookings without 'leg': OUTBOUND = 0, INBOUND = 1). */
+    public static function legGroups(array $segs): array
+    {
+        $groups = [];
+        foreach ($segs as $s) {
+            $k = isset($s['leg']) ? (int)$s['leg'] : (strtoupper((string)($s['direction'] ?? 'OUTBOUND')) === 'INBOUND' ? 1 : 0);
+            $groups[$k][] = $s;
+        }
+        ksort($groups);
+        return array_values($groups);
+    }
+
+    /** True when the legs are not a simple onward / return trip. */
+    public static function isMultiCity(array $segs): bool
+    {
+        $hasInbound = false;
+        foreach ($segs as $s) if (strtoupper((string)($s['direction'] ?? '')) === 'INBOUND') $hasInbound = true;
+        return !$hasInbound && count(self::legGroups($segs)) > 1;
     }
 
     // ── helpers ────────────────────────────────────────────────────────────

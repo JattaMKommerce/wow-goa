@@ -849,6 +849,29 @@ export default function App() {
     return () => window.removeEventListener('popstate', syncTabFromUrl);
   }, []);
 
+  // Results page: after a search the big banner becomes a slim header (MakeMyTrip style).
+  // A flight results link (/flights?from=GOI&to=BOM&date=…) opens straight on the results page.
+  const [resultsMode, setResultsMode] = useState(() => {
+    try {
+      const q = new URLSearchParams(window.location.search);
+      const isFlightResults = window.location.pathname.toLowerCase().startsWith('/flights') && q.get('from') && q.get('to') && q.get('date');
+      if (isFlightResults) window.history.replaceState({ ...(window.history.state || {}), wgResults: true }, '');
+      return Boolean(isFlightResults);
+    } catch (e) { return false; }
+  });
+  const resultsModeRef = useRef(false);
+  resultsModeRef.current = resultsMode;
+  const enterResultsMode = () => {
+    resultsModeRef.current = true;
+    setResultsMode(true);
+    try { window.history.pushState({ wgResults: true }, '', window.location.pathname + window.location.search); } catch (e) {}
+  };
+  useEffect(() => {
+    const onPop = (e) => setResultsMode(Boolean(e.state && e.state.wgResults));
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
   const handleTabChange = (newTab) => {
     let normalizedTab = newTab;
     if (normalizedTab === 'self drive' || normalizedTab === 'self-drive' || normalizedTab === 'vehicle' || normalizedTab === 'vehicles') normalizedTab = 'selfdrive';
@@ -869,6 +892,7 @@ export default function App() {
     if (normalizedTab !== 'hotel-details' && normalizedTab !== 'car-details' && normalizedTab !== 'bike-details' && normalizedTab !== 'package-details' && normalizedTab !== 'flight-details') {
       try { sessionStorage.removeItem('tg_selectedDetailItem'); } catch (e) {}
     }
+    if (normalizedTab !== activeTab) setResultsMode(false);
     setActiveTab(normalizedTab);
     // Persist active tab to sessionStorage so browser refresh restores the correct portal
     try { sessionStorage.setItem('tg_activeTab', normalizedTab); } catch (e) {}
@@ -1592,7 +1616,9 @@ export default function App() {
     const targetTab = (typeof tab === 'string' && tab) ? tab : (typeof activeTab === 'string' ? activeTab : 'packages');
     handleTabChange(targetTab);
     setTimeout(() => {
-      document.getElementById('results-section')?.scrollIntoView({ behavior: 'smooth' });
+      // On the results page the slim search header stays on top, so show the page from the top.
+      if (resultsModeRef.current) window.scrollTo({ top: 0, behavior: 'smooth' });
+      else document.getElementById('results-section')?.scrollIntoView({ behavior: 'smooth' });
     }, 50);
   };
 
@@ -2691,6 +2717,10 @@ export default function App() {
             setSearchTriggered={setSearchTriggered}
             searchQuery={searchQuery}
             setSearchQuery={setSearchQuery}
+            setAppliedFilters={setAppliedFilters}
+            compact={resultsMode}
+            onResults={enterResultsMode}
+            onExitResults={() => setResultsMode(false)}
             hotelRooms={hotelRooms}
             setHotelRooms={setHotelRooms}
             hotelAdults={hotelAdults}
@@ -2752,7 +2782,7 @@ export default function App() {
       )}
 
       {/* Dynamic Results & Content Section */}
-      <main className={isDetailOrSubpage || activeTab === 'visa' ? 'p-0 m-0 border-0' : 'py-5'} id="results-section" style={{ scrollMarginTop: '80px', minHeight: '80vh' }}>
+      <main className={isDetailOrSubpage || activeTab === 'visa' ? 'p-0 m-0 border-0' : (resultsMode ? 'pt-3 pb-5' : 'py-5')} id="results-section" style={{ scrollMarginTop: '80px', minHeight: '80vh', ...(activeTab === 'flights' ? { backgroundColor: '#F8F5EF' } : {}) }}>
         <div className={isDetailOrSubpage || activeTab === 'visa' ? 'w-100 p-0 m-0' : 'container'}>
           <div className="tab-slide-enter">
           

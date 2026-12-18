@@ -259,13 +259,26 @@ function voucherBuildPdfData(PDO $pdo, array $b, array $ctx = []): array {
         $d['title'] = $first($c['route'] ?? '', $b['item_name'] ?? '', 'Flight');
         $d['subtitle'] = trim(implode(' / ', $airlines) . ($str($c['fare_family'] ?? '') !== '' ? ' · ' . $str($c['fare_family']) . ' fare' : ''));
         // Same hero as the hotel voucher: location line with pin + photo on the right.
-        $outSegs = array_values(array_filter($segs, function ($s) { return strtoupper((string)($s['direction'] ?? 'OUTBOUND')) !== 'INBOUND'; })) ?: $segs;
-        if ($outSegs) {
-            $o1 = $outSegs[0]; $oN = $outSegs[count($outSegs) - 1];
-            $apt = function ($code, $nm) use ($str) { $code = $str($code); $nm = $str($nm); return $nm !== '' ? $nm . ($code !== '' ? ' (' . $code . ')' : '') : $code; };
-            $hasReturn = count($outSegs) < count($segs);
+        // Legs: onward / return, or Flight 1, 2, 3… for multi-city (old bookings: by OUTBOUND / INBOUND).
+        $legGroups = [];
+        foreach ($segs as $sg) {
+            $k = isset($sg['leg']) ? (int)$sg['leg'] : (strtoupper((string)($sg['direction'] ?? 'OUTBOUND')) === 'INBOUND' ? 1 : 0);
+            $legGroups[$k][] = $sg;
+        }
+        ksort($legGroups);
+        $legGroups = array_values($legGroups);
+        $hasInbound = false;
+        foreach ($segs as $sg) if (strtoupper((string)($sg['direction'] ?? '')) === 'INBOUND') $hasInbound = true;
+        $isMultiCity = !$hasInbound && count($legGroups) > 1;
+        $apt = function ($code, $nm) use ($str) { $code = $str($code); $nm = $str($nm); return $nm !== '' ? $nm . ($code !== '' ? ' (' . $code . ')' : '') : $code; };
+        if ($isMultiCity) {
+            $stops = [$apt($legGroups[0][0]['from'] ?? '', $legGroups[0][0]['from_name'] ?? '')];
+            foreach ($legGroups as $g) { $l = $g[count($g) - 1]; $stops[] = $apt($l['to'] ?? '', $l['to_name'] ?? ''); }
+            $d['address'] = implode(' → ', $stops) . ' · Multi-city';
+        } elseif ($legGroups) {
+            $o1 = $legGroups[0][0]; $oN = $legGroups[0][count($legGroups[0]) - 1];
             $d['address'] = $apt($o1['from'] ?? '', $o1['from_name'] ?? '') . ' → ' . $apt($oN['to'] ?? '', $oN['to_name'] ?? '')
-                . ($hasReturn ? ' · Round trip' : '');
+                . (count($legGroups) > 1 ? ' · Round trip' : '');
         }
         $imageUrl = 'images/vouchers/flight.jpg';
         $pnr = $str($c['pnr'] ?? '');
@@ -277,9 +290,8 @@ function voucherBuildPdfData(PDO $pdo, array $b, array $ctx = []): array {
         if (($c['environment'] ?? '') === 'test') $d['info_lines'][] = 'TEST booking made in the Nuitee test environment. No real ticket is issued.';
         if (($c['environment'] ?? '') === 'dummy') $d['info_lines'][] = 'DEMO / TEST BOOKING - NOT VALID FOR TRAVEL: made to test the WOW GOA booking flow. Not sent to the airline, no ticket is issued and no payment is taken.';
 
-        foreach (['OUTBOUND' => 'Onward Flight', 'INBOUND' => 'Return Flight'] as $dir => $label) {
-            $ls = array_values(array_filter($segs, function ($s) use ($dir) { return strtoupper((string)($s['direction'] ?? 'OUTBOUND')) === $dir; }));
-            if (!$ls) continue;
+        foreach ($legGroups as $gi => $ls) {
+            $label = $isMultiCity ? 'Flight ' . ($gi + 1) : ($gi === 0 ? 'Onward Flight' : 'Return Flight');
             $f = $ls[0]; $l = $ls[count($ls) - 1];
             $stops = count($ls) - 1;
             $d['rows'][] = ['label' => $label . ' · ' . ($stops ? $stops . ' stop' . ($stops > 1 ? 's' : '') : 'Non-stop'), 'cols' => [

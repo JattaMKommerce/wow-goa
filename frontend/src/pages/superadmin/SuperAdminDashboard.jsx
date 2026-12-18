@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import AdminFlightBookings from '../../components/admin/AdminFlightBookings';
 import {
   Users, Building, Car, Hotel, Calendar, TrendingUp, Wallet, CreditCard,
   Percent, BarChart2, Globe, Bell, Shield, Settings, UserCog, CheckCircle,
@@ -3571,7 +3572,12 @@ export default function SuperAdminDashboard({
     case 'activity_bookings':
       return <BookingsTab bookings={bookings} type="activity" vendors={vendors} allPackages={allPackages} onRefresh={onRefreshLeads} />;
     case 'flight_bookings':
-      return <BookingsTab bookings={bookings} type="flight" vendors={vendors} allPackages={allPackages} onRefresh={onRefreshLeads} />;
+      return (
+        <>
+          <div className="mb-4"><AdminFlightBookings /></div>
+          <BookingsTab bookings={bookings} type="flight" vendors={vendors} allPackages={allPackages} onRefresh={onRefreshLeads} />
+        </>
+      );
     case 'trip_bookings':
       return <TripBookingsTab bookings={bookings} customEnquiries={customEnquiries} vendors={vendors} allPackages={allPackages} onRefresh={onRefreshLeads} />;
     case 'wallet':

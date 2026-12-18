@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BedDouble, ChevronRight, Coffee, Filter, Gift, House, ImageOff, Loader2, MapPin, Star, Umbrella, X, Zap } from 'lucide-react';
+import { BedDouble, ChevronRight, Coffee, Filter, Gift, House, ImageOff, MapPin, Star, Umbrella, X, Zap } from 'lucide-react';
+import FetchingLoader from './FetchingLoader';
 import * as api from '../../services/api';
 import LiteApiHotelModal from './LiteApiHotelModal';
 import StaffBookingNotice from './StaffBookingNotice';
@@ -182,9 +183,7 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
         )}
         <div className={showFilters ? 'col-12 col-lg-9' : 'col-12'}>
           {state.loading && (
-            <div className="text-center text-muted py-5 border rounded-4 bg-light">
-              <Loader2 size={22} className="la-spin" /> <span className="ms-2">Loading hotels and live prices…</span>
-            </div>
+            <FetchingLoader kind="hotels" note="Loading Goa stays and live room prices." />
           )}
           {!state.loading && state.error && <div className="alert alert-warning small">{state.error}</div>}
           {!state.loading && !state.error && state.query && state.hotels.length === 0 && (

@@ -4,6 +4,13 @@ import { Filter, Car, Hotel, Plane, Utensils, MapPin, Check, ChevronDown, Chevro
 import { getMarkupPrice, resolvePackagePrices } from '../../utils/pricingHelper';
 import CustomerReviewsSection from '../../components/reviews/CustomerReviewsSection';
 
+// Hero package search: places that belong to each Goa region, and words to ignore in typed searches.
+const GOA_REGION_PLACES = {
+  'north goa': ['north goa', 'calangute', 'baga', 'candolim', 'anjuna', 'vagator', 'arambol', 'morjim', 'ashwem', 'mandrem', 'siolim', 'assagao', 'sinquerim', 'aguada', 'chapora', 'mapusa', 'panjim', 'panaji'],
+  'south goa': ['south goa', 'colva', 'benaulim', 'palolem', 'agonda', 'cavelossim', 'varca', 'majorda', 'betalbatim', 'mobor', 'butterfly', 'cabo de rama', 'margao', 'madgaon', 'patnem', 'betul', 'canacona'],
+};
+const SEARCH_STOP_WORDS = ['goa', 'the', 'and', 'of', 'in', 'a', 'package', 'packages', 'trip', 'trips', 'tour', 'tours', 'holiday', 'holidays', 'style'];
+
 export default function SelfDrivePage({
   handleOpenBooking,
   onViewDetails,
@@ -257,19 +264,16 @@ export default function SelfDrivePage({
 
       // 1. Destination / Search query matching
       const q = (searchQuery || '').toLowerCase().trim();
-      const searchMatch = !q || 
-                          q === 'goa' || 
-                          q === 'all goa' || 
-                          q === 'all' || 
-                          q === 'india' ||
-                          (pkg.name && pkg.name.toLowerCase().includes(q)) || 
-                          (pkg.description && pkg.description.toLowerCase().includes(q)) ||
-                          (pkg.destination && pkg.destination.toLowerCase().includes(q)) ||
-                          (pkg.places_included && pkg.places_included.toLowerCase().includes(q)) ||
-                          (pkg.location && pkg.location.toLowerCase().includes(q)) ||
-                          (pkg.tag && pkg.tag.toLowerCase().includes(q)) ||
-                          (pkg.package_type && pkg.package_type.toLowerCase().includes(q)) ||
-                          (pkg.category && pkg.category.toLowerCase().includes(q));
+      const pkgText = [pkg.name, pkg.description, pkg.destination, pkg.places_included, pkg.location, pkg.tag, pkg.package_type, pkg.category]
+        .filter(Boolean).join(' ').toLowerCase();
+      let searchMatch = !q || ['goa', 'all goa', 'all of goa', 'all', 'india'].includes(q) || pkgText.includes(q);
+      // "North Goa" / "South Goa": also match packages that name a place in that region
+      if (!searchMatch && GOA_REGION_PLACES[q]) searchMatch = GOA_REGION_PLACES[q].some((pl) => pkgText.includes(pl));
+      // Typed words (e.g. "south goa beaches"): every real word must appear somewhere ("beaches" also finds "beach")
+      if (!searchMatch) {
+        const words = q.split(/[^a-z0-9]+/).filter((w) => w.length > 1 && !SEARCH_STOP_WORDS.includes(w));
+        searchMatch = words.length > 0 && words.every((w) => pkgText.includes(w) || (w.length > 4 && pkgText.includes(w.replace(/(es|s)$/, ''))));
+      }
 
       if (!searchMatch) return false;
 

@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { 
-  MapPin, Calendar,
+  MapPin,
   Users, Search, ChevronRight, X, Sparkles, Navigation, 
-  Compass, Car, Hotel, Plane, Check, Info, Clock, ArrowRight, ShieldCheck, Plus, Minus
+  Compass, Car, Hotel, Plane, Check, Info, Clock, ArrowRight, ShieldCheck, Plus, Minus, ChevronDown, ArrowLeftRight
 } from 'lucide-react';
+import * as api from '../services/api';
 import { getTodayDateStr, getNextDayDateStr, addDays } from '../utils/dateUtils';
 import { useIntroDone } from '../utils/introGate';
 import { GOA_DESTINATIONS, TYPEWRITER_WORDS } from '../data/goaDestinations';
@@ -18,6 +19,15 @@ const HOTEL_AREAS = [
 ].filter((v, i, all) => all.indexOf(v) === i);
 const GOA_ZONES = ['All of Goa', 'North Goa', 'South Goa'];
 
+// Callback ref for hero popups: when one opens below the screen edge, scroll just enough to show it.
+function revealPop(el) {
+  if (!el) return;
+  requestAnimationFrame(() => {
+    const over = el.getBoundingClientRect().bottom - window.innerHeight + 16;
+    if (over > 0) window.scrollBy({ top: over, behavior: 'smooth' });
+  });
+}
+
 // What the hotel list filters on for the typed "Where to stay?" text ('' = all of Goa).
 function hotelAreaFromInput(text) {
   const w = String(text || '').trim();
@@ -25,6 +35,218 @@ function hotelAreaFromInput(text) {
   if (/^(north|south)\s+goa$/i.test(w)) return w.toLowerCase().startsWith('n') ? 'North Goa' : 'South Goa';
   return w.replace(/,?\s*goa\s*$/i, '').trim();
 }
+
+// Pickup / drop suggestions: airports and stations first, then towns and beaches.
+const GOA_PICKUP_HUBS = ['Mopa Airport (GOX)', 'Dabolim Airport (GOI)', 'Madgaon Railway Station', 'Thivim Railway Station', 'Karmali Railway Station'];
+const GOA_PLACES = [...GOA_PICKUP_HUBS, ...HOTEL_AREAS].filter((v, i, all) => all.indexOf(v) === i);
+
+// Text box with our own Goa place list (the browser's own list showed unrelated places).
+function HeroPlaceField({ label, value, onChange, placeholder, sub, listId, options = GOA_PLACES, first = null, bold = GOA_PICKUP_HUBS }) {
+  const [open, setOpen] = useState(false);
+  const [idx, setIdx] = useState(-1);
+  const inputRef = useRef(null);
+  const q = String(value || '').trim().toLowerCase();
+  const items = !q
+    ? (first || [...GOA_PICKUP_HUBS, ...HOTEL_AREAS.slice(0, 5)])
+    : options.filter((p) => p.toLowerCase().includes(q))
+      .sort((a, b) => (a.toLowerCase().startsWith(q) ? 0 : 1) - (b.toLowerCase().startsWith(q) ? 0 : 1))
+      .slice(0, 8);
+  const pick = (v) => { onChange(v); setOpen(false); setIdx(-1); };
+  return (
+    <div className="search-field-box" style={{ cursor: 'text' }} onClick={() => inputRef.current && inputRef.current.focus()}>
+      <div className="search-field-content">
+        <span className="search-field-label">{label} <ChevronDown size={13} className="hero-label-chev" /></span>
+        <input
+          ref={inputRef}
+          type="text"
+          className="search-field-input"
+          placeholder={placeholder}
+          value={value}
+          autoComplete="off"
+          role="combobox"
+          aria-expanded={open}
+          aria-controls={listId}
+          onFocus={() => setOpen(true)}
+          onBlur={() => setTimeout(() => setOpen(false), 150)}
+          onChange={(e) => { onChange(e.target.value); setOpen(true); setIdx(-1); }}
+          onKeyDown={(e) => {
+            if (!open || !items.length) return;
+            if (e.key === 'ArrowDown') { e.preventDefault(); setIdx((i) => (i + 1) % items.length); }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); setIdx((i) => (i <= 0 ? items.length - 1 : i - 1)); }
+            else if (e.key === 'Enter' && idx >= 0) { e.preventDefault(); pick(items[idx]); }
+            else if (e.key === 'Escape') setOpen(false);
+          }}
+        />
+        {sub && <div className="hero-sub-val">{sub}</div>}
+      </div>
+      {open && items.length > 0 && (
+        <ul ref={revealPop} id={listId} role="listbox" className="hero-where-pop">
+          {items.map((s, i) => (
+            <li key={s} role="option" aria-selected={i === idx}
+              className={`${i === idx ? 'on' : ''}${bold.includes(s) ? ' zone' : ''}`}
+              onMouseDown={(e) => { e.preventDefault(); pick(s); }}>
+              <MapPin size={13} /> {s}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// Trip Packages tab: regions, themes (names the package filter understands) and places.
+const PKG_THEMES = ['Beach & Leisure', 'Honeymoon & Couples', 'Family', 'Adventure', 'Group & Friends', 'Luxury'];
+const PKG_OPTIONS = [...GOA_ZONES, ...PKG_THEMES, ...HOTEL_AREAS].filter((v, i, all) => all.indexOf(v) === i);
+const PKG_FIRST = [...GOA_ZONES, ...PKG_THEMES];
+const PKG_LENGTHS = [['', 'Any length'], ['1–3 Days', '1–3 Days'], ['4–6 Days', '4–6 Days'], ['7+ Days', '7+ Days']];
+
+// Box with a short pick list (e.g. trip length).
+function HeroChoiceField({ label, value, options, onChange, sub }) {
+  const [open, setOpen] = useState(false);
+  const cur = options.find(([k]) => k === value) || options[0];
+  return (
+    <div className="search-field-box" style={{ cursor: 'pointer' }} onClick={() => setOpen((x) => !x)}>
+      <div className="search-field-content">
+        <span className="search-field-label">{label} <ChevronDown size={13} className="hero-label-chev" /></span>
+        <button type="button" className="hero-mix-val" style={{ cursor: 'pointer' }} aria-expanded={open}
+          onClick={(e) => { e.stopPropagation(); setOpen((x) => !x); }}
+          onBlur={() => setTimeout(() => setOpen(false), 150)}>
+          {cur[1]}
+        </button>
+        {sub && <div className="hero-sub-val">{sub}</div>}
+      </div>
+      {open && (
+        <ul ref={revealPop} role="listbox" className="hero-where-pop">
+          {options.map(([k, l]) => (
+            <li key={k || 'any'} role="option" aria-selected={k === value} className={k === value ? 'on' : ''}
+              onMouseDown={(e) => { e.preventDefault(); onChange(k); setOpen(false); }}>
+              <Clock size={13} /> {l}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+const HERO_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const HERO_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+// Date box for the hero search: shows "18 Dec'26 / Friday"; the browser's calendar opens on click.
+function HeroDateField({ label, value, min, onChange, onBlur, badge, emptyText, onClear }) {
+  const ref = useRef(null);
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(value || '') ? new Date(`${value}T00:00:00`) : null;
+  const open = () => {
+    const el = ref.current;
+    if (!el) return;
+    try { el.showPicker(); } catch { el.focus(); }
+  };
+  return (
+    <div className="search-field-box hero-date-field" onClick={open}>
+      <div className="search-field-content">
+        <span className="search-field-label">
+          {label} <ChevronDown size={13} className="hero-label-chev" />
+          {badge && <span className="hero-days-badge">{badge}</span>}
+          {d && onClear && (
+            <button type="button" className="hero-clear" aria-label={`Remove ${label}`}
+              onClick={(e) => { e.stopPropagation(); onClear(); }}><X size={13} /></button>
+          )}
+        </span>
+        {!d && emptyText ? (
+          <div className="hero-empty-val">{emptyText}</div>
+        ) : (
+          <>
+            <div className="hero-big-val">
+              {d ? (<><b>{d.getDate()}</b> {HERO_MONTHS[d.getMonth()]}&apos;{String(d.getFullYear()).slice(2)}</>) : 'Select date'}
+            </div>
+            <div className="hero-sub-val">{d ? HERO_DAYS[d.getDay()] : '\u00a0'}</div>
+          </>
+        )}
+      </div>
+      <input ref={ref} type="date" className="hero-date-native" aria-label={label}
+        value={value || ''} min={min} onChange={onChange} onBlur={onBlur} />
+    </div>
+  );
+}
+
+// Flights in the hero: same Nuitee airport list as the flight section below.
+const FLIGHT_DEFAULT_FROM = { iata: 'GOI', city: 'Goa', name: 'Dabolim Airport' };
+const FLIGHT_DEFAULT_TO = { iata: 'BOM', city: 'Mumbai', name: 'Chhatrapati Shivaji Maharaj Intl Airport' };
+const FLIGHT_DEL = { iata: 'DEL', city: 'New Delhi', name: 'Indira Gandhi Intl Airport' };
+const FLIGHT_MAX_LEGS = 4; // multi-city: up to 4 flights (same limit as the server)
+const FLIGHT_CABINS = [['ECONOMY', 'Economy'], ['PREMIUM_ECONOMY', 'Premium Economy'], ['BUSINESS', 'Business'], ['FIRST', 'First']];
+
+// From / To box: big city name, "GOI, Dabolim Airport" below; click to type and pick from Nuitee's list.
+function HeroAirportField({ label, value, onChange, className = '', children }) {
+  const [editing, setEditing] = useState(false);
+  const [q, setQ] = useState('');
+  const [list, setList] = useState([]);
+  const [idx, setIdx] = useState(-1);
+  const timer = useRef(null);
+  const inputRef = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const startEdit = () => {
+    setEditing(true); setQ(''); setList([]); setIdx(-1);
+    setTimeout(() => inputRef.current && inputRef.current.focus(), 0);
+  };
+  const onType = (e) => {
+    const v = e.target.value;
+    setQ(v); setIdx(-1);
+    clearTimeout(timer.current);
+    if (v.trim().length < 2) { setList([]); return; }
+    timer.current = setTimeout(() => {
+      api.liteapiFlightAirports(v.trim())
+        .then((r) => setList(r && r.success ? (r.airports || []).slice(0, 8) : []))
+        .catch(() => setList([]));
+    }, 300);
+  };
+  const pick = (a) => {
+    onChange({ iata: a.iata, city: a.city || a.name || a.iata, name: a.name || '' });
+    setEditing(false); setList([]);
+  };
+  return (
+    <div className={`search-field-box hero-airport-field ${className}`} onClick={() => { if (!editing) startEdit(); }}>
+      <div className="search-field-content">
+        <span className="search-field-label">{label}</span>
+        {editing ? (
+          <input ref={inputRef} className="search-field-input" value={q} placeholder="Type a city or airport" autoComplete="off"
+            onChange={onType}
+            onBlur={() => setTimeout(() => setEditing(false), 180)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown' && list.length) { e.preventDefault(); setIdx((i) => (i + 1) % list.length); }
+              else if (e.key === 'ArrowUp' && list.length) { e.preventDefault(); setIdx((i) => (i <= 0 ? list.length - 1 : i - 1)); }
+              else if (e.key === 'Enter') { e.preventDefault(); if (list.length) pick(list[Math.max(0, idx)]); }
+              else if (e.key === 'Escape') setEditing(false);
+            }} />
+        ) : (
+          <div className="hero-big-val"><b>{value.city}</b></div>
+        )}
+        <div className="hero-sub-val">{value.iata}{value.name ? `, ${value.name}` : ''}</div>
+      </div>
+      {editing && list.length > 0 && (
+        <ul ref={revealPop} role="listbox" className="hero-where-pop">
+          {list.map((a, i) => (
+            <li key={`${a.iata}-${a.name}`} role="option" aria-selected={i === idx} className={i === idx ? 'on' : ''}
+              onMouseDown={(e) => { e.preventDefault(); pick(a); }}>
+              <Plane size={13} /> <strong>{a.iata}</strong>&nbsp;· {a.name}{a.city ? `, ${a.city}` : ''}
+            </li>
+          ))}
+        </ul>
+      )}
+      {children}
+    </div>
+  );
+}
+
+// Bold line under the tab bar, per tab.
+const HERO_TAGLINES = {
+  flights: 'Book flights to and from Goa (Dabolim & Mopa) at live fares',
+  selfdrive: 'Self-drive cars & bikes across Goa',
+  cabs: 'Airport transfers & taxis anywhere in Goa',
+  packages: 'Handpicked Goa holiday packages',
+  hotels: 'Book Goa hotels, resorts, villas & homestays at live prices',
+  activities: 'Water sports, cruises, tours & sightseeing in Goa',
+};
 
 // ─── HIGH-PRECISION TYPEWRITER ENGINE ─────────────────────────────────────────
 // Adds letter-by-letter, pauses for reading, and smoothly deletes back
@@ -121,7 +343,11 @@ export default function Hero({
   handleSearchSubmit,
   setSearchTriggered,
   searchQuery = '',
-  setSearchQuery
+  setSearchQuery,
+  setAppliedFilters,
+  compact = false,      // results page: slim header (icons + one-line search), no big banner
+  onResults,            // called after a search: the app switches to the results page
+  onExitResults         // called when a service icon is clicked on the results page
 }) {
   const [destIdx, setDestIdx] = useState(0);
   const [wordIdx, setWordIdx] = useState(0);
@@ -133,6 +359,8 @@ export default function Hero({
   // Search Widget Internal State
   const [searchTab, setSearchTab] = useState('selfdrive'); // 'selfdrive' | 'cabs' | 'packages' | 'hotels' | 'activities'
   const [localDestination, setLocalDestination] = useState(''); // empty = placeholder hint; never auto-filled
+  const [pkgWhere, setPkgWhere] = useState('');   // Trip Packages: region, theme or place
+  const [pkgLength, setPkgLength] = useState(''); // Trip Packages: '' = any, else a package duration filter
   const [localCheckIn, setLocalCheckIn] = useState(() => pickupDate || getTodayDateStr());
   const [localCheckOut, setLocalCheckOut] = useState(() => dropDate || getNextDayDateStr(3));
   // Dates: the calendar never offers past days; drop-off / check-out is at least 1 day after the start.
@@ -145,6 +373,84 @@ export default function Hero({
     if (v && v >= todayStr && localCheckOut && localCheckOut <= v) setLocalCheckOut(addDays(v, 1));
   };
   const fixStart = () => { if (startOk(localCheckIn) !== localCheckIn) changeStart(todayStr); };
+  // Nights (hotels) / rental days (self drive) between the two dates, for the badge.
+  const tripNights = (() => {
+    const a = Date.parse(`${localCheckIn}T00:00:00`);
+    const b = Date.parse(`${localCheckOut}T00:00:00`);
+    return a && b && b > a ? Math.round((b - a) / 86400000) : 0;
+  })();
+  const nightsBadge = tripNights ? `${tripNights} Night${tripNights === 1 ? '' : 's'}` : '';
+  // Flights tab
+  const [flFrom, setFlFrom] = useState(FLIGHT_DEFAULT_FROM);
+  const [flTo, setFlTo] = useState(FLIGHT_DEFAULT_TO);
+  const [flDate, setFlDate] = useState(() => addDays(getTodayDateStr(), 7));
+  const [flReturn, setFlReturn] = useState('');
+  // The results page date strip searched another day: show the same dates in the search bar.
+  useEffect(() => {
+    const onDates = (e) => {
+      const d = e.detail || {};
+      if (d.date) setFlDate(d.date);
+      setFlReturn(d.return_date || '');
+    };
+    // Results opened from a link (/flights?from=GOI&to=BOM…): show that search in the search bar.
+    const onSync = (e) => {
+      const d = e.detail || {};
+      const ap = (p) => ({ iata: p.iata, city: String(p.label || p.iata).replace(/\s*\([A-Z]{3}\)\s*$/, '') || p.iata, name: '' });
+      if (!d.from || !d.to) return;
+      setFlFrom(ap(d.from)); setFlTo(ap(d.to));
+      if (d.date) setFlDate(d.date);
+      setFlReturn(d.return_date || '');
+      setFlAdults(d.adults || 1);
+      setFlChildAges(Array.isArray(d.child_ages) ? d.child_ages : []);
+      setFlInfantAges(Array.isArray(d.infant_ages) ? d.infant_ages : []);
+      if (d.cabin) setFlCabin(d.cabin);
+      if (Array.isArray(d.legs) && d.legs.length > 1) {
+        setFlMulti(true);
+        setFlTo(ap(d.legs[0].to));
+        setFlExtra(d.legs.slice(1).map((l) => ({ from: ap(l.from), to: ap(l.to), date: l.date })));
+      } else setFlMulti(false);
+    };
+    window.addEventListener('wowgoa:flight-dates', onDates);
+    window.addEventListener('wowgoa:flight-search-sync', onSync);
+    return () => { window.removeEventListener('wowgoa:flight-dates', onDates); window.removeEventListener('wowgoa:flight-search-sync', onSync); };
+  }, []);
+  const [flAdults, setFlAdults] = useState(1);
+  const [flChildAges, setFlChildAges] = useState([]);   // one age (2-11) per child
+  const [flInfantAges, setFlInfantAges] = useState([]); // 0 = under 1, 1 = 1 year
+  const [flCabin, setFlCabin] = useState('ECONOMY');
+  const [flMulti, setFlMulti] = useState(false);   // Multi City trip
+  const [flExtra, setFlExtra] = useState([]);       // flights 2, 3, 4: { from, to, date }
+  const isGoaAirport = (a) => a && ['GOI', 'GOX'].includes(a.iata);
+  const nextLeg = (prevTo, prevDate) => ({
+    from: prevTo,
+    to: isGoaAirport(prevTo) ? FLIGHT_DEL : FLIGHT_DEFAULT_FROM,
+    date: addDays(prevDate && prevDate >= getTodayDateStr() ? prevDate : getTodayDateStr(), 2),
+  });
+  const updLeg = (i, patch) => setFlExtra((legs) => legs.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+  const addLeg = () => setFlExtra((legs) => {
+    if (legs.length + 1 >= FLIGHT_MAX_LEGS) return legs;
+    const last = legs.length ? legs[legs.length - 1] : { to: flTo, date: flDate };
+    return [...legs, nextLeg(last.to, last.date)];
+  });
+  const removeLeg = (i) => setFlExtra((legs) => (legs.length > 1 ? legs.filter((_, j) => j !== i) : legs));
+  const [flPaxOpen, setFlPaxOpen] = useState(false);
+  const [flError, setFlError] = useState('');
+  const flPaxRef = useRef(null);
+  useEffect(() => {
+    if (!flPaxOpen) return undefined;
+    const close = (e) => { if (flPaxRef.current && !flPaxRef.current.contains(e.target)) setFlPaxOpen(false); };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [flPaxOpen]);
+  const flTravellers = flAdults + flChildAges.length + flInfantAges.length;
+  // Days between departure and return (round trip), for the Duration column. -1 = no return date.
+  const flTripDays = (() => {
+    const a = Date.parse(`${flDate}T00:00:00`);
+    const b = Date.parse(`${flReturn}T00:00:00`);
+    if (!a || !b || b < a) return -1;
+    return Math.round((b - a) / 86400000);
+  })();
+  const flShowDuration = !flMulti && flTripDays >= 0;
   const fixEnd = () => { if (!localCheckOut || localCheckOut < endMin) setLocalCheckOut(endMin); };
   const [localGuests, setLocalGuests] = useState(hotelAdults || 2);
   // Hotels: own "where to stay" box. It is never filled in automatically (the rotating banner
@@ -185,6 +491,8 @@ export default function Hero({
       setSearchTab('hotels');
     } else if (activeTab === 'activities') {
       setSearchTab('activities');
+    } else if (activeTab === 'flights') {
+      setSearchTab('flights');
     } else if (activeTab === 'selfdrive' || activeTab === 'cars' || activeTab === 'bikes') {
       setSearchTab('selfdrive');
     }
@@ -247,7 +555,7 @@ export default function Hero({
   };
 
   // Tabs that open their own page under the hero (no search fields in this box)
-  const pageTab = ['flights', 'craftmytrip'].includes(activeTab) ? activeTab : null;
+  const pageTab = activeTab === 'craftmytrip' ? activeTab : null;
 
   const scrollToResultsSection = () => {
     const performScroll = () => {
@@ -270,8 +578,63 @@ export default function Hero({
     setTimeout(performScroll, 400);
   };
 
+  // After a search: switch to the results page (slim header) and show the results from the top.
+  const goResults = () => {
+    if (onResults) onResults();
+    requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' }));
+  };
+
   const handleSearchClick = (e) => {
     if (e) e.preventDefault();
+    if (searchTab === 'flights' && flMulti) {
+      const legs = [{ from: flFrom, to: flTo, date: flDate }, ...flExtra];
+      for (let i = 0; i < legs.length; i += 1) {
+        const l = legs[i];
+        if (l.from.iata === l.to.iata) { setFlError(`Flight ${i + 1}: From and To must be different airports.`); return; }
+        if (!l.date || l.date < todayStr) { setFlError(`Flight ${i + 1}: choose a date from today onwards.`); return; }
+        if (i > 0 && l.date < legs[i - 1].date) { setFlError(`Flight ${i + 1} must be on or after the date of flight ${i}.`); return; }
+      }
+      if (!legs.some((l) => isGoaAirport(l.from) || isGoaAirport(l.to))) {
+        setFlError('We only offer flights to or from Goa: at least one flight must start or end in Goa (GOI Dabolim or GOX Mopa).');
+        return;
+      }
+      setFlError('');
+      const pt = (a) => ({ iata: a.iata, label: `${a.city} (${a.iata})` });
+      const last = legs[legs.length - 1];
+      const detail = {
+        from: pt(legs[0].from), to: pt(last.to), date: legs[0].date, return_date: '',
+        legs: legs.map((l) => ({ from: pt(l.from), to: pt(l.to), date: l.date })),
+        adults: flAdults, child_ages: flChildAges, infant_ages: flInfantAges, cabin: flCabin,
+      };
+      window.__wowgoaFlightSearch = detail;
+      window.dispatchEvent(new CustomEvent('wowgoa:flight-search', { detail }));
+      if (onNavigateTab && activeTab !== 'flights') onNavigateTab('flights');
+      goResults();
+      return;
+    }
+    if (searchTab === 'flights') {
+      const goa = ['GOI', 'GOX'];
+      if (!goa.includes(flFrom.iata) && !goa.includes(flTo.iata)) {
+        setFlError('We only offer flights to or from Goa. Choose Goa (GOI Dabolim or GOX Mopa) as From or To.');
+        return;
+      }
+      if (flFrom.iata === flTo.iata) { setFlError('From and To must be different airports.'); return; }
+      setFlError('');
+      const date = flDate && flDate >= todayStr ? flDate : todayStr;
+      const detail = {
+        from: { iata: flFrom.iata, label: `${flFrom.city} (${flFrom.iata})` },
+        to: { iata: flTo.iata, label: `${flTo.city} (${flTo.iata})` },
+        date,
+        return_date: flReturn && flReturn >= date ? flReturn : '',
+        adults: flAdults, child_ages: flChildAges, infant_ages: flInfantAges, cabin: flCabin,
+      };
+      // The flight section below picks this up (now, or as soon as it appears) and runs the search.
+      window.__wowgoaFlightSearch = detail;
+      window.dispatchEvent(new CustomEvent('wowgoa:flight-search', { detail }));
+      if (onNavigateTab && activeTab !== 'flights') onNavigateTab('flights');
+      goResults();
+      return;
+    }
     // never search with a past date (e.g. an old date kept from an earlier visit): use corrected dates below
     const checkIn = startOk(localCheckIn);
     const checkOut = localCheckOut && localCheckOut > checkIn ? localCheckOut : addDays(checkIn, 1);
@@ -289,11 +652,17 @@ export default function Hero({
 
     if (searchTab === 'packages') {
       if (setPickupDate && checkIn) setPickupDate(checkIn);
-      if (setSearchQuery && localDestination) setSearchQuery(localDestination);
+      // A theme becomes the package theme filter; "All of Goa" or empty shows everything; anything else is searched as text.
+      const pick = pkgWhere.trim();
+      const theme = PKG_THEMES.find((t) => t.toLowerCase() === pick.toLowerCase());
+      const text = theme || /^all( of)? goa$/i.test(pick) ? '' : pick;
+      if (setAppliedFilters) setAppliedFilters((f) => ({ ...(f || {}), tripTypes: theme ? [theme] : [], durations: pkgLength ? [pkgLength] : [] }));
+      if (setDropLoc) setDropLoc('');   // the package list reads dropLoc first, so clear any old cab drop place
+      if (setSearchQuery) setSearchQuery(text);
       if (setSearchTriggered) setSearchTriggered(true);
       if (onNavigateTab) onNavigateTab('packages');
       if (handleSearchSubmit) handleSearchSubmit('packages');
-      scrollToResultsSection();
+      goResults();
       return;
     }
 
@@ -308,7 +677,7 @@ export default function Hero({
       if (setSearchTriggered) setSearchTriggered(true);
       if (onNavigateTab) onNavigateTab('hotels');
       if (handleSearchSubmit) handleSearchSubmit('hotels');
-      scrollToResultsSection();
+      goResults();
       return;
     }
 
@@ -318,7 +687,7 @@ export default function Hero({
       if (setSearchTriggered) setSearchTriggered(true);
       if (onNavigateTab) onNavigateTab('activities');
       if (handleSearchSubmit) handleSearchSubmit('activities');
-      scrollToResultsSection();
+      goResults();
       return;
     }
 
@@ -331,13 +700,13 @@ export default function Hero({
 
     if (onNavigateTab) onNavigateTab('selfdrive');
     if (handleSearchSubmit) handleSearchSubmit('selfdrive');
-    scrollToResultsSection();
+    goResults();
   };
 
   const currentWord = TYPEWRITER_WORDS[wordIdx] || 'Baga Beach';
 
   return (
-    <div className="wow-luxury-hero-container" id="hero-banner">
+    <div className={`wow-luxury-hero-container${searchTab === 'flights' && flMulti ? ' hero-tall' : ''}${compact ? ' hero-compact' : ''}`} id="hero-banner">
       <style>{`
         /* ─── FONTS & BASE LAYOUT ───────────────────────────────── */
         @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;0,800;0,900;1,400;1,600;1,700&family=Outfit:wght@300;400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
@@ -357,6 +726,12 @@ export default function Hero({
           padding: 80px 0 16px;
           max-height: 100vh;
           box-sizing: border-box;
+        }
+
+        .wow-luxury-hero-container:has(.hero-where-pop, .hero-guests-pop) {
+          overflow-x: clip;
+          overflow-y: visible;
+          z-index: 20;
         }
 
         @media (max-width: 991px) {
@@ -707,7 +1082,7 @@ export default function Hero({
         .hero-search-wrapper {
           width: 100%;
           max-width: 1120px;
-          margin: 0 auto 10px;
+          margin: 0 auto 36px;
           z-index: 12;
         }
 
@@ -731,24 +1106,33 @@ export default function Hero({
           .hero-search-wrapper { max-width: 1560px; }
         }
 
+        /* Search card: tab bar half above it, big fields, SEARCH button half below it. */
         .hero-search-glass-card {
-          background: rgba(9, 18, 36, 0.82);
-          backdrop-filter: blur(22px);
-          -webkit-backdrop-filter: blur(22px);
-          border: 1px solid rgba(255, 255, 255, 0.16);
-          border-radius: 20px;
-          padding: 8px 14px 12px;
-          box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65), 0 0 1px rgba(255, 255, 255, 0.2) inset;
+          position: relative;
+          display: flow-root; /* keeps the tab bar's negative margin from collapsing */
+          background: #ffffff;
+          border-radius: 18px;
+          margin-top: 48px;
+          padding: 0 20px 36px;
+          box-shadow: 0 22px 50px rgba(0, 0, 0, 0.45);
+          color: #0f172a;
         }
 
-        /* Tabs on top of the search bar */
+        /* Tab bar: own white box, sticking half out of the top of the card */
         .hero-search-tabs {
+          position: relative;
+          z-index: 3;
           display: flex;
-          align-items: center;
-          gap: 6px;
-          padding: 2px 6px 8px;
-          border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-          margin-bottom: 10px;
+          align-items: stretch;
+          justify-content: center;
+          gap: 2px;
+          width: max-content;
+          max-width: calc(100% - 40px);
+          margin: -48px auto 0;
+          padding: 9px 12px 0;
+          background: #ffffff;
+          border-radius: 14px;
+          box-shadow: 0 8px 24px rgba(6, 16, 30, 0.22);
           overflow-x: auto;
           scrollbar-width: none;
         }
@@ -759,54 +1143,83 @@ export default function Hero({
 
         .hero-tab-btn {
           display: inline-flex;
+          flex-direction: column;
           align-items: center;
-          gap: 7px;
+          justify-content: flex-start;
+          gap: 6px;
+          flex-shrink: 0;
+          min-width: 84px;
+          max-width: 136px;
           background: transparent;
           border: none;
-          color: rgba(255, 255, 255, 0.75);
-          font-size: 12.5px;
+          border-bottom: 3px solid transparent;
+          border-radius: 0;
+          color: #475569;
+          font-size: 14px;
           font-weight: 600;
-          padding: 6px 13px;
-          border-radius: 100px;
+          line-height: 1.2;
+          text-align: center;
+          white-space: normal;
+          padding: 4px 12px 10px;
           cursor: pointer;
-          transition: all 0.2s ease;
-          white-space: nowrap;
+          transition: color 0.2s ease, border-color 0.2s ease;
+        }
+
+        .hero-tab-btn svg {
+          width: 28px;
+          height: 28px;
+          stroke-width: 1.7;
+          color: #1e3a5f;
+          transition: color 0.2s ease, transform 0.2s ease;
         }
 
         .hero-tab-btn:hover {
-          color: #ffffff;
-          background: rgba(255, 255, 255, 0.08);
+          color: #0f172a;
+        }
+        .hero-tab-btn:hover svg {
+          transform: translateY(-2px);
         }
 
         .hero-tab-btn.active {
-          background: linear-gradient(135deg, #F5C518, #E5A826);
-          color: #06101E;
+          color: #EA580C;
           font-weight: 800;
-          box-shadow: 0 4px 14px rgba(245, 197, 24, 0.4);
+          border-bottom-color: #F59E0B;
+        }
+        .hero-tab-btn.active svg {
+          color: #EA580C;
         }
 
-        /* Fields Row */
+        /* Fields: one joined row with thin dividers */
         .hero-search-fields-grid {
           display: grid;
-          grid-template-columns: 2fr 1.3fr 1.3fr 1.4fr auto;
-          align-items: center;
-          gap: 10px;
+          grid-template-columns: 2fr 1.3fr 1.3fr 1.4fr;
+          align-items: stretch;
+          border: 1px solid #e2e8f0;
+          border-radius: 14px;
         }
 
-        /* Self Drive & Trip Packages tabs have 3 fields + button */
         @media (min-width: 992px) {
           .hero-search-fields-grid.three-fields {
-            grid-template-columns: 2fr 1.3fr 1.3fr auto;
+            grid-template-columns: 2fr 1.3fr 1.3fr;
+          }
+          .hero-search-fields-grid.sd-fields {
+            grid-template-columns: 2fr 1.3fr 1.3fr 0.9fr;
           }
         }
+        .hero-duration-box { cursor: default; }
+        .hero-duration-box .hero-big-val b { color: #F5C518; }
 
         @media (max-width: 991px) {
+          .hero-search-glass-card { padding: 0 14px 42px; }
+          .hero-search-tabs { justify-content: flex-start; max-width: calc(100% - 16px); }
           .hero-search-fields-grid {
             grid-template-columns: 1fr 1fr;
             gap: 10px;
+            border: none;
           }
-          .hero-search-cta-col {
-            grid-column: span 2;
+          .hero-search-fields-grid .search-field-box {
+            border: 1px solid #e2e8f0 !important;
+            border-radius: 12px;
           }
         }
 
@@ -814,31 +1227,30 @@ export default function Hero({
           .hero-search-fields-grid {
             grid-template-columns: 1fr;
           }
-          .hero-search-cta-col {
-            grid-column: span 1;
-          }
         }
 
         .search-field-box {
           display: flex;
-          align-items: center;
+          align-items: flex-start;
           gap: 10px;
-          padding: 7px 12px;
-          background: rgba(255, 255, 255, 0.05);
-          border: 1px solid rgba(255, 255, 255, 0.1);
-          border-radius: 12px;
-          transition: all 0.2s ease;
+          padding: 10px 16px 9px;
+          background: transparent;
+          border: none;
+          border-right: 1px solid #e2e8f0;
+          border-radius: 0;
+          transition: background 0.2s ease;
           position: relative;
+          min-width: 0;
         }
+        .search-field-box:first-child { border-radius: 14px 0 0 14px; }
+        .search-field-box:nth-last-child(2) { border-right: none; border-radius: 0 14px 14px 0; }
 
         .search-field-box:hover, .search-field-box:focus-within {
-          background: rgba(255, 255, 255, 0.1);
-          border-color: rgba(245, 197, 24, 0.5);
+          background: #FFF8E6;
         }
 
         .search-field-icon {
-          color: #F5C518;
-          flex-shrink: 0;
+          display: none;
         }
 
         .search-field-content {
@@ -847,44 +1259,54 @@ export default function Hero({
         }
 
         .search-field-label {
-          font-size: 10.5px;
-          text-transform: uppercase;
-          letter-spacing: 0.6px;
-          font-weight: 700;
-          color: rgba(255, 255, 255, 0.55);
-          margin-bottom: 1px;
-          display: block;
+          font-size: 12.5px;
+          font-weight: 600;
+          color: #64748b;
+          margin-bottom: 2px;
+          display: flex;
+          align-items: center;
+          gap: 4px;
         }
 
         .search-field-input {
           background: transparent;
           border: none;
           outline: none;
-          color: #ffffff;
-          font-size: 13px;
-          font-weight: 600;
+          color: #0f172a;
+          font-size: 19px;
+          font-weight: 800;
+          line-height: 1.3;
           width: 100%;
           padding: 0;
           font-family: inherit;
+          letter-spacing: -0.2px;
         }
 
         .search-field-input::placeholder {
-          color: rgba(255, 255, 255, 0.65);
+          color: #94a3b8;
+          font-size: 14px;
+          font-weight: 500;
+          letter-spacing: 0;
         }
+
+        /* Airport / place list, travellers and date pop-ups open with a short slide-down */
+        .hero-where-pop, .hero-guests-pop { animation: wgHeroPopIn .18s cubic-bezier(.2,.8,.2,1); transform-origin: top center; }
+        @keyframes wgHeroPopIn { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: none; } }
+        @media (prefers-reduced-motion: reduce) { .hero-where-pop, .hero-guests-pop { animation: none; } }
 
         .hero-where-pop {
           position: absolute;
-          bottom: calc(100% + 8px);
+          top: calc(100% + 8px);
           left: 0;
           right: 0;
           z-index: 30;
           margin: 0;
           padding: 6px;
           list-style: none;
-          background: #0f1a2e;
-          border: 1px solid rgba(245, 197, 24, 0.5);
+          background: #ffffff;
+          border: 1px solid #e2e8f0;
           border-radius: 12px;
-          box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+          box-shadow: 0 14px 34px rgba(6, 16, 30, 0.3);
           max-height: 300px;
           overflow-y: auto;
         }
@@ -894,32 +1316,32 @@ export default function Hero({
           gap: 8px;
           padding: 8px 10px;
           border-radius: 8px;
-          color: #fff;
-          font-size: 13.5px;
+          color: #0f172a;
+          font-size: 14px;
           cursor: pointer;
         }
-        .hero-where-pop li svg { opacity: 0.6; flex-shrink: 0; }
-        .hero-where-pop li.zone { font-weight: 700; color: #F5C518; }
-        .hero-where-pop li:hover, .hero-where-pop li.on { background: rgba(245, 197, 24, 0.16); }
+        .hero-where-pop li svg { opacity: 0.55; flex-shrink: 0; }
+        .hero-where-pop li.zone { font-weight: 700; color: #EA580C; }
+        .hero-where-pop li:hover, .hero-where-pop li.on { background: #FFF7E6; }
         .hero-guests-pop {
           position: absolute;
-          bottom: calc(100% + 8px);
+          top: calc(100% + 8px);
           left: 0;
           right: 0;
           min-width: 240px;
           z-index: 30;
-          background: #0f1a2e;
-          border: 1px solid rgba(245, 197, 24, 0.5);
+          background: #ffffff;
+          border: 1px solid #e2e8f0;
           border-radius: 12px;
           padding: 14px;
-          color: #fff;
+          color: #0f172a;
           font-size: 13px;
-          box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+          box-shadow: 0 14px 34px rgba(6, 16, 30, 0.3);
           cursor: default;
         }
         .hero-guests-btn {
           width: 30px; height: 30px; border-radius: 50%;
-          border: 1px solid rgba(245, 197, 24, 0.7); background: transparent; color: #F5C518;
+          border: 1px solid #F59E0B; background: transparent; color: #EA580C;
           display: inline-flex; align-items: center; justify-content: center;
         }
         .hero-guests-btn:disabled { opacity: 0.35; }
@@ -928,35 +1350,516 @@ export default function Hero({
           background: #F5C518; color: #111; font-weight: 700;
         }
 
-        .search-field-input[type="date"]::-webkit-calendar-picker-indicator {
-          filter: invert(1);
-          cursor: pointer;
+        /* Small orange arrow next to date / guest labels */
+        .hero-label-chev { color: #EA580C; flex-shrink: 0; }
+
+        /* Big value with a smaller word: "18 Dec'26", "1 Room 2 Adults" */
+        .hero-big-val, .hero-mix-val {
+          color: #0f172a;
+          font-size: 15px;
+          font-weight: 700;
+          line-height: 1.2;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .hero-big-val b, .hero-mix-val b {
+          font-size: 25px;
+          font-weight: 800;
+          letter-spacing: -0.5px;
+        }
+        button.hero-mix-val { background: transparent; border: none; padding: 0; text-align: left; width: 100%; font-family: inherit; }
+        .hero-sub-val {
+          font-size: 12.5px;
+          color: #64748b;
+          margin-top: 2px;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
         }
 
-        /* Gold CTA button */
+        /* Date fields: our own display, the browser's calendar opens on click */
+        .hero-date-field { cursor: pointer; }
+        .hero-date-native {
+          position: absolute;
+          left: 0;
+          bottom: 0;
+          width: 100%;
+          height: 100%;
+          opacity: 0;
+          pointer-events: none;
+          border: 0;
+          padding: 0;
+        }
+
+        /* "2 Nights" / "3 Days" pill next to the check-out / drop-off label */
+        .hero-days-badge {
+          margin-left: auto;
+          background: #FFF4E0;
+          color: #C2410C;
+          border: 1px solid #FCD34D;
+          border-radius: 999px;
+          padding: 1px 8px;
+          font-size: 11px;
+          font-weight: 800;
+          white-space: nowrap;
+        }
+
+        /* Flights tab */
+        @media (min-width: 992px) {
+          .hero-search-fields-grid.five-fields { grid-template-columns: 1.4fr 1.4fr 1fr 1fr 1.25fr; }
+          .hero-search-fields-grid.six-fields { grid-template-columns: 1.3fr 1.3fr 1fr 1fr 0.75fr 1.2fr; }
+        }
+        .hero-airport-field { cursor: pointer; }
+        .hero-airport-field.to-field { padding-left: 26px; }
+        .hero-swap-btn {
+          position: absolute;
+          left: 0;
+          top: 50%;
+          transform: translate(-50%, -50%);
+          z-index: 3;
+          width: 32px;
+          height: 32px;
+          border-radius: 50%;
+          background: #ffffff;
+          border: 1px solid #e2e8f0;
+          color: #EA580C;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+          cursor: pointer;
+        }
+        .hero-swap-btn:hover { background: #FFF4E0; }
+        @media (max-width: 991px) {
+          .hero-airport-field.to-field { padding-left: 16px; }
+          .hero-swap-btn { left: auto; right: 10px; transform: translateY(-50%); }
+        }
+        .hero-empty-val {
+          font-size: 12.5px;
+          font-weight: 600;
+          color: #94a3b8;
+          line-height: 1.35;
+          padding-top: 4px;
+        }
+        .hero-clear {
+          margin-left: auto;
+          border: none;
+          background: transparent;
+          color: #94a3b8;
+          padding: 0 2px;
+          display: inline-flex;
+          cursor: pointer;
+        }
+        .hero-clear:hover { color: #EA580C; }
+        .hero-days-badge + .hero-clear { margin-left: 6px; }
+        .hero-fl-error {
+          color: #b91c1c;
+          font-size: 13px;
+          font-weight: 600;
+          text-align: center;
+          margin-top: 10px;
+        }
+        .hero-pax-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          padding: 6px 0;
+        }
+        .hero-cabin-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+        .hero-cabin-chip {
+          border: 1px solid #e2e8f0;
+          border-radius: 999px;
+          padding: 4px 10px;
+          font-size: 12px;
+          font-weight: 600;
+          background: #ffffff;
+          color: #334155;
+          cursor: pointer;
+        }
+        .hero-cabin-chip.on { border-color: #F59E0B; background: #FFF4E0; color: #C2410C; }
+
+        /* No black box around a tab after clicking it; keyboard users get a soft ring */
+        .hero-tab-btn:focus { outline: none; }
+        .hero-tab-btn:focus-visible { outline: 2px solid #F59E0B; outline-offset: -2px; border-radius: 8px; }
+
+        /* Bold tagline under the tab bar */
+        .hero-tagline {
+          text-align: center;
+          font-size: 13.5px;
+          font-weight: 700;
+          color: #334155;
+          padding: 10px 0 9px;
+        }
+
+        /* Hint shown instead of fields on the Flights / Design Your Own tabs */
+        .hero-page-hint {
+          color: #334155;
+          border: 1px solid #e2e8f0;
+          border-radius: 14px;
+          margin-top: 14px;
+          padding: 14px 16px;
+          font-size: 14px;
+          font-weight: 600;
+        }
+
+        /* SEARCH button: centred, half outside the bottom of the card */
+        .hero-search-cta-col {
+          position: absolute;
+          left: 50%;
+          bottom: 0;
+          transform: translate(-50%, 50%);
+          z-index: 4;
+        }
+
         .hero-search-submit-btn {
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          gap: 8px;
-          background: linear-gradient(135deg, #F5C518 0%, #E5A826 100%);
+          gap: 10px;
+          background: linear-gradient(90deg, #F5C518 0%, #F97316 100%);
           color: #06101E;
           border: none;
-          border-radius: 12px;
-          padding: 12px 24px;
-          font-size: 14px;
-          font-weight: 800;
+          border-radius: 999px;
+          padding: 10px 50px;
+          font-size: 16.5px;
+          font-weight: 900;
+          letter-spacing: 1px;
+          text-transform: uppercase;
           cursor: pointer;
           transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
           white-space: nowrap;
-          box-shadow: 0 6px 18px rgba(245, 197, 24, 0.45);
-          height: 100%;
+          box-shadow: 0 10px 24px rgba(249, 115, 22, 0.45);
+          outline: none;
         }
+        .hero-search-submit-btn:focus { outline: none; }
+        .hero-search-submit-btn:focus-visible {
+          box-shadow: 0 0 0 3px #ffffff, 0 0 0 6px rgba(249, 115, 22, 0.55);
+        }
+        .hero-search-submit-btn svg { width: 17px; height: 17px; stroke-width: 2.6; }
 
         .hero-search-submit-btn:hover {
           transform: translateY(-2px);
-          box-shadow: 0 10px 24px rgba(245, 197, 24, 0.65);
-          background: linear-gradient(135deg, #FFE066 0%, #F5C518 100%);
+          box-shadow: 0 14px 30px rgba(249, 115, 22, 0.6);
+          background: linear-gradient(90deg, #FFD84D 0%, #FB8A3C 100%);
+        }
+
+        @media (max-width: 576px) {
+          .hero-search-submit-btn { padding: 10px 36px; font-size: 15.5px; }
+        }
+
+        /* ── Colours: deep navy glass to suit the dark photo / video background ── */
+        .hero-search-glass-card {
+          background: rgba(9, 18, 36, 0.86);
+          backdrop-filter: blur(18px);
+          -webkit-backdrop-filter: blur(18px);
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          box-shadow: 0 22px 50px rgba(0, 0, 0, 0.55);
+          color: #ffffff;
+        }
+        /* Tab bar stays white on the dark card */
+        .hero-search-tabs {
+          background: #ffffff;
+          border: 1px solid rgba(15, 23, 42, 0.08);
+          box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+        }
+        .hero-tab-btn { color: #334155; }
+        .hero-tab-btn svg { color: #1e3a5f; }
+        .hero-tab-btn:hover { color: #0f172a; }
+        .hero-tab-btn.active { color: #EA580C; border-bottom-color: #F59E0B; }
+        .hero-tab-btn.active svg { color: #EA580C; }
+        .hero-tagline { color: rgba(255, 255, 255, 0.88); }
+        .hero-search-fields-grid { border-color: rgba(255, 255, 255, 0.14); }
+        .search-field-box { border-right-color: rgba(255, 255, 255, 0.12); }
+        .search-field-box:hover, .search-field-box:focus-within { background: rgba(255, 255, 255, 0.06); }
+        .search-field-label { color: rgba(255, 255, 255, 0.6); }
+        .hero-label-chev { color: #F5C518; }
+        .search-field-input, .hero-big-val, .hero-mix-val { color: #ffffff; }
+        .search-field-input::placeholder { color: rgba(255, 255, 255, 0.45); }
+        .hero-sub-val { color: rgba(255, 255, 255, 0.55); }
+        .hero-empty-val { color: rgba(255, 255, 255, 0.5); }
+        .hero-days-badge { background: rgba(245, 197, 24, 0.15); color: #F5C518; border-color: rgba(245, 197, 24, 0.5); }
+        .hero-clear { color: rgba(255, 255, 255, 0.5); }
+        .hero-clear:hover { color: #F5C518; }
+        .hero-swap-btn { background: #0e1b33; border-color: rgba(255, 255, 255, 0.22); color: #F5C518; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4); }
+        .hero-swap-btn:hover { background: #16294a; }
+        .hero-date-native { color-scheme: dark; }
+        .hero-page-hint { color: rgba(255, 255, 255, 0.85); border-color: rgba(255, 255, 255, 0.14); }
+        .hero-fl-error { color: #fca5a5; }
+        @media (max-width: 991px) {
+          .hero-search-fields-grid .search-field-box { border-color: rgba(255, 255, 255, 0.14) !important; }
+        }
+        .hero-where-pop, .hero-guests-pop {
+          background: #0f1a2e;
+          border: 1px solid rgba(245, 197, 24, 0.45);
+          color: #ffffff;
+          box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
+        }
+        .hero-where-pop li { color: #ffffff; }
+        .hero-where-pop li.zone { color: #F5C518; }
+        .hero-where-pop li:hover, .hero-where-pop li.on { background: rgba(245, 197, 24, 0.16); }
+        .hero-guests-btn { border-color: rgba(245, 197, 24, 0.7); color: #F5C518; }
+        .hero-cabin-chip { background: transparent; border-color: rgba(255, 255, 255, 0.22); color: rgba(255, 255, 255, 0.85); }
+        .hero-cabin-chip.on { background: rgba(245, 197, 24, 0.16); border-color: #F5C518; color: #F5C518; }
+        .hero-age-grid {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 8px;
+          margin-top: 8px;
+          padding-top: 8px;
+          border-top: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        .hero-age-grid label { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: rgba(255, 255, 255, 0.7); }
+        .hero-age-grid select {
+          background: #16294a;
+          color: #ffffff;
+          border: 1px solid rgba(255, 255, 255, 0.2);
+          border-radius: 8px;
+          padding: 4px 6px;
+          font-size: 12.5px;
+        }
+        .hero-age-note { grid-column: 1 / -1; font-size: 11px; color: rgba(255, 255, 255, 0.5); }
+        /* Flight travellers popup: wide and short, so it fits above the box under the top menu */
+        .hero-fl-pax-pop {
+          left: auto;
+          right: 0;
+          width: 560px;
+          max-width: calc(100vw - 32px);
+          max-height: 70vh;
+          overflow-y: auto;
+          padding: 14px 16px;
+        }
+        .hero-pax-cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+        .hero-pax-cols .hero-pax-row {
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 6px;
+          padding: 8px 10px;
+          border: 1px solid rgba(255, 255, 255, 0.1);
+          border-radius: 10px;
+        }
+        .hero-fl-pax-pop .hero-age-grid { grid-template-columns: repeat(4, 1fr); }
+        .hero-pax-foot {
+          display: flex;
+          align-items: flex-end;
+          justify-content: space-between;
+          gap: 12px;
+          margin-top: 10px;
+          padding-top: 10px;
+          border-top: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        .hero-pax-foot .hero-guests-done { width: auto; margin-top: 0; padding: 7px 26px; flex-shrink: 0; }
+        @media (max-width: 576px) {
+          .hero-pax-cols { grid-template-columns: 1fr; }
+          .hero-fl-pax-pop .hero-age-grid { grid-template-columns: 1fr 1fr; }
+          .hero-pax-foot { flex-direction: column; align-items: stretch; }
+        }
+        /* No white browser focus box on the value buttons */
+        button.hero-mix-val:focus { outline: none; }
+        button.hero-mix-val:focus-visible { outline: 2px solid rgba(245, 197, 24, 0.6); outline-offset: 3px; border-radius: 6px; }
+
+        /* Flights: Multi City rows */
+        .wow-luxury-hero-container.hero-tall { height: auto; max-height: none; }
+        @media (min-width: 992px) {
+          .hero-search-fields-grid.four-fields { grid-template-columns: 1.4fr 1.4fr 1fr 1.25fr; }
+        }
+        .hero-multi-row {
+          grid-column: 1 / -1;
+          display: grid;
+          grid-template-columns: 1.4fr 1.4fr 1fr 1.25fr;
+          border-top: 1px solid rgba(255, 255, 255, 0.12);
+        }
+        .hero-multi-row .search-field-box { border-radius: 0 !important; }
+        @media (min-width: 992px) {
+          .hero-search-fields-grid.four-fields > .search-field-box:nth-child(4) { border-right: none; }
+        }
+        .hero-multi-row .search-field-box:nth-last-child(2) { border-right: 1px solid rgba(255, 255, 255, 0.12); }
+        .hero-multi-actions {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          flex-wrap: wrap;
+          gap: 8px;
+          padding: 8px 10px;
+        }
+        .hero-add-city, .hero-remove-city {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          border-radius: 999px;
+          padding: 6px 12px;
+          font-size: 12.5px;
+          font-weight: 700;
+          cursor: pointer;
+          background: transparent;
+        }
+        .hero-add-city { border: 1px solid #F5C518; color: #F5C518; }
+        .hero-add-city:hover { background: rgba(245, 197, 24, 0.15); }
+        .hero-remove-city { border: 1px solid rgba(255, 255, 255, 0.25); color: rgba(255, 255, 255, 0.75); }
+        .hero-remove-city:hover { color: #fca5a5; border-color: #fca5a5; }
+        @media (max-width: 991px) {
+          .hero-multi-row { grid-template-columns: 1fr 1fr; gap: 10px; border-top: none; padding-top: 10px; }
+          .hero-multi-actions { grid-column: 1 / -1; }
+        }
+        @media (max-width: 576px) {
+          .hero-multi-row { grid-template-columns: 1fr; }
+        }
+
+        /* Flights: One Way / Round Trip */
+        .hero-trip-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          flex-wrap: wrap;
+          gap: 8px 16px;
+          padding: 10px 2px 9px;
+        }
+        .hero-trip-pills { display: flex; gap: 8px; }
+        .hero-trip-pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+          border: none;
+          background: transparent;
+          color: rgba(255, 255, 255, 0.75);
+          font-size: 13.5px;
+          font-weight: 600;
+          padding: 5px 13px 5px 8px;
+          border-radius: 999px;
+          cursor: pointer;
+        }
+        .hero-trip-pill .dot {
+          width: 16px;
+          height: 16px;
+          border-radius: 50%;
+          border: 1.5px solid rgba(255, 255, 255, 0.45);
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+        }
+        .hero-trip-pill:hover { color: #ffffff; }
+        .hero-trip-pill.on { background: rgba(245, 197, 24, 0.15); color: #ffffff; font-weight: 800; }
+        .hero-trip-pill.on .dot { background: #F5C518; border-color: #F5C518; color: #0b1426; }
+        .hero-trip-pill:focus { outline: none; }
+        .hero-trip-pill:focus-visible { box-shadow: 0 0 0 2px #F5C518; }
+        .hero-trip-tag { font-size: 13.5px; font-weight: 700; color: rgba(255, 255, 255, 0.88); }
+        @media (max-width: 576px) { .hero-trip-tag { display: none; } }
+
+        /* ── WHITE CARD (MakeMyTrip style): overrides the navy colours above, same layout ── */
+        .hero-search-glass-card {
+          background: #ffffff;
+          backdrop-filter: none;
+          -webkit-backdrop-filter: none;
+          border: none;
+          box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+          color: #0f172a;
+        }
+        .hero-search-tabs { border: 1px solid #eef2f7; box-shadow: 0 6px 22px rgba(15, 23, 42, 0.16); }
+        .hero-tagline, .hero-trip-tag { color: #334155; }
+        .hero-search-fields-grid { border-color: #e2e8f0; }
+        .search-field-box { border-right-color: #e2e8f0; }
+        .search-field-box:hover, .search-field-box:focus-within { background: #FFF8EC; }
+        .search-field-label { color: #475569; }
+        .hero-label-chev { color: #EA580C; }
+        .search-field-input, .hero-big-val, .hero-mix-val { color: #0f172a; }
+        .search-field-input::placeholder { color: #94a3b8; }
+        .hero-sub-val { color: #64748b; }
+        .hero-empty-val { color: #94a3b8; }
+        .hero-duration-box .hero-big-val b { color: #EA580C; }
+        .hero-clear { color: #94a3b8; }
+        .hero-clear:hover { color: #EA580C; }
+        .hero-swap-btn { background: #ffffff; border-color: #e2e8f0; color: #EA580C; box-shadow: 0 2px 10px rgba(15, 23, 42, 0.14); }
+        .hero-swap-btn:hover { background: #FFF8EC; }
+        .hero-date-native { color-scheme: light; }
+        .hero-page-hint { color: #334155; border-color: #e2e8f0; }
+        .hero-fl-error { color: #dc2626; }
+        @media (max-width: 991px) {
+          .hero-search-fields-grid .search-field-box { border-color: #e2e8f0 !important; }
+        }
+        .hero-where-pop, .hero-guests-pop {
+          background: #ffffff;
+          border: 1px solid #e2e8f0;
+          color: #0f172a;
+          box-shadow: 0 16px 38px rgba(15, 23, 42, 0.22);
+        }
+        .hero-where-pop li { color: #0f172a; }
+        .hero-where-pop li.zone { color: #EA580C; }
+        .hero-where-pop li:hover, .hero-where-pop li.on { background: #FFF3E0; }
+        .hero-guests-btn { border-color: #F59E0B; color: #EA580C; }
+        .hero-cabin-chip { background: #ffffff; border-color: #e2e8f0; color: #334155; }
+        .hero-cabin-chip.on { background: #FFF3E0; border-color: #F59E0B; color: #C2410C; }
+        .hero-age-grid, .hero-pax-foot { border-top-color: #e2e8f0; }
+        .hero-age-grid label { color: #475569; }
+        .hero-age-grid select { background: #ffffff; color: #0f172a; border-color: #cbd5e1; }
+        .hero-age-note { color: #64748b; }
+        .hero-pax-cols .hero-pax-row { border-color: #e2e8f0; }
+        button.hero-mix-val:focus-visible { outline-color: rgba(234, 88, 12, 0.5); }
+        .hero-multi-row { border-top-color: #e2e8f0; }
+        .hero-multi-row .search-field-box:nth-last-child(2) { border-right-color: #e2e8f0; }
+        .hero-add-city { border-color: #EA580C; color: #EA580C; }
+        .hero-add-city:hover { background: #FFF3E0; }
+        .hero-remove-city { border-color: #cbd5e1; color: #475569; }
+        .hero-remove-city:hover { color: #dc2626; border-color: #dc2626; }
+        .hero-trip-pill { color: #334155; }
+        .hero-trip-pill .dot { border-color: #94a3b8; }
+        .hero-trip-pill:hover { color: #0f172a; }
+        .hero-trip-pill.on { background: #FFF3E0; color: #0f172a; }
+        .hero-trip-pill.on .dot { background: #EA580C; border-color: #EA580C; color: #ffffff; }
+        .hero-trip-pill:focus-visible { box-shadow: 0 0 0 2px #EA580C; }
+
+        /* ── RESULTS PAGE (after a search): slim navy header, small service icons, one-line search ── */
+        .wow-luxury-hero-container.hero-compact {
+          height: auto;
+          min-height: 0;
+          max-height: none;
+          padding: 74px 0 14px;
+          background: linear-gradient(180deg, #060B17 0%, #0e1b33 100%);
+          overflow: visible;
+          z-index: 20;
+        }
+        .hero-compact .hero-inner-container { flex: none; }
+        .hero-compact .hero-search-wrapper { margin: 0 auto; max-width: 1240px; }
+        .hero-compact .hero-search-glass-card { margin-top: 0; padding: 0 228px 12px 12px; border-radius: 14px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35); animation: wgHeroCompactIn .45s cubic-bezier(.2,.8,.2,1); }
+        @keyframes wgHeroCompactIn { from { opacity: 0; transform: translateY(-14px) scale(.985); } to { opacity: 1; transform: none; } }
+        @media (prefers-reduced-motion: reduce) { .hero-compact .hero-search-glass-card { animation: none; } }
+        .hero-compact .hero-search-tabs {
+          width: auto;
+          max-width: none;
+          margin: 0 -216px 8px 0;
+          padding: 2px 0 0;
+          justify-content: flex-start;
+          gap: 0;
+          background: transparent;
+          border: none;
+          border-bottom: 1px solid #e2e8f0;
+          border-radius: 0;
+          box-shadow: none;
+        }
+        .hero-compact .hero-tab-btn {
+          flex-direction: row;
+          gap: 6px;
+          min-width: 0;
+          max-width: none;
+          white-space: nowrap;
+          font-size: 12.5px;
+          padding: 9px 11px 8px;
+        }
+        .hero-compact .hero-tab-btn svg { width: 17px; height: 17px; }
+        .hero-compact .hero-tab-btn:hover svg { transform: none; }
+        .hero-compact .hero-tagline, .hero-compact .hero-trip-tag { display: none; }
+        .hero-compact .hero-trip-row { padding: 2px 2px 8px; }
+        .hero-compact .search-field-box { padding: 7px 12px 6px; }
+        .hero-compact .search-field-label { font-size: 11px; }
+        .hero-compact .hero-big-val, .hero-compact .hero-mix-val { font-size: 14px; }
+        .hero-compact .hero-big-val b, .hero-compact .hero-mix-val b { font-size: 20px; }
+        .hero-compact .hero-sub-val { font-size: 11px; }
+        .hero-compact .hero-search-cta-col { left: auto; right: 14px; bottom: 26px; transform: none; }
+        .hero-compact .hero-search-submit-btn { padding: 12px 24px; font-size: 14.5px; min-width: 196px; }
+        @media (max-width: 991px) {
+          .hero-compact .hero-search-glass-card { padding: 0 12px 12px; }
+          .hero-compact .hero-search-tabs { margin: 0 0 8px; }
+          .hero-compact .hero-search-cta-col { position: static; transform: none; margin-top: 10px; text-align: center; }
         }
 
         /* ─── BOTTOM CONTROLS ROW ────────────────────────────────── */
@@ -1070,6 +1973,7 @@ export default function Hero({
       `}</style>
 
       {/* ─── 1. BACKGROUND LAYERS: VIDEO + KEN BURNS PHOTOGRAPHY ─── */}
+      {!compact && (
       <div className="hero-media-wrapper">
         {/* Background MP4 Video Loop (Goa Coast) */}
         <video
@@ -1103,11 +2007,13 @@ export default function Hero({
         <div className="hero-vignette-overlay" />
         <div className="hero-side-gradient" />
       </div>
+      )}
 
       {/* ─── 2. MAIN INNER HERO CONTENT ──────────────────── */}
       <div className="hero-inner-container">
         
         {/* Top Split: Title (Left) + Destination Cards (Right) */}
+        {!compact && (
         <div className="hero-main-row">
           
           {/* Left Column: Heading + Typewriter + Preview button */}
@@ -1133,13 +2039,14 @@ export default function Hero({
           </div>
 
         </div>
+        )}
 
         {/* Center Bottom: Floating Frosted-Glass Search Card */}
         <div className="hero-search-wrapper">
           <div className="hero-search-glass-card">
             
                         {/* Service Tabs on Top */}
-            <div className="hero-search-tabs">
+            <div className="hero-search-tabs" onClickCapture={() => { if (compact && onExitResults) onExitResults(); }}>
               <button
                 type="button"
                 className={`hero-tab-btn ${!pageTab && searchTab === 'selfdrive' ? 'active' : ''}`}
@@ -1181,11 +2088,11 @@ export default function Hero({
 
               <button
                 type="button"
-                className={`hero-tab-btn ${pageTab === 'flights' ? 'active' : ''}`}
+                className={`hero-tab-btn ${!pageTab && searchTab === 'flights' ? 'active' : ''}`}
                 onClick={() => {
+                  setSearchTab('flights');
                   if (onNavigateTab) onNavigateTab('flights');
                   else window.location.assign('/flights');
-                  scrollToResultsSection();
                 }}
               >
                 <Plane size={14} />
@@ -1240,14 +2147,44 @@ export default function Hero({
                 }}
               >
                 <Navigation size={14} />
-                <span>🚕 Taxis &amp; Cabs</span>
+                <span>Taxis &amp; Cabs</span>
               </button>
             </div>
 
+            {!pageTab && searchTab === 'flights' ? (
+              <div className="hero-trip-row">
+                <div className="hero-trip-pills" role="radiogroup" aria-label="Trip type">
+                  {[['oneway', 'One Way'], ['round', 'Round Trip'], ['multi', 'Multi City']].map(([k, l]) => {
+                    const trip = flMulti ? 'multi' : (flReturn ? 'round' : 'oneway');
+                    const on = k === trip;
+                    return (
+                      <button type="button" key={k} role="radio" aria-checked={on} className={`hero-trip-pill${on ? ' on' : ''}`}
+                        onClick={() => {
+                          setFlError('');
+                          if (k === 'oneway') { setFlMulti(false); setFlReturn(''); }
+                          else if (k === 'round') {
+                            setFlMulti(false);
+                            if (!flReturn) setFlReturn(addDays(flDate && flDate >= todayStr ? flDate : todayStr, 2));
+                          } else {
+                            setFlMulti(true); setFlReturn('');
+                            if (!flExtra.length) setFlExtra([nextLeg(flTo, flDate)]);
+                          }
+                        }}>
+                        <span className="dot">{on && <Check size={10} strokeWidth={4} />}</span>{l}
+                      </button>
+                    );
+                  })}
+                </div>
+                <span className="hero-trip-tag">{HERO_TAGLINES.flights}</span>
+              </div>
+            ) : (
+              !pageTab && HERO_TAGLINES[searchTab] && <div className="hero-tagline">{HERO_TAGLINES[searchTab]}</div>
+            )}
+
             {/* Dynamic Search Fields based on Selected Tab */}
             {pageTab ? (
-              <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 px-2 pt-3 pb-1 text-white">
-                <span className="small opacity-75">
+              <div className="hero-page-hint d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <span>
                   {pageTab === 'flights' ? 'Search flights to and from Goa just below.' : 'Build your own Goa package step by step just below.'}
                 </span>
                 <button type="button" className="btn btn-warning btn-sm fw-bold rounded-pill px-3" onClick={scrollToResultsSection}>
@@ -1255,53 +2192,154 @@ export default function Hero({
                 </button>
               </div>
             ) : (
-            <form onSubmit={handleSearchClick} className={`hero-search-fields-grid${(searchTab === 'selfdrive' || searchTab === 'packages') ? ' three-fields' : ''}`}>
+            <form onSubmit={handleSearchClick} className={`hero-search-fields-grid${searchTab === 'packages' ? ' three-fields' : ''}${searchTab === 'selfdrive' ? ' sd-fields' : ''}${searchTab === 'flights' ? (flMulti ? ' four-fields' : flShowDuration ? ' six-fields' : ' five-fields') : ''}`}>
               
+              {/* TAB: FLIGHTS (Nuitee) */}
+              {searchTab === 'flights' && (
+                <>
+                  <HeroAirportField label="From" value={flFrom} onChange={(v) => { setFlFrom(v); setFlError(''); }} />
+                  <HeroAirportField label="To" value={flTo} onChange={(v) => { setFlTo(v); setFlError(''); }} className="to-field">
+                    <button type="button" className="hero-swap-btn" aria-label="Swap From and To"
+                      onClick={(e) => { e.stopPropagation(); setFlFrom(flTo); setFlTo(flFrom); }}>
+                      <ArrowLeftRight size={15} />
+                    </button>
+                  </HeroAirportField>
+                  <HeroDateField label="Departure" value={flDate} min={todayStr}
+                    onChange={(e) => { const v = e.target.value; setFlDate(v); if (flReturn && v && flReturn < v) setFlReturn(''); }} />
+                  {!flMulti && <HeroDateField label="Return" value={flReturn} min={flDate || todayStr}
+                    emptyText="Tap to add a return date for a round trip" onClear={() => setFlReturn('')}
+                    onChange={(e) => setFlReturn(e.target.value)} />}
+                  {flShowDuration && (
+                    <div className="search-field-box hero-duration-box">
+                      <div className="search-field-content">
+                        <span className="search-field-label">Duration</span>
+                        <div className="hero-big-val">
+                          {flTripDays === 0 ? 'Same day' : (<><b>{flTripDays}</b> {flTripDays === 1 ? 'Day' : 'Days'}</>)}
+                        </div>
+                        <div className="hero-sub-val">Departure to return</div>
+                      </div>
+                    </div>
+                  )}
+                  <div className="search-field-box" ref={flPaxRef} style={{ cursor: 'pointer' }} onClick={() => setFlPaxOpen(true)}>
+                    <div className="search-field-content">
+                      <span className="search-field-label">Travellers &amp; Class <ChevronDown size={13} className="hero-label-chev" /></span>
+                      <button type="button" className="hero-mix-val" style={{ cursor: 'pointer' }} aria-expanded={flPaxOpen}
+                        onClick={(e) => { e.stopPropagation(); setFlPaxOpen((x) => !x); }}>
+                        <b>{flTravellers}</b> Traveller{flTravellers === 1 ? '' : 's'}
+                      </button>
+                      <div className="hero-sub-val">{(FLIGHT_CABINS.find(([k]) => k === flCabin) || FLIGHT_CABINS[0])[1]}</div>
+                    </div>
+                    {flPaxOpen && (
+                      <div ref={revealPop} className="hero-guests-pop hero-fl-pax-pop" onClick={(e) => e.stopPropagation()}>
+                        <div className="hero-pax-cols">
+                        {[
+                          ['Adults', 'Age 12+', flAdults, (n) => { setFlAdults(n); setFlInfantAges((a) => a.slice(0, n)); }, 1, 6],
+                          ['Children', 'Age 2–11', flChildAges.length, (n) => setFlChildAges((a) => Array.from({ length: n }, (_, i) => a[i] ?? 6)), 0, 6],
+                          ['Infants', 'Under 2, on an adult\'s lap', flInfantAges.length, (n) => setFlInfantAges((a) => Array.from({ length: n }, (_, i) => a[i] ?? 1)), 0, flAdults],
+                        ].map(([title, hint, val, set, min, max]) => (
+                          <div className="hero-pax-row" key={title}>
+                            <div>
+                              <div className="fw-semibold">{title}</div>
+                              <div style={{ fontSize: 11, opacity: 0.65 }}>{hint}</div>
+                            </div>
+                            <div className="d-flex align-items-center gap-2">
+                              <button type="button" className="hero-guests-btn" aria-label={`Fewer ${title}`} disabled={val <= min}
+                                onClick={() => set(val - 1)}><Minus size={14} /></button>
+                              <span className="fw-bold" style={{ minWidth: 18, textAlign: 'center' }}>{val}</span>
+                              <button type="button" className="hero-guests-btn" aria-label={`More ${title}`} disabled={val >= max}
+                                onClick={() => set(val + 1)}><Plus size={14} /></button>
+                            </div>
+                          </div>
+                        ))}
+                        </div>
+                        {(flChildAges.length > 0 || flInfantAges.length > 0) && (
+                          <div className="hero-age-grid">
+                            {flChildAges.map((age, i) => (
+                              <label key={`c${i}`}>Child {i + 1} age
+                                <select value={age} onChange={(e) => { const v = Number(e.target.value); setFlChildAges((a) => a.map((x, j) => (j === i ? v : x))); }}>
+                                  {[2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((n) => <option key={n} value={n}>{n} years</option>)}
+                                </select>
+                              </label>
+                            ))}
+                            {flInfantAges.map((age, i) => (
+                              <label key={`i${i}`}>Infant {i + 1} age
+                                <select value={age} onChange={(e) => { const v = Number(e.target.value); setFlInfantAges((a) => a.map((x, j) => (j === i ? v : x))); }}>
+                                  <option value={0}>Under 1</option>
+                                  <option value={1}>1 year</option>
+                                </select>
+                              </label>
+                            ))}
+                            <div className="hero-age-note">Age on the travel date.</div>
+                          </div>
+                        )}
+                        <div className="hero-pax-foot">
+                          <div>
+                            <div className="fw-semibold">Class</div>
+                            <div className="hero-cabin-chips">
+                              {FLIGHT_CABINS.map(([k, l]) => (
+                                <button type="button" key={k} className={`hero-cabin-chip${flCabin === k ? ' on' : ''}`} onClick={() => setFlCabin(k)}>{l}</button>
+                              ))}
+                            </div>
+                          </div>
+                          <button type="button" className="hero-guests-done" onClick={() => setFlPaxOpen(false)}>Done</button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {flMulti && flExtra.map((leg, i) => (
+                    <div className="hero-multi-row" key={i}>
+                      <HeroAirportField label={`From · Flight ${i + 2}`} value={leg.from} onChange={(v) => { updLeg(i, { from: v }); setFlError(''); }} />
+                      <HeroAirportField label="To" value={leg.to} onChange={(v) => { updLeg(i, { to: v }); setFlError(''); }} className="to-field">
+                        <button type="button" className="hero-swap-btn" aria-label={`Swap From and To of flight ${i + 2}`}
+                          onClick={(e) => { e.stopPropagation(); updLeg(i, { from: leg.to, to: leg.from }); }}>
+                          <ArrowLeftRight size={15} />
+                        </button>
+                      </HeroAirportField>
+                      <HeroDateField label="Departure" value={leg.date} min={(i === 0 ? flDate : flExtra[i - 1].date) || todayStr}
+                        onChange={(e) => { updLeg(i, { date: e.target.value }); setFlError(''); }} />
+                      <div className="hero-multi-actions">
+                        {i === flExtra.length - 1 && flExtra.length + 1 < FLIGHT_MAX_LEGS && (
+                          <button type="button" className="hero-add-city" onClick={addLeg}><Plus size={14} /> Add another city</button>
+                        )}
+                        {flExtra.length > 1 && (
+                          <button type="button" className="hero-remove-city" onClick={() => removeLeg(i)} aria-label={`Remove flight ${i + 2}`}>
+                            <X size={14} /> Remove
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+
+                  <div className="hero-search-cta-col">
+                    <button type="submit" className="hero-search-submit-btn">
+                      <Search size={15} />
+                      <span>Search Flights</span>
+                    </button>
+                  </div>
+                </>
+              )}
+
               {/* TAB 1: SELF DRIVE (CARS & BIKES) */}
               {searchTab === 'selfdrive' && (
                 <>
-                  <div className="search-field-box">
-                    <MapPin size={17} className="search-field-icon" />
-                    <div className="search-field-content">
-                      <span className="search-field-label">Delivery Hub / Pickup</span>
-                      <input 
-                        type="text"
-                        className="search-field-input"
-                        placeholder="e.g. Mopa Airport / Calangute / Panaji"
-                        autoComplete="off"
-                        value={localDestination}
-                        onChange={(e) => setLocalDestination(e.target.value)}
-                      />
-                    </div>
-                  </div>
+                  <HeroPlaceField label="Delivery Hub / Pickup" listId="hero-sd-list" value={localDestination}
+                    onChange={setLocalDestination} placeholder="e.g. Mopa Airport / Calangute / Panaji"
+                    sub="Doorstep delivery across Goa" />
 
-                  <div className="search-field-box">
-                    <Calendar size={17} className="search-field-icon" />
-                    <div className="search-field-content">
-                      <span className="search-field-label">Pickup Date</span>
-                      <input 
-                        type="date"
-                        className="search-field-input"
-                        value={localCheckIn}
-                        min={todayStr}
-                        onChange={(e) => changeStart(e.target.value)}
-                        onBlur={fixStart}
-                      />
-                    </div>
-                  </div>
+                  <HeroDateField label="Pickup Date" value={localCheckIn} min={todayStr}
+                    onChange={(e) => changeStart(e.target.value)} onBlur={fixStart} />
 
-                  <div className="search-field-box">
-                    <Calendar size={17} className="search-field-icon" />
+                  <HeroDateField label="Drop-off Date" value={localCheckOut} min={endMin}
+                    onChange={(e) => setLocalCheckOut(e.target.value)} onBlur={fixEnd} />
+
+                  <div className="search-field-box hero-duration-box">
                     <div className="search-field-content">
-                      <span className="search-field-label">Drop-off Date</span>
-                      <input 
-                        type="date"
-                        className="search-field-input"
-                        value={localCheckOut}
-                        min={endMin}
-                        onChange={(e) => setLocalCheckOut(e.target.value)}
-                        onBlur={fixEnd}
-                      />
+                      <span className="search-field-label">Duration</span>
+                      <div className="hero-big-val">
+                        {tripNights ? (<><b>{tripNights}</b> {tripNights === 1 ? 'Night' : 'Nights'}</>) : '--'}
+                      </div>
+                      <div className="hero-sub-val">Pickup to drop-off</div>
                     </div>
                   </div>
 
@@ -1317,58 +2355,25 @@ export default function Hero({
               {/* TAB 2: TAXIS & AIRPORT TRANSFERS */}
               {searchTab === 'cabs' && (
                 <>
-                  <div className="search-field-box">
-                    <MapPin size={17} className="search-field-icon" />
-                    <div className="search-field-content">
-                      <span className="search-field-label">Pickup Point</span>
-                      <input 
-                        type="text"
-                        className="search-field-input"
-                        placeholder="e.g. Manohar Intl Airport, Mopa (GOX)"
-                        autoComplete="off"
-                        value={transferPickup}
-                        onChange={(e) => setTransferPickup(e.target.value)}
-                      />
-                    </div>
-                  </div>
+                  <HeroPlaceField label="Pickup Point" listId="hero-cab-from-list" value={transferPickup}
+                    onChange={setTransferPickup} placeholder="e.g. Manohar Intl Airport, Mopa (GOX)"
+                    sub="Airport, hotel or any address" />
 
-                  <div className="search-field-box">
-                    <Navigation size={17} className="search-field-icon" />
-                    <div className="search-field-content">
-                      <span className="search-field-label">Drop Destination</span>
-                      <input 
-                        type="text"
-                        className="search-field-input"
-                        placeholder="e.g. Candolim / Calangute / Baga"
-                        autoComplete="off"
-                        value={transferDropoff}
-                        onChange={(e) => setTransferDropoff(e.target.value)}
-                      />
-                    </div>
-                  </div>
+                  <HeroPlaceField label="Drop Destination" listId="hero-cab-to-list" value={transferDropoff}
+                    onChange={setTransferDropoff} placeholder="e.g. Candolim / Calangute / Baga"
+                    sub="Anywhere in Goa" />
 
-                  <div className="search-field-box">
-                    <Calendar size={17} className="search-field-icon" />
-                    <div className="search-field-content">
-                      <span className="search-field-label">Transfer Date</span>
-                      <input 
-                        type="date"
-                        className="search-field-input"
-                        value={localCheckIn}
-                        min={todayStr}
-                        onChange={(e) => changeStart(e.target.value)}
-                        onBlur={fixStart}
-                      />
-                    </div>
-                  </div>
+                  <HeroDateField label="Transfer Date" value={localCheckIn} min={todayStr}
+                    onChange={(e) => changeStart(e.target.value)} onBlur={fixStart} />
 
                   <div className="search-field-box">
                     <Car size={17} className="search-field-icon" />
                     <div className="search-field-content">
                       <span className="search-field-label">Service Type</span>
-                      <div className="search-field-input" style={{ paddingTop: '2px', fontSize: '12.5px' }}>
+                      <div className="search-field-input" style={{ paddingTop: '2px' }}>
                         Airport Chauffeur Transfer
                       </div>
+                      <div className="hero-sub-val">Chauffeur-driven</div>
                     </div>
                   </div>
 
@@ -1384,45 +2389,15 @@ export default function Hero({
               {/* TAB 3: TRIP PACKAGES */}
               {searchTab === 'packages' && (
                 <>
-                  <div className="search-field-box">
-                    <Compass size={17} className="search-field-icon" />
-                    <div className="search-field-content">
-                      <span className="search-field-label">Goa Region / Style</span>
-                      <input 
-                        type="text"
-                        className="search-field-input"
-                        placeholder="e.g. North Goa Beaches, South Goa Villas"
-                        autoComplete="off"
-                        value={localDestination}
-                        onChange={(e) => setLocalDestination(e.target.value)}
-                      />
-                    </div>
-                  </div>
+                  <HeroPlaceField label="Goa Region / Style" listId="hero-pkg-list" value={pkgWhere}
+                    onChange={setPkgWhere} placeholder="e.g. North Goa, Honeymoon, Calangute"
+                    sub="A region, a trip style or a place" options={PKG_OPTIONS} first={PKG_FIRST} bold={GOA_ZONES} />
 
-                  <div className="search-field-box">
-                    <Calendar size={17} className="search-field-icon" />
-                    <div className="search-field-content">
-                      <span className="search-field-label">Travel Date</span>
-                      <input 
-                        type="date"
-                        className="search-field-input"
-                        value={localCheckIn}
-                        min={todayStr}
-                        onChange={(e) => changeStart(e.target.value)}
-                        onBlur={fixStart}
-                      />
-                    </div>
-                  </div>
+                  <HeroDateField label="Travel Date" value={localCheckIn} min={todayStr}
+                    onChange={(e) => changeStart(e.target.value)} onBlur={fixStart} />
 
-                  <div className="search-field-box">
-                    <Users size={17} className="search-field-icon" />
-                    <div className="search-field-content">
-                      <span className="search-field-label">Travelers</span>
-                      <div className="search-field-input" style={{ paddingTop: '2px' }}>
-                        {localGuests} Adults (Private Tour)
-                      </div>
-                    </div>
-                  </div>
+                  <HeroChoiceField label="Trip Length" value={pkgLength} options={PKG_LENGTHS}
+                    onChange={setPkgLength} sub="Days in Goa" />
 
                   <div className="hero-search-cta-col">
                     <button type="submit" className="hero-search-submit-btn">
@@ -1439,7 +2414,7 @@ export default function Hero({
                   <div className="search-field-box" style={{ position: 'relative' }}>
                     <MapPin size={17} className="search-field-icon" />
                     <div className="search-field-content">
-                      <span className="search-field-label">Where to stay?</span>
+                      <span className="search-field-label">Where to stay? <ChevronDown size={13} className="hero-label-chev" /></span>
                       <input 
                         type="text"
                         className="search-field-input"
@@ -1460,9 +2435,10 @@ export default function Hero({
                           else if (e.key === 'Escape') setWhereOpen(false);
                         }}
                       />
+                      <div className="hero-sub-val">Goa, India</div>
                     </div>
                     {whereOpen && whereSuggestions.length > 0 && (
-                      <ul id="hero-where-list" role="listbox" className="hero-where-pop">
+                      <ul ref={revealPop} id="hero-where-list" role="listbox" className="hero-where-pop">
                         {whereSuggestions.map((s, i) => (
                           <li key={s} role="option" aria-selected={i === whereIdx}
                             className={`${i === whereIdx ? 'on' : ''}${GOA_ZONES.includes(s) ? ' zone' : ''}`}
@@ -1474,48 +2450,25 @@ export default function Hero({
                     )}
                   </div>
 
-                  <div className="search-field-box">
-                    <Calendar size={17} className="search-field-icon" />
-                    <div className="search-field-content">
-                      <span className="search-field-label">Check-in</span>
-                      <input 
-                        type="date"
-                        className="search-field-input"
-                        value={localCheckIn}
-                        min={todayStr}
-                        onChange={(e) => changeStart(e.target.value)}
-                        onBlur={fixStart}
-                      />
-                    </div>
-                  </div>
+                  <HeroDateField label="Check-in" value={localCheckIn} min={todayStr}
+                    onChange={(e) => changeStart(e.target.value)} onBlur={fixStart} />
 
-                  <div className="search-field-box">
-                    <Calendar size={17} className="search-field-icon" />
-                    <div className="search-field-content">
-                      <span className="search-field-label">Check-out</span>
-                      <input 
-                        type="date"
-                        className="search-field-input"
-                        value={localCheckOut}
-                        min={endMin}
-                        onChange={(e) => setLocalCheckOut(e.target.value)}
-                        onBlur={fixEnd}
-                      />
-                    </div>
-                  </div>
+                  <HeroDateField label="Check-out" value={localCheckOut} min={endMin} badge={nightsBadge}
+                    onChange={(e) => setLocalCheckOut(e.target.value)} onBlur={fixEnd} />
 
                   <div className="search-field-box" ref={guestsRef} style={{ cursor: 'pointer' }}
                     onClick={() => setGuestsOpen(true)}>
                     <Users size={17} className="search-field-icon" />
                     <div className="search-field-content">
-                      <span className="search-field-label">Guests &amp; Rooms</span>
-                      <button type="button" className="search-field-input text-start" style={{ paddingTop: '2px', cursor: 'pointer' }}
+                      <span className="search-field-label">Guests &amp; Rooms <ChevronDown size={13} className="hero-label-chev" /></span>
+                      <button type="button" className="hero-mix-val" style={{ cursor: 'pointer' }}
                         aria-expanded={guestsOpen} onClick={(e) => { e.stopPropagation(); setGuestsOpen((x) => !x); }}>
-                        {localGuests} Adult{localGuests === 1 ? '' : 's'} • 1 Room
+                        <b>1</b> Room <b>{localGuests}</b> Adult{localGuests === 1 ? '' : 's'}
                       </button>
+                      <div className="hero-sub-val">Prices are for 1 room</div>
                     </div>
                     {guestsOpen && (
-                      <div className="hero-guests-pop" onClick={(e) => e.stopPropagation()}>
+                      <div ref={revealPop} className="hero-guests-pop" onClick={(e) => e.stopPropagation()}>
                         <div className="d-flex align-items-center justify-content-between gap-3">
                           <div>
                             <div className="fw-semibold">Adults</div>
@@ -1558,31 +2511,18 @@ export default function Hero({
                         value={activityType}
                         onChange={(e) => setActivityType(e.target.value)}
                       />
+                      <div className="hero-sub-val">Water sports, cruises &amp; more</div>
                     </div>
                   </div>
 
-                  <div className="search-field-box">
-                    <Calendar size={17} className="search-field-icon" />
-                    <div className="search-field-content">
-                      <span className="search-field-label">Activity Date</span>
-                      <input 
-                        type="date"
-                        className="search-field-input"
-                        value={localCheckIn}
-                        min={todayStr}
-                        onChange={(e) => changeStart(e.target.value)}
-                        onBlur={fixStart}
-                      />
-                    </div>
-                  </div>
+                  <HeroDateField label="Activity Date" value={localCheckIn} min={todayStr}
+                    onChange={(e) => changeStart(e.target.value)} onBlur={fixStart} />
 
                   <div className="search-field-box">
                     <Users size={17} className="search-field-icon" />
                     <div className="search-field-content">
                       <span className="search-field-label">Participants</span>
-                      <div className="search-field-input" style={{ paddingTop: '2px' }}>
-                        {localGuests} Travelers
-                      </div>
+                      <div className="hero-mix-val"><b>{localGuests}</b> Travelers</div>
                     </div>
                   </div>
 
@@ -1607,11 +2547,13 @@ export default function Hero({
 
             </form>
             )}
+            {!pageTab && searchTab === 'flights' && flError && <div className="hero-fl-error" role="alert">{flError}</div>}
 
           </div>
         </div>
 
         {/* ─── 3. BOTTOM CONTROLS: DASHES, SCROLL MOUSE ─── */}
+        {!compact && (
         <div className="hero-bottom-controls-row">
           
           {/* Progress Indicators (Left) */}
@@ -1643,6 +2585,7 @@ export default function Hero({
           <div aria-hidden="true" style={{ width: '72px' }} />
 
         </div>
+        )}
 
       </div>
 

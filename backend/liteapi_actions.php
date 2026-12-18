@@ -13,8 +13,8 @@
  *
  * Flights (LiteApiFlights.php):
  *   action=liteapi_flight_airports q
- *   action=liteapi_flight_search   from, to, date, [return_date], adults, cabin, [child_ages[]], [infant_ages[]]
- *   action=liteapi_flight_verify   offer_id                     -> price re-check, saved for booking
+ *   action=liteapi_flight_search   from, to, date, [return_date], adults, cabin, [child_ages[]], [infant_ages[]], [legs[] multi-city {from,to,date}]
+ *   action=liteapi_flight_verify   offer_id, [leg_dest[]]       -> price re-check, saved for booking
  *   action=liteapi_flight_prebook  offer_id, passengers[], first_name, last_name, phone, email -> fare held + extras
  *   action=liteapi_flight_services prebook_id, selections[{passenger_index, service_id}]   -> new total
  *   action=liteapi_flight_book     prebook_id, utr
@@ -58,6 +58,14 @@ function liteapiSell(PDO $pdo, string $service, float $netInr, bool $withFixed =
     return (float)ceil($sell);
 }
 
+/** Base fare + taxes in the customer's INR price (marked-up price split in the supplier's base : taxes ratio). */
+function liteapiFlightSplit(array &$o): void
+{
+    $base = (float)($o['base'] ?? 0); $tax = (float)($o['taxes'] ?? 0); $price = (float)($o['price'] ?? 0);
+    $o['taxes'] = ($base + $tax) > 0 ? round($price * $tax / ($base + $tax)) : 0;
+    $o['base'] = $price - $o['taxes'];
+}
+
 /** Marks up every 'price' inside the flight extras lists (bags / seats). */
 function liteapiSellExtras(PDO $pdo, $node, string $currency)
 {
@@ -72,6 +80,12 @@ function liteapiSellExtras(PDO $pdo, $node, string $currency)
 function liteapiRespond(array $res): void
 {
     if (empty($res['success'])) http_response_code((int)($res['http_code'] ?? 500));
+    $ctx = $GLOBALS['wg_flight_ctx'] ?? null;
+    if (empty($res['success']) && $ctx && (int)($res['http_code'] ?? 500) >= 409 && empty($res['state'])) {
+        $GLOBALS['wg_flight_ctx'] = null;
+        require_once __DIR__ . '/flight_booking.php';
+        wgFlightLogError($ctx['pdo'], 'nuitee', (string)$ctx['action'], (int)($res['http_code'] ?? 500), (string)($res['error'] ?? 'Error'));
+    }
     unset($res['http_code'], $res['api_status'], $res['api_code'], $res['api_description']);
     echo json_encode($res);
     exit();
@@ -319,6 +333,12 @@ function liteapiCancel(PDO $pdo, array $p): void
 function liteapiFlightAction(PDO $pdo, string $action, array $p): void
 {
     require_once __DIR__ . '/LiteApiFlights.php';
+    $GLOBALS['wg_flight_ctx'] = ['pdo' => $pdo, 'action' => $action]; // provider failures go to the admin error list
+    if (in_array($action, ['liteapi_flight_pay_order', 'liteapi_flight_pay_verify', 'liteapi_flight_pay_status', 'liteapi_flight_pay_failed',
+        'liteapi_flight_booking', 'liteapi_flight_my_bookings', 'liteapi_flight_cancel_quote', 'liteapi_flight_voucher'], true)) {
+        require_once __DIR__ . '/flight_booking.php';
+        wgFlightHandle($pdo, $action, $p);
+    }
     if ($action === 'liteapi_flight_airports') {
         liteapiRespond(LiteApiFlights::airports((string)($p['q'] ?? '')));
     }
@@ -326,13 +346,15 @@ function liteapiFlightAction(PDO $pdo, string $action, array $p): void
         $res = LiteApiFlights::search(
             (string)($p['from'] ?? ''), (string)($p['to'] ?? ''), (string)($p['date'] ?? ''),
             (string)($p['return_date'] ?? ''), (int)($p['adults'] ?? 1), (string)($p['cabin'] ?? 'ECONOMY'),
-            is_array($p['child_ages'] ?? null) ? $p['child_ages'] : [], is_array($p['infant_ages'] ?? null) ? $p['infant_ages'] : []
+            is_array($p['child_ages'] ?? null) ? $p['child_ages'] : [], is_array($p['infant_ages'] ?? null) ? $p['infant_ages'] : [],
+            is_array($p['legs'] ?? null) ? $p['legs'] : []
         );
         if (!empty($res['success'])) {
             foreach ($res['journeys'] as &$j) {
                 foreach ($j['offers'] as &$o) {
                     $o['price'] = liteapiSell($pdo, 'flight', hotelbedsToInr((float)$o['price'], (string)($o['currency'] ?? 'INR')));
                     $o['currency'] = 'INR';
+                    liteapiFlightSplit($o);
                 }
                 unset($o);
                 $j['price'] = liteapiSell($pdo, 'flight', hotelbedsToInr((float)$j['price'], (string)($j['currency'] ?? 'INR')));
@@ -344,12 +366,13 @@ function liteapiFlightAction(PDO $pdo, string $action, array $p): void
         liteapiRespond($res);
     }
     if ($action === 'liteapi_flight_verify') {
-        $res = LiteApiFlights::verify((string)($p['offer_id'] ?? ''));
+        $res = LiteApiFlights::verify((string)($p['offer_id'] ?? ''), is_array($p['leg_dest'] ?? null) ? $p['leg_dest'] : []);
         if (!empty($res['success'])) {
             $j = $res['verify']['journey'];
             $res['total_inr'] = liteapiSell($pdo, 'flight', hotelbedsToInr((float)$j['price'], (string)$j['currency']));
             $res['verify']['journey']['price'] = $res['total_inr'];
             $res['verify']['journey']['currency'] = 'INR';
+            liteapiFlightSplit($res['verify']['journey']);
             $res['cashback_inr'] = round($res['total_inr'] * 0.10, 2);
         }
         liteapiRespond($res);
@@ -457,164 +480,67 @@ function liteapiFlightPrebook(PDO $pdo, array $p): void
     liteapiRespond($res);
 }
 
-/** Held fare (+ extras) + UTR -> Nuitee booking -> saved as Pending / payment Pending Verification. */
+/**
+ * Demo mode only (LITEAPI_LIVE_BOOKING=demo): a simulated booking with no payment.
+ * Every real flight booking goes through flight_booking.php: verified online payment first, then Nuitee.
+ */
 function liteapiFlightBook(PDO $pdo, array $p): void
 {
     $fail = function (string $msg, int $code = 400) { liteapiRespond(['success' => false, 'error' => $msg, 'http_code' => $code]); };
     if (!LiteApiService::bookingAllowed()) $fail('Online booking for these flights is not switched on yet.', 403);
+    if (!LiteApiService::isPublicDemo()) $fail('Please pay online to book this flight.', 400);
+    require_once __DIR__ . '/flight_booking.php';
     $prebookId = (string)($p['prebook_id'] ?? '');
     $pb = LiteApiFlights::savedPrebook($prebookId);
     if (!$pb) $fail('This fare hold has expired. Please search again.', 409);
-    $utr = strtoupper(preg_replace('/\s+/', '', (string)($p['utr'] ?? '')));
-    if (LiteApiService::isPublicDemo()) $utr = 'DEMO' . strtoupper(bin2hex(random_bytes(5))); // demo: no payment is asked
-    if (!preg_match('/^[A-Z0-9]{6,22}$/', $utr)) $fail('Please pay with the UPI QR and enter the 12-digit UTR / transaction reference.');
-    $dupe = $pdo->prepare("SELECT id FROM bookings WHERE payment_reference = ? OR customer_payment_utr = ? LIMIT 1");
-    $dupe->execute([$utr, $utr]);
-    if ($dupe->fetchColumn()) $fail('This UTR has already been used for another booking.', 409);
-    if (!hotelbedsPlatformUpi($pdo)) $fail('WOW GOA UPI payment is not set up.', 503);
-
-    $exists = $pdo->prepare("SELECT 1 FROM bookings WHERE id = ? LIMIT 1");
-    do {
-        $bookingId = 'TG-' . random_int(100000, 999999);
-        $exists->execute([$bookingId]);
-    } while ($exists->fetchColumn());
-
+    $bookingId = wgFlightNewBookingId($pdo);
     $res = LiteApiFlights::book($prebookId, $bookingId);
     if (empty($res['success'])) liteapiRespond($res);
-    $b = $res['booking'];
     LiteApiFlights::forgetPrebook($prebookId);
-
-    $j = (array)$pb['journey'];
-    $segs = (array)($j['segments'] ?? []);
-    $c = (array)$pb['contact'];
-    $price = $b['price'] > 0 ? $b['price'] : (float)$pb['price'];
-    $currency = $b['price'] > 0 ? $b['currency'] : (string)$pb['currency'];
-    // Customer price = marked-up fare + marked-up extras (same sums as shown on the extras step).
-    $extrasNet = $b['price'] > 0 ? (float)$b['extras_amount'] : (float)$pb['price'] - (float)($pb['base_price'] ?? $pb['price']);
-    $extrasNetInr = hotelbedsToInr(max(0.0, $extrasNet), $currency);
-    $netInr = hotelbedsToInr($price, $currency);
-    $extrasInr = liteapiSell($pdo, 'flight', $extrasNetInr, false);
-    $totalInr = liteapiSell($pdo, 'flight', max(0, $netInr - $extrasNetInr)) + $extrasInr;
-    $cashback = round($totalInr * 0.10, 2);
-    $out = array_values(array_filter($segs, function ($s) { return $s['direction'] === 'OUTBOUND'; })) ?: $segs;
-    $in = array_values(array_filter($segs, function ($s) { return $s['direction'] === 'INBOUND'; }));
-    $o1 = $out[0]; $oN = $out[count($out) - 1];
-    $route = LiteApiFlights::route($segs);
-    $itemName = trim(($o1['airline'] ?: 'Flight') . ' ' . $o1['flight_no']) . ' · ' . $route;
-    $types = array_count_values(array_column((array)$pb['passengers'], 'type'));
-    $env = !empty($b['dummy']) ? 'dummy' : LiteApiService::environment();
-    $custom = [
-        'supplier' => 'nuitee',
-        'product' => 'flight',
-        'environment' => $env,
-        'nu_reference' => $b['reference'],
-        'nu_booking_ref' => $b['booking_ref'],
-        'nu_status' => $b['status'],
-        'nu_payment_status' => $b['payment_status'],
-        'pnr' => $b['pnr'],
-        'ticket_limit' => $b['ticket_limit'],
-        'nu_price' => $price,
-        'nu_fare_amount' => $b['fare_amount'],
-        'nu_extras_amount' => $b['extras_amount'],
-        'nu_currency' => $currency,
-        'supplier_cost_inr' => $netInr,
-        'markup_inr' => $totalInr - $netInr,
-        'extras_inr' => $extrasInr,
-        'route' => $route,
-        'segments' => $segs,
-        'fare_family' => $j['fare_family'] ?? '',
-        'checked_kg' => $j['checked_kg'] ?? 0,
-        'cabin_kg' => $j['cabin_kg'] ?? 0,
-        'refundable' => !empty($j['refundable']),
-        'terms' => $j['terms'] ?? [],
-        'adults' => (int)($types['ADT'] ?? 0),
-        'children' => (int)($types['CHD'] ?? 0),
-        'infants' => (int)($types['INF'] ?? 0),
-        'num_guests' => count((array)$pb['passengers']),
-        'passengers' => $pb['passengers'],
-        'extras' => $pb['selection'] ?? [],
-    ];
-    $channel = $env === 'live' ? 'nuitee_flight' : 'nuitee_flight_test'; // test + dummy bookings stay out of the live channel
-    $lastSeg = $in ? $in[count($in) - 1] : $oN;
-
-    try {
-        $stmt = $pdo->prepare("INSERT INTO bookings
-            (id, name, phone, email, pickup_loc, drop_loc, pickup_date, pickup_time, drop_date, drop_time,
-             item_id, item_name, booking_days, total_amount, amount_paid, remaining_amount, total_paid,
-             status, payment_status, payment_method, customizations, created_at, type, booking_channel, customer_price,
-             payment_reference, customer_payment_utr, payment_verification_status, vendor_id,
-             cashback_earned, cashback_status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 0, 0,
-                    'Pending', 'Pending Verification', 'Static QR (UPI)', ?, ?, 'flight', ?, ?,
-                    ?, ?, 'Pending Verification', 'nuitee', ?, 'Pending')");
-        $stmt->execute([
-            $bookingId, trim(($c['first_name'] ?? '') . ' ' . ($c['last_name'] ?? '')), (string)($c['phone'] ?? ''), (string)($c['email'] ?? ''),
-            $o1['from'], $oN['to'],
-            substr((string)$o1['depart'], 0, 10), substr((string)$o1['depart'], 11, 5),
-            substr((string)$lastSeg['arrive'], 0, 10), substr((string)$lastSeg['arrive'], 11, 5),
-            'nuf-' . preg_replace('/[^A-Z0-9]/', '', strtoupper((string)$o1['flight_no'])), $itemName,
-            $totalInr, $totalInr,
-            json_encode($custom, JSON_UNESCAPED_UNICODE), date('Y-m-d H:i:s'), $channel, $totalInr,
-            $utr, $utr, $cashback,
-        ]);
-        if (is_file(__DIR__ . '/sales_online.php')) {
-            require_once __DIR__ . '/sales_online.php';
-            wgOnlineTagBooking($pdo, (string)$bookingId, $p, 'Online');
-        }
-    } catch (Throwable $e) {
-        error_log('[Nuitee flight] booking ' . $b['reference'] . ' made but local save failed: ' . $e->getMessage());
-        liteapiRespond(['success' => true, 'saved' => false, 'booking_id' => null,
-            'warning' => 'Booked with Nuitee but could not be saved here. Nuitee reference: ' . $b['booking_ref'] . '. Please contact WOW GOA.',
-            'booking' => ['price' => $totalInr, 'currency' => 'INR', 'extras_amount' => $extrasInr, 'fare_amount' => $totalInr - $extrasInr] + $b + ['route' => $route], 'total_inr' => $totalInr]);
-    }
-
-    $emailResult = null;
-    if (function_exists('dispatchBookingVoucherEmail')) {
-        try { $emailResult = dispatchBookingVoucherEmail($pdo, $bookingId); }
-        catch (Throwable $e) { $emailResult = ['success' => false]; }
-    }
-    liteapiRespond([
-        'success' => true,
-        'saved' => true,
-        'booking_id' => $bookingId,
-        'booking' => ['price' => $totalInr, 'currency' => 'INR', 'extras_amount' => $extrasInr, 'fare_amount' => $totalInr - $extrasInr] + $b + ['route' => $route],
-        'total_inr' => $totalInr,
-        'extras_inr' => $extrasInr,
-        'cashback_inr' => $cashback,
-        'extras' => liteapiSellExtras($pdo, $pb['selection'] ?? [], $currency),
-        'payment' => ['method' => 'Static QR (UPI)', 'utr' => $utr, 'status' => 'Pending Verification'],
-        'voucher_email' => $emailResult === null ? 'not_sent' : (!empty($emailResult['success']) ? 'sent' : 'failed'),
-    ]);
+    $ref = 'DEMO' . strtoupper(bin2hex(random_bytes(5)));
+    $saved = wgFlightSaveBooking($pdo, $pb, $res['booking'], $bookingId, [
+        'method' => 'Demo (no payment)', 'reference' => $ref, 'payment_status' => 'Not Required', 'verification' => 'Not Required',
+    ], $p);
+    if (!$saved) $fail('The demo booking could not be saved.', 500);
+    $row = wgFlightLoad($pdo, $bookingId);
+    liteapiRespond(['success' => true, 'state' => 'booked', 'booking_id' => $bookingId, 'manage_token' => wgFlightManageToken($bookingId),
+        'booking' => wgFlightView($pdo, $row), 'demo' => true]);
 }
 
+/** Cancel: only the signed-in owner, the confirmation-page link holder, or staff. Follows the airline's rules via Nuitee. */
 function liteapiFlightCancel(PDO $pdo, array $p): void
 {
-    $bookingId = trim((string)($p['booking_id'] ?? ''));
-    $reference = trim((string)($p['reference'] ?? ''));
-    $stmt = $pdo->prepare("SELECT id, customizations, status FROM bookings WHERE id = ? AND booking_channel IN ('nuitee_flight_test', 'nuitee_flight') LIMIT 1");
-    $stmt->execute([$bookingId]);
-    $row = $stmt->fetch(PDO::FETCH_ASSOC);
-    $custom = $row ? json_decode((string)$row['customizations'], true) : null;
-    if (!$row || !is_array($custom) || $reference === '' || !hash_equals((string)($custom['nu_reference'] ?? ''), $reference)) {
-        liteapiRespond(['success' => false, 'error' => 'Booking not found.', 'http_code' => 404]);
-    }
+    require_once __DIR__ . '/flight_booking.php';
+    [$row, $who] = wgFlightRequireAccess($pdo, $p);
+    $custom = json_decode((string)$row['customizations'], true) ?: [];
+    $bookingId = (string)$row['id'];
     if (stripos((string)$row['status'], 'cancel') !== false) {
-        liteapiRespond(['success' => true, 'already_cancelled' => true, 'booking_id' => $bookingId, 'cancel' => ['status' => 'CANCELLED', 'final' => true]]);
+        liteapiRespond(['success' => true, 'already_cancelled' => true, 'booking_id' => $bookingId, 'cancel' => ['status' => 'CANCELLED', 'final' => true],
+            'booking' => wgFlightView($pdo, $row, $who === 'staff')]);
     }
-    $res = LiteApiFlights::cancel($reference);
+    $res = LiteApiFlights::cancel((string)($custom['nu_reference'] ?? ''));
     if (empty($res['success'])) liteapiRespond($res);
     $c = $res['cancel'];
     $custom['nu_status'] = $c['status'];
     $custom['nu_refund_amount'] = $c['refund_amount'];
     $custom['nu_cancellation_fee'] = $c['cancellation_fee'];
+    $custom['cancelled_by'] = $who;
+    $now = date('Y-m-d H:i:s');
     if ($c['final']) {
         $pdo->prepare("UPDATE bookings SET status = 'Cancelled', cancellation_status = 'Cancelled', cancellation_requested_at = ?, customizations = ? WHERE id = ?")
-            ->execute([date('Y-m-d H:i:s'), json_encode($custom, JSON_UNESCAPED_UNICODE), $bookingId]);
+            ->execute([$now, json_encode($custom, JSON_UNESCAPED_UNICODE), $bookingId]);
     } else {
         // Accepted by Nuitee, waiting for the airline: keep the booking, record the request.
-        $custom['nu_cancel_requested_at'] = date('Y-m-d H:i:s');
+        $custom['nu_cancel_requested_at'] = $now;
         $pdo->prepare("UPDATE bookings SET cancellation_status = 'Requested', cancellation_requested_at = ?, customizations = ? WHERE id = ?")
-            ->execute([date('Y-m-d H:i:s'), json_encode($custom, JSON_UNESCAPED_UNICODE), $bookingId]);
+            ->execute([$now, json_encode($custom, JSON_UNESCAPED_UNICODE), $bookingId]);
     }
-    liteapiRespond(['success' => true, 'booking_id' => $bookingId, 'cancel' => $c]);
+    if (function_exists('wgBookingActivity') || is_file(__DIR__ . '/booking_vendor_sends.php')) {
+        try {
+            require_once __DIR__ . '/booking_vendor_sends.php';
+            wgBookingActivity($pdo, $who === 'staff' ? 'staff' : 'customer', $bookingId, 'flight_cancel', 'Flight cancellation ' . ($c['final'] ? 'done' : 'requested') . ' (' . $c['status'] . ')');
+        } catch (Throwable $e) { /* log only */ }
+    }
+    $row = wgFlightLoad($pdo, $bookingId);
+    liteapiRespond(['success' => true, 'booking_id' => $bookingId, 'cancel' => $c, 'booking' => wgFlightView($pdo, $row, $who === 'staff')]);
 }

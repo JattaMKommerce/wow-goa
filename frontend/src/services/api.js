@@ -4916,11 +4916,42 @@ export const liteapiBook = (params) => hotelbedsCall('liteapi_book', params);
 export const liteapiCancel = (bookingId, reference) => hotelbedsCall('liteapi_cancel', { booking_id: bookingId, reference });
 export const liteapiFlightAirports = (q) => hotelbedsCall('liteapi_flight_airports', { q });
 export const liteapiFlightSearch = (params) => hotelbedsCall('liteapi_flight_search', params);
-export const liteapiFlightVerify = (offerId) => hotelbedsCall('liteapi_flight_verify', { offer_id: offerId });
+export const liteapiFlightVerify = (offerId, legDest = []) => hotelbedsCall('liteapi_flight_verify', {
+  offer_id: offerId, ...(legDest && legDest.length ? { leg_dest: legDest } : {}),
+});
 export const liteapiFlightPrebook = (params) => hotelbedsCall('liteapi_flight_prebook', params);
 export const liteapiFlightServices = (params) => hotelbedsCall('liteapi_flight_services', params);
 export const liteapiFlightBook = (params) => hotelbedsCall('liteapi_flight_book', params);
-export const liteapiFlightCancel = (bookingId, reference) => hotelbedsCall('liteapi_flight_cancel', { booking_id: bookingId, reference });
+export const liteapiFlightCancel = (bookingId, manageToken = '') => hotelbedsCall('liteapi_flight_cancel', { booking_id: bookingId, manage_token: manageToken });
+// Flight payment (Razorpay, verified on the server) -> booking. Amounts are always worked out by the server.
+export const liteapiFlightPayOrder = (params) => hotelbedsCall('liteapi_flight_pay_order', params);
+export const liteapiFlightPayVerify = (params) => hotelbedsCall('liteapi_flight_pay_verify', params);
+export const liteapiFlightPayStatus = (orderId) => hotelbedsCall('liteapi_flight_pay_status', { order_id: orderId });
+export const liteapiFlightPayFailed = (orderId, reason) => hotelbedsCall('liteapi_flight_pay_failed', { order_id: orderId, reason });
+export const liteapiFlightBooking = (bookingId, manageToken = '', refresh = false) => hotelbedsCall('liteapi_flight_booking', { booking_id: bookingId, manage_token: manageToken, refresh: refresh ? 1 : 0 });
+export const liteapiFlightMyBookings = () => hotelbedsCall('liteapi_flight_my_bookings');
+export const liteapiFlightCancelQuote = (bookingId, manageToken = '') => hotelbedsCall('liteapi_flight_cancel_quote', { booking_id: bookingId, manage_token: manageToken });
+export const adminFlightBookings = (q = '', status = '') => hotelbedsCall('admin_flight_bookings', { q, status });
+export const adminFlightErrors = () => hotelbedsCall('admin_flight_errors');
+export const adminFlightRefund = (bookingId, amount) => hotelbedsCall('admin_flight_refund', { booking_id: bookingId, amount });
+// Flight itinerary PDF for the owner (signed in) or the confirmation-page link. Returns { success, blob } or { success: false, error }.
+export async function liteapiFlightVoucherPdf(bookingId, manageToken = '') {
+  try {
+    const res = await apiFetch(API_BASE, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'liteapi_flight_voucher', booking_id: bookingId, manage_token: manageToken }),
+    });
+    const type = res.headers.get('Content-Type') || '';
+    if (!res.ok || !type.includes('application/pdf')) {
+      const data = await res.json().catch(() => null);
+      return { success: false, error: (data && data.error) || `Server error (HTTP ${res.status}).` };
+    }
+    return { success: true, blob: await res.blob() };
+  } catch (err) {
+    return { success: false, error: 'Cannot reach the server. Please try again.' };
+  }
+}
 
 // Booking voucher PDF (same file as the confirmation email). Returns { success, blob } or { success: false, error }.
 export async function downloadBookingVoucherPdf(bookingId) {

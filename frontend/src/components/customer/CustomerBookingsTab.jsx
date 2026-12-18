@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import BookingVoucher from '../common/BookingVoucher';
 import CustomerCancellationModal from './CustomerCancellationModal';
+import CustomerFlightTrips from './CustomerFlightTrips';
 import {
   Calendar, Car, Hotel, Compass, Plane, Package, Search,
   Filter, Download, Eye, CheckCircle2, Clock, XCircle,
@@ -377,6 +378,8 @@ export default function CustomerBookingsTab({
       }
       if (categoryFilter === 'hotel' && !isHotelCategory(b)) return false;
       if (categoryFilter === 'flight' && !isFlightCategory(b)) return false;
+      // Live (Nuitee) flights have their own section above the list
+      if (categoryFilter === 'flight' && String(b.booking_channel || '').startsWith('nuitee_flight')) return false;
       if (categoryFilter === 'craftmytrip' && !isCraftCategory(b)) return false;
     }
 
@@ -562,6 +565,8 @@ export default function CustomerBookingsTab({
           </div>
         )}
       </div>
+
+      {categoryFilter === 'flight' && <CustomerFlightTrips />}
 
       {/* ─── Responsive Bookings Grid / Cards for Mobile & Desktop ─── */}
       <div className="row g-3 mb-4 d-md-none">

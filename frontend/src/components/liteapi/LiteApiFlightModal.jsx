@@ -5,7 +5,7 @@ import * as api from '../../services/api';
 import { useScrollLock } from '../../utils/scrollLock';
 import StaticQRPaymentCard from '../common/StaticQRPaymentCard';
 import { money, shortDate } from '../hotelbeds/hotelbedsUi';
-import { dayShift, dur, hhmm, paxText } from './flightUi';
+import { dayShift, dur, hhmm, legGroups, paxText, tripDates, tripTitle } from './flightUi';
 
 const blankTraveller = (type) => ({ type, title: 'MR', first_name: '', last_name: '', birthday: '', gender: 'M', nationality: 'IN', document_number: '', document_expiry: '' });
 const TYPE_LABEL = { ADT: 'Adult', CHD: 'Child', INF: 'Infant' };
@@ -17,14 +17,14 @@ const travellerList = (q) => [
 ];
 
 function Segments({ segments }) {
+  const { list, multi } = legGroups(segments);
   return (
     <div>
-      {['OUTBOUND', 'INBOUND'].map((dir) => {
-        const segs = segments.filter((s) => s.direction === dir);
-        if (!segs.length) return null;
+      {list.map((segs, gi) => {
+        const label = multi ? `Flight ${gi + 1} · ${segs[0].from} → ${segs[segs.length - 1].to}` : (gi === 0 ? 'Onward' : 'Return');
         return (
-          <div key={dir} className="mb-3">
-            <div className="small fw-bold text-uppercase text-muted mb-2">{dir === 'OUTBOUND' ? 'Onward' : 'Return'} · {shortDate(String(segs[0].depart).slice(0, 10))}</div>
+          <div key={gi} className="mb-3">
+            <div className="small fw-bold text-uppercase text-muted mb-2">{label} · {shortDate(String(segs[0].depart).slice(0, 10))}</div>
             {segs.map((s, i) => (
               <React.Fragment key={`${s.flight_no}-${i}`}>
                 {i > 0 && (
@@ -83,7 +83,7 @@ export default function LiteApiFlightModal({ journey, query, bookingEnabled = fa
   };
 
   const pickFare = (offer) => run('fare:' + offer.offer_id, async () => {
-    const res = await api.liteapiFlightVerify(offer.offer_id);
+    const res = await api.liteapiFlightVerify(offer.offer_id, (query.legs_req || []).map((l) => l.to));
     if (!res.success) { setError(res.error || 'This fare is no longer available. Please search again.'); return; }
     setVer(res); setUtr(''); setHold(null); setPicks({}); setTotal(null); setStep('travellers');
     if (!payInfo || !payInfo.success) api.liteapiPaymentInfo().then(setPayInfo);
@@ -145,7 +145,7 @@ export default function LiteApiFlightModal({ journey, query, bookingEnabled = fa
   const v = ver && ver.verify;
   const vj = v && v.journey;
   const docRequired = Boolean(v && v.document_required);
-  const title = `${query.from} → ${query.to}${query.return_date ? ` → ${query.from}` : ''}`;
+  const title = tripTitle(query);
   const backTo = { travellers: 'fares', extras: 'travellers', pay: hold && ((hold.bags || []).length || (hold.seats || []).length) ? 'extras' : 'travellers' }[step];
   const totalInr = total ? total.total_inr : (ver ? ver.total_inr : 0);
 
@@ -164,7 +164,7 @@ export default function LiteApiFlightModal({ journey, query, bookingEnabled = fa
                 <h5 className="fw-bold mb-0">{title}</h5>
                 {query.environment === 'test' && <span className="badge rounded-pill bg-success-subtle text-success-emphasis border border-success-subtle">Nuitee test</span>}
               </div>
-              <div className="small text-muted mt-1">{shortDate(query.date)}{query.return_date ? ` – ${shortDate(query.return_date)}` : ''} · {paxText(query)}</div>
+              <div className="small text-muted mt-1">{tripDates(query, shortDate)} · {paxText(query)}</div>
             </div>
           </div>
           <button type="button" className="btn btn-light border rounded-circle p-2" onClick={onClose} disabled={!!busy} aria-label="Close"><X size={18} /></button>

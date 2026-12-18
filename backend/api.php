@@ -7398,6 +7398,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             liteapiHandleAction($pdo, (string)$action, is_array($payload) ? $payload : []);
         }
 
+        // Flight bookings: admin list / errors / refunds, and the Razorpay webhook (signature-checked raw body)
+        if (strpos($action, 'admin_flight_') === 0 || $action === 'razorpay_webhook') {
+            require_once __DIR__ . '/liteapi_actions.php';
+            require_once __DIR__ . '/flight_booking.php';
+            if ($action === 'razorpay_webhook') wgRazorpayWebhook($pdo, (string)$raw_input);
+            wgFlightHandle($pdo, (string)$action, is_array($payload) ? $payload : []);
+        }
+
         // SECURITY: payment methods (UPI / QR / bank) need a signed-in owner or admin;
         // documents are stored privately and only served to staff or their owner.
         if (in_array($action, ['save_vendor_payment_method', 'add_vendor_payment_method', 'update_vendor_payment_method', 'delete_vendor_payment_method', 'save_hotel_payment_method', 'approve_hotel_payment_method'], true)) {
@@ -13419,6 +13427,11 @@ HTML;
             
             echo json_encode(["success" => true, "data" => $response['data'] ?? []]);
             exit;} elseif ($action === 'book_flight') {
+            // Switched off (18 Dec 2026): this old Duffel booking needed no login and no payment check.
+            // Flights are booked through Nuitee (liteapi_flight_*) only after a verified payment.
+            http_response_code(410);
+            echo json_encode(["success" => false, "message" => "This flight booking route is closed. Please book from the Flights page."]);
+            exit;
             require_once 'FlightProvider.php';
             $provider = new FlightProvider();
             

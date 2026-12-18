@@ -279,7 +279,7 @@ export default function FlightsPage({
   };
 
   return (
-    <div id="results-section" className="py-4 bg-light min-vh-100" style={{ backgroundColor: '#f2f2f2' }}>
+    <div id="results-section" className="py-4 min-vh-100" style={{ backgroundColor: '#F8F5EF' }}>
       {SHOW_OLD_FLIGHT_RESULTS && (<>
       <div className="bg-white shadow-sm mb-4" style={{ borderBottom: '1px solid #e5e7eb' }}>
         <div className="container py-3 d-flex justify-content-between align-items-center">
