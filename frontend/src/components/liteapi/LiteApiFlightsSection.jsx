@@ -1,16 +1,20 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Briefcase, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Moon, Plane, SlidersHorizontal, Sun, Sunrise, Sunset, X } from 'lucide-react';
-import FetchingLoader from './FetchingLoader';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useScrollLock } from '../../utils/scrollLock';
+import { AlertTriangle, ArrowUp, Briefcase, Luggage, Share2, Trophy, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Moon, Pencil, Plane, RotateCcw, SlidersHorizontal, Sun, Sunrise, Sunset, X } from 'lucide-react';
 import StaffBookingNotice from './StaffBookingNotice';
 import * as api from '../../services/api';
 import FareSelectPanel from './flight/FareSelectPanel';
 import FlightCheckout from './flight/FlightCheckout';
 import FlightConfirmation from './flight/FlightConfirmation';
+import FlightSearchLoader from './flight/FlightSearchLoader';
+import SmartFilters from './flight/SmartFilters';
+import RangeSlider from './flight/RangeSlider';
+import { CABINS, cityOf, fromQuery, saveRecentFlight, searchKey, toQuery, todayIso } from './flight/flightQuery';
 import './flight/flight.css';
 import { money } from '../hotelbeds/hotelbedsUi';
 import { dayShift, dur, hhmm, legGroups } from './flightUi';
 
-const CABINS = [['ECONOMY', 'Economy'], ['PREMIUM_ECONOMY', 'Premium Economy'], ['BUSINESS', 'Business'], ['FIRST', 'First']];
 const GOA_AIRPORTS = ['GOI', 'GOX']; // Dabolim, Mopa: every flight must start or end in Goa
 const GOA_NAMES = { GOI: 'Goa Dabolim (GOI)', GOX: 'Goa Mopa (GOX)' };
 const PAGE = 15;
@@ -20,11 +24,16 @@ const SLOTS = [
   ['afternoon', '12 PM – 6 PM', 12, 18, Sunset],
   ['night', 'After 6 PM', 18, 24, Moon],
 ];
-const EMPTY_FILTERS = { stops: [], dep: [], arr: [], airlines: [], goa: [], via: [], bag: false, refund: false, maxPrice: null, maxDur: null };
+// depT / arrT: [from, to] in minutes of the day (0–1440); minPrice / maxPrice: the price range. null = no limit.
+const EMPTY_FILTERS = { stops: [], dep: [], arr: [], airlines: [], goa: [], via: [], bag: false, refund: false, minPrice: null, maxPrice: null, maxDur: null, depT: null, arrT: null };
+const DAY_TICKS = [0, 360, 720, 1080, 1440];
+const clock = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTH = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const hourOf = (iso) => Number(String(iso || '').slice(11, 13)) || 0;
+const minuteOf = (iso) => hourOf(iso) * 60 + (Number(String(iso || '').slice(14, 16)) || 0);
+const inTime = (iso, r) => !r || (minuteOf(iso) >= r[0] && minuteOf(iso) <= r[1]);
 const slotOf = (iso) => (SLOTS.find(([, , a, b]) => hourOf(iso) >= a && hourOf(iso) < b) || SLOTS[0])[0];
 const maxStops = (j) => Math.max(...j.legs.map((l) => l.stops));
 const stopKey = (j) => Math.min(2, maxStops(j));
@@ -32,50 +41,16 @@ const totalMin = (j) => j.legs.reduce((s, l) => s + l.minutes, 0);
 const longestLeg = (j) => Math.max(...j.legs.map((l) => l.minutes));
 const goaPorts = (j) => [...new Set(j.legs.flatMap((l) => [l.from, l.to]).filter((c) => GOA_AIRPORTS.includes(c)))];
 const vias = (j) => [...new Set(j.legs.flatMap((l) => l.via || []))];
-const cityOf = (label, code) => (String(label || '').replace(/\s*\([A-Z]{3}\)\s*$/, '').trim() || code);
 const addDaysIso = (iso, n) => {
   const d = new Date(`${iso}T00:00:00`);
   d.setDate(d.getDate() + n);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
-const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const dayLabel = (iso) => { const d = new Date(`${iso}T00:00:00`); return `${WEEKDAY[d.getDay()]}, ${MONTH[d.getMonth()]} ${d.getDate()}`; };
 const niceDate = (iso) => { const d = new Date(`${iso}T00:00:00`); return `${WEEKDAY[d.getDay()]}, ${d.getDate()} ${MONTH[d.getMonth()]}`; };
 const minsBetween = (a, b) => Math.round((new Date(String(b).slice(0, 19)) - new Date(String(a).slice(0, 19))) / 60000);
 
-// Results link <-> search: from, to, date, ret, ad, ca (child ages), ia (infant ages), cabin, fn / tn (city names), legs (multi-city).
-const toQuery = (d) => {
-  const q = new URLSearchParams();
-  q.set('from', d.from.iata); q.set('to', d.to.iata); q.set('date', d.date);
-  if (d.return_date) q.set('ret', d.return_date);
-  q.set('ad', String(d.adults || 1));
-  if ((d.child_ages || []).length) q.set('ca', d.child_ages.join('.'));
-  if ((d.infant_ages || []).length) q.set('ia', d.infant_ages.join('.'));
-  if (d.cabin && d.cabin !== 'ECONOMY') q.set('cabin', d.cabin);
-  q.set('fn', cityOf(d.from.label, d.from.iata)); q.set('tn', cityOf(d.to.label, d.to.iata));
-  if (Array.isArray(d.legs) && d.legs.length > 1) q.set('legs', d.legs.map((l) => `${l.from.iata}.${l.to.iata}.${l.date}`).join('_'));
-  return q.toString();
-};
-const fromQuery = (search) => {
-  const q = new URLSearchParams(search || '');
-  const code = (v) => (/^[A-Za-z]{3}$/.test(v || '') ? v.toUpperCase() : '');
-  const day = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : '');
-  const from = code(q.get('from')); const to = code(q.get('to')); const date = day(q.get('date'));
-  if (!from || !to || !date) return null;
-  const nums = (v) => String(v || '').split('.').filter((x) => x !== '').map(Number).filter((n) => Number.isFinite(n)).slice(0, 6);
-  const name = (v, c) => `${String(v || c).replace(/[^\p{L} .'-]/gu, '').slice(0, 40) || c} (${c})`;
-  const legs = String(q.get('legs') || '').split('_').filter(Boolean).slice(0, 4).map((x) => {
-    const [a, b, dt] = x.split('.');
-    return code(a) && code(b) && day(dt) ? { from: { iata: code(a), label: `${code(a)} (${code(a)})` }, to: { iata: code(b), label: `${code(b)} (${code(b)})` }, date: dt } : null;
-  }).filter(Boolean);
-  return {
-    from: { iata: from, label: name(q.get('fn'), from) }, to: { iata: to, label: name(q.get('tn'), to) },
-    date: date < todayIso() ? todayIso() : date, return_date: day(q.get('ret')),
-    adults: Math.min(6, Math.max(1, Number(q.get('ad')) || 1)), child_ages: nums(q.get('ca')), infant_ages: nums(q.get('ia')),
-    cabin: CABINS.some(([k]) => k === q.get('cabin')) ? q.get('cabin') : 'ECONOMY',
-    ...(legs.length > 1 ? { legs } : {}),
-  };
-};
+// Results link <-> search (toQuery / fromQuery): see ./flight/flightQuery.js
 
 // One leg on a flight card: logo, airline, times, duration, stops.
 function LegRow({ leg, label }) {
@@ -97,40 +72,183 @@ function LegRow({ leg, label }) {
   );
 }
 
-// "Flight details": every segment with airport names and the waiting time between connections.
+// "Flight details": a timeline of every flight (times, airports, airline, aircraft) and the waits between them.
 function SegmentDetails({ journey, multi }) {
   const { list } = legGroups(journey.segments);
+  const o = journey.offers[0];
   return (
-    <div className="wgf-details">
-      {list.map((segs, gi) => (
-        <div key={gi} className="mb-2">
-          {list.length > 1 && <div className="wgf-leg-label mb-1">{multi ? `Flight ${gi + 1}` : (gi === 0 ? 'Onward' : 'Return')}</div>}
-          {segs.map((s, i) => (
-            <React.Fragment key={`${gi}-${i}`}>
-              {i > 0 && <div className="wgf-layover">Change of plane · {dur(minsBetween(segs[i - 1].arrive, s.depart))} layover in {segs[i - 1].to_name || s.from}</div>}
-              <div className="wgf-seg">
-                <div className="wgf-seg-air">{s.airline} · {s.flight_no}{s.operated_by ? <span className="text-muted"> (operated by {s.operated_by})</span> : null}</div>
-                <div className="wgf-seg-row">
-                  <div><b>{hhmm(s.depart)}</b> {s.from}<div className="text-muted small">{niceDate(String(s.depart).slice(0, 10))} · {s.from_name}</div></div>
-                  <div className="text-muted small text-center">{dur(s.minutes)}</div>
-                  <div className="text-end"><b>{hhmm(s.arrive)}</b> {s.to}<div className="text-muted small">{niceDate(String(s.arrive).slice(0, 10))} · {s.to_name}</div></div>
+    <div className="wgd-body">
+      <div className="wgd-tls">
+        {list.map((segs, gi) => (
+          <div key={gi} className="wgd-group">
+            {list.length > 1 && <div className="wgd-group-h">{multi ? `Flight ${gi + 1}` : (gi === 0 ? 'Onward' : 'Return')} · {segs[0].from} → {segs[segs.length - 1].to}</div>}
+            {segs.map((s, i) => (
+              <React.Fragment key={`${gi}-${i}`}>
+                {i > 0 && (
+                  <div className="wgd-wait">
+                    {segs[i - 1].to !== s.from ? 'Change of airport' : 'Change of plane'} · {dur(minsBetween(segs[i - 1].arrive, s.depart))} layover in {segs[i - 1].to_name || s.from}
+                  </div>
+                )}
+                <div className="wgd-tl">
+                  <div className="wgd-t"><b>{hhmm(s.depart)}</b><span>{niceDate(String(s.depart).slice(0, 10))}</span></div>
+                  <div className="wgd-rail"><i className="dot" /></div>
+                  <div className="wgd-place"><b className={GOA_AIRPORTS.includes(s.from) ? 'goa' : ''}>{s.from}</b> {s.from_name}</div>
+
+                  <div className="wgd-t wgd-mid"><span>{dur(s.minutes)}</span></div>
+                  <div className="wgd-rail line">{journey.legs[0] && (s.logo || journey.legs[0].logo) ? <img src={s.logo || journey.legs[0].logo} alt="" width={22} height={22} onError={(e) => { e.currentTarget.style.display = 'none'; }} /> : <Plane size={16} />}</div>
+                  <div className="wgd-place wgd-flight">
+                    {s.airline} · {s.flight_no}{s.aircraft ? ` · ${s.aircraft}` : ''}{o.fare_family ? ` · ${o.fare_family}` : ''}
+                    {s.operated_by ? <div className="wgd-op">Operated by {s.operated_by}</div> : null}
+                  </div>
+
+                  <div className="wgd-t"><b>{hhmm(s.arrive)}</b><span>{niceDate(String(s.arrive).slice(0, 10))}</span></div>
+                  <div className="wgd-rail"><i className="dot" /></div>
+                  <div className="wgd-place"><b className={GOA_AIRPORTS.includes(s.to) ? 'goa' : ''}>{s.to}</b> {s.to_name}</div>
                 </div>
-              </div>
-            </React.Fragment>
-          ))}
-        </div>
-      ))}
+              </React.Fragment>
+            ))}
+          </div>
+        ))}
+      </div>
+      <div className="wgd-side">
+        <div className="wgd-side-h">Baggage (lowest fare)</div>
+        <div className="wgd-bag"><Briefcase size={15} /> Cabin {o.cabin_kg ? `${o.cabin_kg} kg / adult` : 'as per airline'}</div>
+        <div className="wgd-bag"><Luggage size={15} /> Check-in {o.checked_kg ? `${o.checked_kg} kg / adult` : (o.has_checked_bag ? 'included' : 'not included')}</div>
+        <div className="wgd-side-h">Fare</div>
+        <div className={`wgd-bag ${o.refundable ? 'ok' : 'bad'}`}>{o.refundable ? 'Refundable (fee may apply)' : 'Non-refundable'}</div>
+        {journey.offers.length > 1 && <div className="wgd-note">{journey.offers.length} fare options: see them with View Prices</div>}
+      </div>
     </div>
   );
 }
 
-function FlightCard({ j, q, onView, i = 0 }) {
-  const [more, setMore] = useState(false);
+// The flight brought to the front (page behind dimmed): its card on top, the timeline under it.
+// Opening: the card lifts out of the list and glides to the top, then the details unfold under it.
+// Closing: the details fold up and the card glides back to its place in the list.
+const EASE = 'cubic-bezier(.2, .8, .2, 1)';
+function FlightDetailsView({ j, q, fromEl, onClose, onSelect }) {
+  useScrollLock(true, 'wg-flight-details');
+  const overlayRef = useRef(null);
+  const cardRef = useRef(null);
+  const panelRef = useRef(null);
+  const closeRef = useRef(null);
+  const closing = useRef(false);
+  const still = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // where the card sits in the list, as a move from its place here (null if it is off screen)
+  const fromList = () => {
+    const card = cardRef.current;
+    if (!fromEl || !fromEl.isConnected || !card) return null;
+    const a = fromEl.getBoundingClientRect(); const b = card.getBoundingClientRect();
+    if (!b.width || a.bottom < 0 || a.top > window.innerHeight) return null;
+    return `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width})`;
+  };
+
+  useLayoutEffect(() => {
+    if (fromEl) fromEl.style.visibility = 'hidden';   // the card has "left" the list
+    const ov = overlayRef.current; const card = cardRef.current; const panel = panelRef.current;
+    if (!still && ov && card && panel && ov.animate) {
+      ov.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' });
+      const t = fromList();
+      card.animate(t
+        ? [{ transform: t }, { transform: 'none' }]
+        : [{ opacity: 0, transform: 'translateY(18px) scale(.98)' }, { opacity: 1, transform: 'none' }],
+      { duration: t ? 460 : 320, easing: EASE });
+      panel.animate([
+        { opacity: 0, transform: 'translateY(-14px)', clipPath: 'inset(0 0 100% 0 round 16px)' },
+        { opacity: 1, transform: 'none', clipPath: 'inset(0 0 0% 0 round 16px)' },
+      ], { duration: 440, delay: 240, easing: EASE, fill: 'backwards' });
+    }
+    closeRef.current?.focus({ preventScroll: true });
+    return () => { if (fromEl) fromEl.style.visibility = ''; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const close = (animated = true) => {
+    if (closing.current) return;
+    closing.current = true;
+    const ov = overlayRef.current; const card = cardRef.current; const panel = panelRef.current;
+    if (still || !animated || !ov || !card || !panel || !ov.animate) { onClose(); return; }
+    panel.animate([{ opacity: 1, clipPath: 'inset(0 0 0% 0 round 16px)' }, { opacity: 0, clipPath: 'inset(0 0 100% 0 round 16px)' }],
+      { duration: 200, easing: 'ease-in', fill: 'forwards' });
+    const t = fromList();
+    card.animate(t ? [{ transform: 'none' }, { transform: t }] : [{ opacity: 1 }, { opacity: 0, transform: 'translateY(12px)' }],
+      { duration: 360, delay: 120, easing: EASE, fill: 'forwards' });
+    const fade = ov.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, delay: 170, easing: 'ease-in', fill: 'forwards' });
+    fade.onfinish = () => onClose();
+  };
+
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const pax = q.adults + q.children + q.infants;
+  const multi = q.trip === 'multi';
+  return createPortal(
+    <div ref={overlayRef} className="wgf wgd-overlay" onClick={(e) => { if (e.target === e.currentTarget) close(); }} role="dialog" aria-modal="true" aria-label="Flight details">
+      <div className="wgd-wrap" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
+        <div ref={cardRef} className="wgf-card wgd-card">
+          <div className="wgf-card-main">
+            <div className="wgf-legs">
+              {j.legs.map((l, i) => <LegRow key={i} leg={l} label={multi ? `Flight ${i + 1}` : (j.legs.length > 1 ? (i === 0 ? 'Onward' : 'Return') : '')} />)}
+            </div>
+            <div className="wgf-price">
+              <div className="wgf-amount">{money(j.price, j.currency || 'INR')}</div>
+              <div className="wgf-per">{pax > 1 ? `total for ${pax} travellers` : 'per adult'}</div>
+              <button type="button" className="wg-btn wg-btn-navy wg-btn-sm" onClick={() => { close(false); onSelect(j); }}>VIEW PRICES</button>
+            </div>
+          </div>
+          <div className="wgf-card-foot">
+            <button type="button" ref={closeRef} className="wgd-hide" onClick={() => close()}>Hide flight details <ChevronUp size={14} /></button>
+          </div>
+        </div>
+        <div ref={panelRef} className="wgd-panel">
+          <div className="wgd-panel-h">Flight Details</div>
+          <SegmentDetails journey={j} multi={multi} />
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+// Layover notes from the airline's own times: short (< 1 h), long (6 h+), overnight, change of airport.
+function layoverNotes(j) {
+  const out = [];
+  legGroups(j.segments).list.forEach((segs) => {
+    for (let k = 1; k < segs.length; k += 1) {
+      const a = segs[k - 1]; const b = segs[k];
+      const wait = minsBetween(a.arrive, b.depart);
+      const at = a.to_name || a.to;
+      if (a.to && b.from && a.to !== b.from) out.push(`Change of airport in ${a.to_name || a.to} (${a.to} → ${b.from})`);
+      if (wait > 0 && wait < 60) out.push(`Short layover ${dur(wait)} in ${at}`);
+      else if (String(a.arrive).slice(0, 10) !== String(b.depart).slice(0, 10)) out.push(`Overnight layover ${dur(wait)} in ${at}`);
+      else if (wait >= 360) out.push(`Long layover ${dur(wait)} in ${at}`);
+    }
+  });
+  return out;
+}
+
+// WhatsApp message with this flight and the results link (the customer's own WhatsApp opens).
+function shareFlight(j, q) {
+  const l = j.legs[0];
+  const lines = j.legs.map((x) => `${x.airline} ${x.flight_no} · ${x.from} ${hhmm(x.depart)} → ${x.to} ${hhmm(x.arrive)} · ${niceDate(String(x.depart).slice(0, 10))}`);
+  const pax = q.adults + q.children + q.infants;
+  const text = `✈️ ${l.from} → ${j.legs[j.legs.length - 1].to} on WOW GOA\n${lines.join('\n')}\n${money(j.price, j.currency || 'INR')} ${pax > 1 ? `for ${pax} travellers` : 'per adult'}\n${window.location.href}`;
+  window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+}
+
+function FlightCard({ j, q, onView, onDetails, i = 0, best = false }) {
+  const cardEl = useRef(null);
   const o = j.offers[0];
   const pax = q.adults + q.children + q.infants;
   const multi = q.trip === 'multi';
+  const notes = layoverNotes(j);
+  const seatsLeft = j.offers.reduce((m, x) => (x.seats_left > 0 ? Math.min(m, x.seats_left) : m), Infinity);
   return (
-    <div className="wgf-card" style={{ '--i': Math.min(i, 12) }}>
+    <div ref={cardEl} className={`wgf-card${best ? ' best' : ''}`} style={{ '--i': Math.min(i, 12) }}>
+      {best && <div className="wgf-best"><Trophy size={13} /> Best value <span>good mix of price, time and stops</span></div>}
       <div className="wgf-card-main">
         <div className="wgf-legs">
           {j.legs.map((l, i) => <LegRow key={i} leg={l} label={multi ? `Flight ${i + 1}` : (j.legs.length > 1 ? (i === 0 ? 'Onward' : 'Return') : '')} />)}
@@ -138,19 +256,22 @@ function FlightCard({ j, q, onView, i = 0 }) {
         <div className="wgf-price">
           <div className="wgf-amount">{money(j.price, j.currency || 'INR')}</div>
           <div className="wgf-per">{pax > 1 ? `total for ${pax} travellers` : 'per adult'}</div>
-          <button type="button" className="wg-btn wg-btn-navy wg-btn-sm" onClick={() => onView(j)}>Select flight</button>
+          {seatsLeft <= 9 && <div className="wgf-seats">Only {seatsLeft} seat{seatsLeft > 1 ? 's' : ''} left</div>}
+          <button type="button" className="wg-btn wg-btn-navy wg-btn-sm" onClick={() => onView(j)}>VIEW PRICES</button>
         </div>
       </div>
       <div className="wgf-card-foot">
         <span><Briefcase size={13} /> {o.checked_kg ? `${o.checked_kg} kg check-in` : 'Cabin bag only'}{o.cabin_kg ? ` · ${o.cabin_kg} kg cabin` : ''}</span>
         <span className={o.refundable ? 'ok' : 'bad'}>{o.refundable ? 'Refundable (fee may apply)' : 'Non-refundable'}</span>
-        {o.seats_left != null && o.seats_left > 0 && o.seats_left <= 5 && <span className="bad">Only {o.seats_left} seat{o.seats_left > 1 ? 's' : ''} left</span>}
         {j.offers.length > 1 && <span>{j.offers.length} fare options</span>}
-        <button type="button" className="wg-link wgf-more" onClick={() => setMore((x) => !x)}>
-          Flight details {more ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+        <button type="button" className="wg-link wgf-share" onClick={() => shareFlight(j, q)} aria-label="Share this flight on WhatsApp"><Share2 size={13} /> Share</button>
+        <button type="button" className="wg-link wgf-more" onClick={() => onDetails({ j, el: cardEl.current })}>
+          Flight details <ChevronDown size={14} />
         </button>
       </div>
-      {more && <SegmentDetails journey={j} multi={multi} />}
+      {notes.length > 0 && (
+        <div className="wgf-notes">{notes.map((n) => <span key={n}><AlertTriangle size={13} /> {n}</span>)}</div>
+      )}
     </div>
   );
 }
@@ -190,12 +311,23 @@ export default function LiteApiFlightsSection() {
   const [f, setF] = useState(EMPTY_FILTERS);
   const [shown, setShown] = useState(PAGE);
   const [open, setOpen] = useState(null);
+  const [detailsFor, setDetailsFor] = useState(null);   // flight shown in the "Flight details" view
+  const closeDetails = React.useCallback(() => setDetailsFor(null), []);
   const [showFilters, setShowFilters] = useState(false); // phones: filters open / closed
   const [view, setView] = useState('results'); // results | checkout | done
   const [ver, setVer] = useState(null);         // fare re-checked by Nuitee (checkout input)
   const [booked, setBooked] = useState(null);   // booking result (confirmation page)
   const lastDetail = useRef(null);
   const datesRef = useRef(null);
+  const reqId = useRef(0);                      // only the newest search may show its answer
+  const [searching, setSearching] = useState(null); // the search being run (for the route animation)
+  const [farDown, setFarDown] = useState(false);     // "Scroll to top" button after scrolling down a long way
+  useEffect(() => {
+    const onScroll = () => setFarDown(window.scrollY > 900);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -214,14 +346,19 @@ export default function LiteApiFlightsSection() {
   const runSearch = (params) => {
     const points = Array.isArray(params.legs) ? params.legs.flatMap((l) => [l.from, l.to]) : [params.from, params.to];
     if (!points.some((c) => GOA_AIRPORTS.includes(c))) {
+      reqId.current += 1;
       setState({ loading: false, error: 'We only offer flights to or from Goa. Choose Goa (GOI Dabolim or GOX Mopa) as From or To.', data: null });
       return;
     }
+    const my = ++reqId.current;
     setState({ loading: true, error: '', data: null });
-    setShown(PAGE); setF(EMPTY_FILTERS); setSort('price');
-    api.liteapiFlightSearch(params).then((res) => {
-      if (!res.success) setState({ loading: false, error: res.error || 'Could not search flights.', data: null });
+    setShown(PAGE); setF(EMPTY_FILTERS); setSort('price'); setShowFilters(false);
+    Promise.resolve(api.liteapiFlightSearch(params)).then((res) => {
+      if (my !== reqId.current) return; // an older search answered after a newer one started
+      if (!res || !res.success) setState({ loading: false, error: (res && res.error) || 'Could not search flights.', data: null });
       else setState({ loading: false, error: '', data: res });
+    }).catch(() => {
+      if (my === reqId.current) setState({ loading: false, error: 'Could not reach the flight search. Check your internet connection and try again.', data: null });
     });
   };
   // Search sent from the hero's Flights tab (now, or one sent just before this section appeared).
@@ -233,12 +370,17 @@ export default function LiteApiFlightsSection() {
       if (!d || !d.from || !d.to) return;
       window.__wowgoaFlightSearch = null;
       lastDetail.current = d;
+      setSearching(d);
+      // The compact results header shows this search.
+      window.__wowgoaFlightCurrent = d;
+      window.dispatchEvent(new CustomEvent('wowgoa:flight-current', { detail: d }));
+      saveRecentFlight(d); // "Recent searches" on the homepage
       setView('results'); setOpen(null); setVer(null); setBooked(null);
       // Shareable results link: /flights?from=GOI&to=BOM&date=…
       setTimeout(() => {
         try {
           const qs = toQuery(d);
-          if (qs) window.history.replaceState({ ...(window.history.state || {}), wgResults: true, wgFlightView: 'results' }, '', `${window.location.pathname}?${qs}`);
+          if (qs) window.history.replaceState({ ...(window.history.state || {}), wgResults: true, wgFlightView: 'results' }, '', `/flights?${qs}`);
         } catch (e) { /* ignore */ }
       }, 0);
       setLabels({ from: cityOf(d.from.label, d.from.iata), to: cityOf(d.to.label, d.to.iata) });
@@ -269,7 +411,15 @@ export default function LiteApiFlightsSection() {
       }
     }
     // Browser Back from the checkout / confirmation returns to the results.
-    const onPop = (e) => { if (!e.state || e.state.wgFlightView !== 'checkout') setView((v) => (v === 'results' ? v : 'results')); };
+    // Back / Forward between two searches shows the search of that address again.
+    const onPop = (e) => {
+      if (!e.state || e.state.wgFlightView !== 'checkout') setView((v) => (v === 'results' ? v : 'results'));
+      const fromUrl = fromQuery(window.location.search);
+      if (fromUrl && e.state && e.state.wgResults && searchKey(fromUrl) !== searchKey(lastDetail.current)) {
+        window.dispatchEvent(new CustomEvent('wowgoa:flight-search-sync', { detail: fromUrl }));
+        apply(fromUrl);
+      }
+    };
     window.addEventListener('popstate', onPop);
     return () => { window.removeEventListener('wowgoa:flight-search', onEvt); window.removeEventListener('popstate', onPop); };
   }, []);
@@ -292,6 +442,17 @@ export default function LiteApiFlightsSection() {
   }, [state.data]);
 
   const all = (state.data && state.data.journeys) || [];
+  // "More sort" menu (Early / Late Arrival): closes on a click outside or Esc
+  const [moreSortOpen, setMoreSortOpen] = useState(false);
+  const moreSortRef = useRef(null);
+  useEffect(() => {
+    if (!moreSortOpen) return undefined;
+    const down = (e) => { if (moreSortRef.current && !moreSortRef.current.contains(e.target)) setMoreSortOpen(false); };
+    const key = (e) => { if (e.key === 'Escape') setMoreSortOpen(false); };
+    document.addEventListener('mousedown', down);
+    document.addEventListener('keydown', key);
+    return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key); };
+  }, [moreSortOpen]);
   const stats = useMemo(() => {
     const c = { stops: [0, 0, 0], dep: {}, arr: {}, airlines: {}, airMin: {}, goa: {}, via: {}, bag: 0, refund: 0 };
     let minP = Infinity; let maxP = 0; let maxD = 0; let minD = Infinity;
@@ -312,7 +473,8 @@ export default function LiteApiFlightsSection() {
 
   const toggle = (key, v) => setF((x) => ({ ...x, [key]: x[key].includes(v) ? x[key].filter((y) => y !== v) : [...x[key], v] }));
   const nApplied = f.stops.length + f.dep.length + f.arr.length + f.airlines.length + f.goa.length + f.via.length
-    + (f.bag ? 1 : 0) + (f.refund ? 1 : 0) + (f.maxPrice != null ? 1 : 0) + (f.maxDur != null ? 1 : 0);
+    + (f.bag ? 1 : 0) + (f.refund ? 1 : 0) + (f.maxPrice != null || f.minPrice != null ? 1 : 0) + (f.maxDur != null ? 1 : 0)
+    + (f.depT ? 1 : 0) + (f.arrT ? 1 : 0);
 
   const filtered = useMemo(() => all.filter((j) => (
     (!f.stops.length || f.stops.includes(stopKey(j)))
@@ -324,6 +486,9 @@ export default function LiteApiFlightsSection() {
     && (!f.bag || j.offers[0].checked_kg || j.offers[0].has_checked_bag)
     && (!f.refund || j.offers.some((o) => o.refundable))
     && (f.maxPrice == null || j.price <= f.maxPrice)
+    && (f.minPrice == null || j.price >= f.minPrice)
+    && inTime(j.legs[0].depart, f.depT)
+    && inTime(j.legs[0].arrive, f.arrT)
     && (f.maxDur == null || longestLeg(j) <= f.maxDur)
   )), [all, f]);
 
@@ -333,11 +498,56 @@ export default function LiteApiFlightsSection() {
     nonstop: ['Non Stop First', (a, b) => maxStops(a) - maxStops(b) || a.price - b.price],
     departure: ['Earliest', (a, b) => String(a.legs[0].depart).localeCompare(String(b.legs[0].depart))],
     latest: ['Latest', (a, b) => String(b.legs[0].depart).localeCompare(String(a.legs[0].depart))],
+    // "More sort" menu: by landing time of the (first) flight, date included, so a next-day landing counts as later
+    arrEarly: ['Early Arrival', (a, b) => String(a.legs[0].arrive).localeCompare(String(b.legs[0].arrive)) || a.price - b.price],
+    arrLate: ['Late Arrival', (a, b) => String(b.legs[0].arrive).localeCompare(String(a.legs[0].arrive)) || a.price - b.price],
   };
+  const MAIN_SORTS = ['price', 'duration', 'nonstop', 'departure', 'latest'];
+  const MORE_SORTS = ['arrEarly', 'arrLate'];
   const list = useMemo(() => [...filtered].sort(SORTS[sort][1]), [filtered, sort]); // eslint-disable-line react-hooks/exhaustive-deps
+  // "Best value": lowest score of price (vs cheapest), total time (vs fastest) and stops. Needs 3+ flights to compare.
+  const bestKey = useMemo(() => {
+    if (all.length < 3) return '';
+    const minP = Math.min(...all.map((j) => j.price)); const minT = Math.min(...all.map((j) => totalMin(j)));
+    let best = null; let bestScore = Infinity;
+    all.forEach((j) => {
+      const score = j.price / minP + 0.6 * (totalMin(j) / Math.max(1, minT)) + 0.25 * maxStops(j);
+      if (score < bestScore) { bestScore = score; best = j; }
+    });
+    return best ? best.key : '';
+  }, [all]);
   const bestFor = (k) => (filtered.length ? [...filtered].sort(SORTS[k][1])[0] : null);
 
-  if (!enabled) return null;
+  // Route animation + skeletons while a search runs. Also shown while the "is flight search on?"
+  // check is still answering, so the page is never blank right after Search Flights.
+  const loadingView = (
+        <>
+          <FlightSearchLoader detail={searching} />
+          <div className="wgf-layout mt-3" aria-hidden="true">
+            <div className="wgf-side"><div className="wgf-filters">{[0, 1, 2, 3].map((k) => <div key={k} className="wgf-skel my-3" style={{ height: k ? 64 : 22 }} />)}</div></div>
+            <div>
+              <div className="wgf-skel mb-3" style={{ height: 54, borderRadius: 14 }} />
+              {[0, 1, 2, 3].map((k) => (
+                <div key={k} className="wgf-skel-card">
+                  <div className="d-flex gap-2 align-items-center"><div className="wgf-skel" style={{ width: 34, height: 34, borderRadius: 10 }} /><div className="flex-grow-1"><div className="wgf-skel mb-2" style={{ height: 13 }} /><div className="wgf-skel" style={{ height: 10, width: '60%' }} /></div></div>
+                  <div><div className="wgf-skel mb-2" style={{ height: 18 }} /><div className="wgf-skel" style={{ height: 10, width: '40%', margin: '0 auto' }} /></div>
+                  <div><div className="wgf-skel mb-2" style={{ height: 22 }} /><div className="wgf-skel" style={{ height: 30, borderRadius: 999 }} /></div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </>
+  );
+  if (enabled === null) {
+    return searching ? <section id="live-flights" className="wgf wgf-page container-xl mt-2 mb-4">{loadingView}</section> : null;
+  }
+  if (!enabled) {
+    return searching ? (
+      <section id="live-flights" className="wgf wgf-page container-xl mt-2 mb-4">
+        <div className="wgf-problem" role="alert"><b>Live flight search is not available right now</b><div>Please try again in a little while, or contact us and we will book it for you.</div></div>
+      </section>
+    ) : null;
+  }
   const q = state.data;
   const fromCity = labels.from || (q && q.from);
   const toCity = labels.to || (q && q.to);
@@ -353,8 +563,12 @@ export default function LiteApiFlightsSection() {
     return Array.from({ length: 7 }, (_, i) => addDaysIso(start, i));
   })() : [];
 
+  // price slider moves in steps of about 1% (at least ₹10); the right end always means "no upper limit"
+  const priceStep = Math.max(10, Math.round((stats.maxP - stats.minP) / 100 / 10) * 10);
   const filterPanel = q && (
     <aside className="wgf-filters">
+      <SmartFilters airlines={q.airlines || {}} goaPorts={Object.keys(stats.goa)}
+        onApply={(patch, s) => { setF((x) => ({ ...x, ...patch })); if (s) setSort(s); setShown(PAGE); }} />
       <div className="wgf-fhead-row">
         <b><SlidersHorizontal size={16} /> Filters</b>
         {nApplied > 0 && <button type="button" className="wgf-clear" onClick={() => setF(EMPTY_FILTERS)}>Clear all ({nApplied})</button>}
@@ -397,13 +611,29 @@ export default function LiteApiFlightsSection() {
         </div>
       </FilterGroup>
 
-      {stats.maxP > stats.minP && (
-        <FilterGroup title={q.trip === 'oneway' && pax === 1 ? 'One Way Price' : 'Price'}>
-          <input type="range" className="form-range" min={stats.minP} max={stats.maxP} step={50}
-            value={f.maxPrice ?? stats.maxP} onChange={(e) => { const v = Number(e.target.value); setF((x) => ({ ...x, maxPrice: v >= stats.maxP ? null : v })); }} />
-          <div className="wgf-range"><span>{money(stats.minP, 'INR')}</span><b>Up to {money(f.maxPrice ?? stats.maxP, 'INR')}</b></div>
-        </FilterGroup>
-      )}
+      {/* Time and Price: drag both ends of each slider (first flight's departure / arrival, total price) */}
+      <FilterGroup title="Time and Price">
+        <div className="wgr-label">Departure from {q.trip === 'multi' ? q.legs_req[0].from : fromCity}
+          {f.depT && <button type="button" className="wgr-clear" onClick={() => setF((x) => ({ ...x, depT: null }))}>Clear</button>}</div>
+        <RangeSlider label="Departure time" min={0} max={1440} step={30} ticks={DAY_TICKS} format={clock}
+          value={f.depT || [0, 1440]}
+          onChange={([a, b]) => setF((x) => ({ ...x, depT: a <= 0 && b >= 1440 ? null : [a, b] }))} />
+        <div className="wgr-label">Arrival at {q.trip === 'multi' ? q.legs_req[0].to : toCity}
+          {f.arrT && <button type="button" className="wgr-clear" onClick={() => setF((x) => ({ ...x, arrT: null }))}>Clear</button>}</div>
+        <RangeSlider label="Arrival time" min={0} max={1440} step={30} ticks={DAY_TICKS} format={clock}
+          value={f.arrT || [0, 1440]}
+          onChange={([a, b]) => setF((x) => ({ ...x, arrT: a <= 0 && b >= 1440 ? null : [a, b] }))} />
+        {stats.maxP > stats.minP && (
+          <>
+            <div className="wgr-label">{q.trip === 'oneway' && pax === 1 ? 'Flight Price' : `Flight Price (${pax > 1 ? `${pax} travellers` : 'total'})`}
+              {(f.minPrice != null || f.maxPrice != null) && <button type="button" className="wgr-clear" onClick={() => setF((x) => ({ ...x, minPrice: null, maxPrice: null }))}>Clear</button>}</div>
+            <RangeSlider label="Price" min={stats.minP} max={stats.maxP} step={priceStep}
+              format={(v) => money(v, 'INR')}
+              value={[Math.max(stats.minP, f.minPrice ?? stats.minP), Math.min(stats.maxP, f.maxPrice ?? stats.maxP)]}
+              onChange={([a, b]) => setF((x) => ({ ...x, minPrice: a <= stats.minP ? null : a, maxPrice: b > stats.maxP - priceStep ? null : b }))} />
+          </>
+        )}
+      </FilterGroup>
 
       {stats.maxD > stats.minD && (
         <FilterGroup title="Flight Duration" open={false}>
@@ -437,6 +667,9 @@ export default function LiteApiFlightsSection() {
     </aside>
   );
 
+  const retry = () => { if (lastDetail.current && applyRef.current) applyRef.current(lastDetail.current); };
+  const openModify = () => window.dispatchEvent(new CustomEvent('wowgoa:flight-modify'));
+
   const goCheckout = (res) => {
     setVer(res); setOpen(null); setView('checkout');
     try { window.history.pushState({ ...(window.history.state || {}), wgResults: true, wgFlightView: 'checkout' }, '', window.location.href); } catch (e) { /* ignore */ }
@@ -459,28 +692,20 @@ export default function LiteApiFlightsSection() {
   }
 
   return (
-    <section id="live-flights" className="wgf container-xl mt-2 mb-4" style={{ scrollMarginTop: 80 }}>
+    <section id="live-flights" className="wgf wgf-page container-xl mt-2 mb-4" style={{ scrollMarginTop: 80 }}>
       {staffBooking && <StaffBookingNotice mode={staffBooking} />}
 
-      {state.loading && (
-        <>
-          <FetchingLoader kind="flights" note="Checking airlines for the best fares. This can take up to 20 seconds." />
-          <div className="wgf-layout mt-3" aria-hidden="true">
-            <div className="wgf-side"><div className="wgf-filters">{[0, 1, 2, 3].map((k) => <div key={k} className="wgf-skel my-3" style={{ height: k ? 64 : 22 }} />)}</div></div>
-            <div>
-              <div className="wgf-skel mb-3" style={{ height: 54, borderRadius: 14 }} />
-              {[0, 1, 2, 3].map((k) => (
-                <div key={k} className="wgf-skel-card">
-                  <div className="d-flex gap-2 align-items-center"><div className="wgf-skel" style={{ width: 34, height: 34, borderRadius: 10 }} /><div className="flex-grow-1"><div className="wgf-skel mb-2" style={{ height: 13 }} /><div className="wgf-skel" style={{ height: 10, width: '60%' }} /></div></div>
-                  <div><div className="wgf-skel mb-2" style={{ height: 18 }} /><div className="wgf-skel" style={{ height: 10, width: '40%', margin: '0 auto' }} /></div>
-                  <div><div className="wgf-skel mb-2" style={{ height: 22 }} /><div className="wgf-skel" style={{ height: 30, borderRadius: 999 }} /></div>
-                </div>
-              ))}
-            </div>
+      {state.loading && loadingView}
+      {!state.loading && state.error && (
+        <div className="wgf-problem" role="alert">
+          <b>We couldn&apos;t load flights</b>
+          <div>{state.error}</div>
+          <div className="wgf-problem-btns">
+            {lastDetail.current && <button type="button" className="wg-btn wg-btn-navy wg-btn-sm" onClick={retry}><RotateCcw size={14} /> Try again</button>}
+            <button type="button" className="wg-btn wg-btn-line wg-btn-sm" onClick={openModify}><Pencil size={14} /> Modify search</button>
           </div>
-        </>
+        </div>
       )}
-      {!state.loading && state.error && <div className="wg-alert wg-alert-bad mt-3">{state.error}</div>}
       {!state.loading && !state.error && !state.data && (
         <div className="wgf-empty">
           <h2 style={{ fontSize: 22, fontWeight: 800 }}>Live flights to and from Goa</h2>
@@ -521,7 +746,8 @@ export default function LiteApiFlightsSection() {
               </div>
 
               <div className="wgf-sorts">
-                {Object.entries(SORTS).map(([k, [l]]) => {
+                {MAIN_SORTS.map((k) => {
+                  const [l] = SORTS[k];
                   const b = bestFor(k);
                   return (
                     <button type="button" key={k} className={`wgf-sort${sort === k ? ' on' : ''}`} onClick={() => setSort(k)}>
@@ -530,6 +756,25 @@ export default function LiteApiFlightsSection() {
                     </button>
                   );
                 })}
+                <div className="wgf-sort-more" ref={moreSortRef}>
+                  <button type="button" className={`wgf-sort${MORE_SORTS.includes(sort) ? ' on' : ''}`} aria-haspopup="menu" aria-expanded={moreSortOpen}
+                    onClick={() => setMoreSortOpen((x) => !x)}>
+                    <b>{MORE_SORTS.includes(sort) ? SORTS[sort][0] : 'More sort'} <ChevronDown size={13} /></b>
+                    <span>{MORE_SORTS.includes(sort) && bestFor(sort) ? `Lands ${hhmm(bestFor(sort).legs[0].arrive)}` : 'By arrival time'}</span>
+                  </button>
+                  {moreSortOpen && (
+                    <div className="wgf-sort-menu" role="menu">
+                      <div className="wgf-sort-menu-h">Arrival</div>
+                      {MORE_SORTS.map((k) => (
+                        <button type="button" role="menuitemradio" aria-checked={sort === k} key={k} className={sort === k ? 'on' : ''}
+                          onClick={() => { setSort(k); setMoreSortOpen(false); }}>
+                          {SORTS[k][0]}
+                          <small>{k === 'arrEarly' ? 'Land earliest first' : 'Land latest first'}</small>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
 
               <div className="wgf-count">
@@ -537,8 +782,15 @@ export default function LiteApiFlightsSection() {
                 {nApplied > 0 && <> · <button type="button" className="wgf-clear" onClick={() => setF(EMPTY_FILTERS)}>Clear filters</button></>}
               </div>
 
-              {list.length === 0 && <div className="wgf-empty"><b>No flights match these filters.</b><div className="small text-muted">Try removing a filter or choose another date.</div></div>}
-              {list.slice(0, shown).map((j, i) => <FlightCard key={j.key} j={j} q={q} onView={setOpen} i={i % PAGE} />)}
+              {all.length === 0 && (
+                <div className="wgf-empty">
+                  <b>No flights found for this search.</b>
+                  <div className="small text-muted">Airlines have no seats on sale for this route on {niceDate(q.date)}. Pick another date above, or change the search.</div>
+                  <button type="button" className="wg-btn wg-btn-line wg-btn-sm mt-3" onClick={openModify}><Pencil size={14} /> Modify search</button>
+                </div>
+              )}
+              {all.length > 0 && list.length === 0 && <div className="wgf-empty"><b>No flights match these filters.</b><div className="small text-muted">Try removing a filter or choose another date.</div></div>}
+              {list.slice(0, shown).map((j, i) => <FlightCard key={j.key} j={j} q={q} onView={setOpen} onDetails={setDetailsFor} i={i % PAGE} best={j.key === bestKey} />)}
               {list.length > shown && (
                 <div className="text-center"><button type="button" className="wg-btn wg-btn-line" onClick={() => setShown((n) => n + PAGE)}>Show more flights ({list.length - shown} more)</button></div>
               )}
@@ -547,6 +799,13 @@ export default function LiteApiFlightsSection() {
         </>
       )}
 
+      {farDown && q && !state.loading && (
+        <button type="button" className="wgf-totop" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>
+          Scroll to top <ArrowUp size={16} />
+        </button>
+      )}
+
+      {detailsFor && q && <FlightDetailsView key={detailsFor.j.key} j={detailsFor.j} fromEl={detailsFor.el} q={q} onClose={closeDetails} onSelect={setOpen} />}
       {open && q && <FareSelectPanel journey={open} query={q} bookingEnabled={canBook} onClose={() => setOpen(null)} onSelected={goCheckout} />}
     </section>
   );

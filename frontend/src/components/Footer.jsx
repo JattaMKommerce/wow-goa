@@ -7,7 +7,8 @@ import {
 } from 'lucide-react';
 import { useSiteConfig } from '../context/SiteConfigContext';
 
-export default function Footer({ setActiveTab }) {
+// compact: one thin strip (policies, phone, WhatsApp, copyright) — used on the flight results page.
+export default function Footer({ setActiveTab, compact = false }) {
   const { liveConfig } = useSiteConfig();
   const [activeInfoModal, setActiveInfoModal] = useState(null);
 
@@ -147,6 +148,22 @@ export default function Footer({ setActiveTab }) {
 
   return (
     <>
+      {compact ? (
+        <footer className="wg-slim-footer">
+          <div className="wg-slim-in">
+            <nav className="wg-slim-links" aria-label="Policies">
+              <button type="button" onClick={() => setActiveInfoModal('cancellation')}>Cancellation &amp; Refund</button>
+              <button type="button" onClick={() => setActiveInfoModal('terms')}>Terms of Service</button>
+              <button type="button" onClick={() => setActiveInfoModal('privacy')}>Privacy Policy</button>
+            </nav>
+            <div className="wg-slim-contact">
+              <a href={`tel:${phone}`}><Phone size={14} /> {phone}</a>
+              <a href={whatsappUrl} target="_blank" rel="noopener noreferrer" className="wa"><MessageSquare size={14} /> Chat on WhatsApp</a>
+            </div>
+            <div className="wg-slim-copy">&copy; 2026 Wow Goa. All rights reserved.</div>
+          </div>
+        </footer>
+      ) : (
       <footer className="premium-footer" style={{ background: '#07101D', color: '#CBD5E1', borderTop: '1px solid rgba(255, 255, 255, 0.08)' }}>
         <div className="container py-5">
           {/* 5-Column Detailed Info Grid */}
@@ -483,6 +500,7 @@ export default function Footer({ setActiveTab }) {
           </div>
         </div>
       </footer>
+      )}
 
       {/* Interactive Info / Policy Modal */}
       {activeInfoModal && infoModalsData[activeInfoModal] && (

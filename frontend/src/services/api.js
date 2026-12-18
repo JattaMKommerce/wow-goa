@@ -4916,6 +4916,8 @@ export const liteapiBook = (params) => hotelbedsCall('liteapi_book', params);
 export const liteapiCancel = (bookingId, reference) => hotelbedsCall('liteapi_cancel', { booking_id: bookingId, reference });
 export const liteapiFlightAirports = (q) => hotelbedsCall('liteapi_flight_airports', { q });
 export const liteapiFlightSearch = (params) => hotelbedsCall('liteapi_flight_search', params);
+// Lowest one-way fare per day seen in real searches of the last 3 hours (fare calendar): { fares: { 'YYYY-MM-DD': price } }
+export const liteapiFlightFares = (params) => hotelbedsCall('liteapi_flight_fares', params);
 export const liteapiFlightVerify = (offerId, legDest = []) => hotelbedsCall('liteapi_flight_verify', {
   offer_id: offerId, ...(legDest && legDest.length ? { leg_dest: legDest } : {}),
 });

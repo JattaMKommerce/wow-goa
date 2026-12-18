@@ -10,6 +10,7 @@
  * Extras: after the prebook, checked bags and seats can be attached (they are added to the price).
  */
 require_once __DIR__ . '/LiteApiService.php';
+require_once __DIR__ . '/ExchangeRateService.php';
 
 final class LiteApiFlights
 {
@@ -521,6 +522,16 @@ final class LiteApiFlights
         }
         if (!$offers) return null;
         usort($offers, function ($a, $b) { return $a['price'] <=> $b['price']; });
+        // Aircraft of each flight (the airline sends an IATA code per segment, e.g. 321 = Airbus A321)
+        $craft = [];
+        foreach ((array)($jr['offers'] ?? []) as $o) {
+            foreach ((array)($o['segmentAmenities'] ?? []) as $sa) {
+                $sk = self::text($sa['segmentKey'] ?? ''); $code = strtoupper(self::text($sa['aircraftType'] ?? ''));
+                if ($sk !== '' && $code !== '' && !isset($craft[$sk])) $craft[$sk] = $code;
+            }
+        }
+        foreach ($segs as &$sg) $sg['aircraft'] = self::aircraftName($craft[$sg['key']] ?? '');
+        unset($sg);
         $airlines = [];
         foreach ($segs as $s) if ($s['airline_code'] !== '') $airlines[$s['airline_code']] = $s['airline'];
         $legs = [];
@@ -553,6 +564,20 @@ final class LiteApiFlights
             'price' => $offers[0]['price'], 'currency' => $offers[0]['currency'],
             'legs' => $legs, 'segments' => $segs, 'offers' => $offers, 'airlines' => $airlines,
         ];
+    }
+
+    /** Aircraft name from its IATA code; '' when the code is not one we know (never guessed). */
+    private static function aircraftName(string $code): string
+    {
+        $names = [
+            '319' => 'Airbus A319', '320' => 'Airbus A320', '32N' => 'Airbus A320neo', '321' => 'Airbus A321', '32Q' => 'Airbus A321neo',
+            '332' => 'Airbus A330-200', '333' => 'Airbus A330-300', '359' => 'Airbus A350-900', '351' => 'Airbus A350-1000', '388' => 'Airbus A380',
+            '737' => 'Boeing 737', '738' => 'Boeing 737-800', '73H' => 'Boeing 737-800', '7M8' => 'Boeing 737 MAX 8', '7M9' => 'Boeing 737 MAX 9',
+            '788' => 'Boeing 787-8', '789' => 'Boeing 787-9', '78X' => 'Boeing 787-10', '77W' => 'Boeing 777-300ER', '773' => 'Boeing 777-300', '772' => 'Boeing 777-200',
+            'AT7' => 'ATR 72', 'AT76' => 'ATR 72-600', 'ATR' => 'ATR', 'DH8' => 'Dash 8', 'DH4' => 'Dash 8 Q400', 'E90' => 'Embraer 190', 'E95' => 'Embraer 195',
+            'CR9' => 'Bombardier CRJ900',
+        ];
+        return $names[strtoupper(trim($code))] ?? '';
     }
 
     private static function normSegments(array $segs): array
@@ -608,9 +633,71 @@ final class LiteApiFlights
             'has_checked_bag' => !empty($bag['hasCheckedBag']),
             'refundable' => !empty($terms['refundable']),
             'changeable' => !empty($terms['changeable']),
-            'terms' => array_slice(array_values(array_filter(array_map(function ($t) { return self::text($t['message'] ?? ''); }, (array)($terms['summary'] ?? [])))), 0, 5),
+            // Airline rules, with foreign fee amounts shown in approx. rupees ("Change fee: from ₹2,690 (approx.)")
+            'terms' => array_slice(array_map(function ($t) { return $t['text']; }, self::termLines($terms)), 0, 5),
+            'term_lines' => array_slice(self::termLines($terms), 0, 8),
+            'amenities' => self::amenities($o),
             'expires' => self::text($o['expiration'] ?? ''),
         ];
+    }
+
+    /** Fare rules: [{level: success|warning|danger|info, text}], fees in other currencies turned into approx. ₹. */
+    private static function termLines(array $terms): array
+    {
+        $out = []; $seen = [];
+        foreach ((array)($terms['summary'] ?? []) as $t) {
+            $text = self::text($t['message'] ?? '');
+            if ($text === '' || isset($seen[$text])) continue;
+            $seen[$text] = true;
+            $text = preg_replace_callback('/(\d+(?:\.\d+)?)\s*([A-Z]{3})\b/', function ($m) {
+                $cur = $m[2];
+                if ($cur === 'INR') return '₹' . number_format(round((float)$m[1]));
+                $rate = ExchangeRateService::getRate($cur);   // 1 INR = $rate $cur
+                if ($rate <= 0 || $rate === 1.0) return $m[0];
+                return '₹' . number_format(round(((float)$m[1] / $rate) / 10) * 10) . ' (approx.)';
+            }, $text);
+            $level = strtolower(self::text($t['level'] ?? 'info'));
+            if (!in_array($level, ['success', 'warning', 'danger', 'info'], true)) $level = 'info';
+            $out[] = ['level' => $level, 'text' => $text];
+        }
+        return $out;
+    }
+
+    /**
+     * Seats, meals and more, from the airline's data on every flight of the offer:
+     * [{name, category: seat|food|wifi|power|entertainment|other, status: free|paid|yes|no}].
+     * A thing that is paid on any flight is shown as paid.
+     */
+    private static function amenities(array $o): array
+    {
+        $cats = ['seat_comfort' => 'seat', 'food' => 'food', 'wifi' => 'wifi', 'power' => 'power', 'entertainment' => 'entertainment'];
+        $rank = ['no' => 0, 'yes' => 1, 'free' => 2, 'paid' => 3];
+        $list = [];
+        foreach ((array)($o['segmentAmenities'] ?? []) as $seg) {
+            foreach ((array)($seg['amenities'] ?? []) as $a) {
+                $name = self::text($a['name'] ?? '');
+                if ($name === '' || strlen($name) > 60) continue;
+                $avail = !array_key_exists('available', (array)$a) || !empty($a['available']);
+                $paid = $a['chargeable'] ?? null;
+                $status = !$avail ? 'no' : ($paid === true ? 'paid' : ($paid === false ? 'free' : 'yes'));
+                $key = strtolower($name);
+                if (!isset($list[$key]) || $rank[$status] > $rank[$list[$key]['status']]) {
+                    $list[$key] = ['name' => $name, 'category' => $cats[(string)($a['category'] ?? '')] ?? 'other', 'status' => $status];
+                }
+            }
+        }
+        // Seat booking line from the offer, when the airline sent no seat item
+        $sr = strtolower(self::text($o['seats']['seatReservation']['status'] ?? ''));
+        $hasSeat = false;
+        foreach ($list as $a) if ($a['category'] === 'seat' && stripos($a['name'], 'seat') !== false && stripos($a['name'], 'pitch') === false) $hasSeat = true;
+        if (!$hasSeat && $sr !== '') {
+            $st = $sr === 'chargeable' ? 'paid' : (in_array($sr, ['included', 'free', 'complimentary'], true) ? 'free' : ($sr === 'not_available' || $sr === 'unavailable' ? 'no' : ''));
+            if ($st !== '') $list['seat selection'] = ['name' => 'Seat Selection', 'category' => 'seat', 'status' => $st];
+        }
+        $order = ['seat' => 0, 'food' => 1, 'wifi' => 2, 'power' => 3, 'entertainment' => 4, 'other' => 5];
+        $list = array_values($list);
+        usort($list, function ($a, $b) use ($order) { return $order[$a['category']] <=> $order[$b['category']]; });
+        return array_slice($list, 0, 8);
     }
 
     public static function route(array $segs): string
@@ -712,6 +799,107 @@ final class LiteApiFlights
     private static function validOffer(string $id): bool
     {
         return (bool)preg_match('#^[A-Za-z0-9_\-+/=.:]{8,8000}$#', $id);
+    }
+
+    // ── Fare calendar ──────────────────────────────────────────────────────────────────────────
+    // The lowest customer price seen for a one-way search, per route, cabin, travellers and day.
+    // Filled only from real searches (never invented); each day's price is kept for 3 hours.
+    const FARE_SECONDS = 10800;
+
+    private static function fareFile(string $from, string $to, string $cabin, int $adults, int $children, int $infants): ?string
+    {
+        $from = strtoupper($from); $to = strtoupper($to); $cabin = strtoupper($cabin);
+        if (!preg_match('/^[A-Z]{3}$/', $from) || !preg_match('/^[A-Z]{3}$/', $to) || !in_array($cabin, self::CABINS, true)) return null;
+        $adults = max(1, min(self::MAX_ADULTS, $adults));
+        $children = max(0, min(self::MAX_CHILDREN, $children));
+        $infants = max(0, min($adults, $infants));
+        return self::cachePath("fares_{$from}_{$to}_{$cabin}_{$adults}a{$children}c{$infants}i");
+    }
+
+    /** Remember the lowest price of a one-way search (customer price in INR, for all travellers). */
+    public static function rememberFare(string $from, string $to, string $date, string $cabin, int $adults, int $children, int $infants, float $price, int $seenAt = 0): void
+    {
+        if ($price <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) return;
+        $file = self::fareFile($from, $to, $cabin, $adults, $children, $infants);
+        if (!$file) return;
+        $now = time();
+        $seenAt = ($seenAt > 0 && $seenAt <= $now) ? $seenAt : $now;   // when the price was really seen (not when it was saved)
+        if ($now - $seenAt >= self::FARE_SECONDS) return;
+        $today = date('Y-m-d');
+        $all = self::cached($file, self::FARE_SECONDS) ?? [];
+        $keep = [];
+        foreach ($all as $d => $row) {
+            if (is_string($d) && $d >= $today && is_array($row) && ($now - (int)($row['t'] ?? 0)) < self::FARE_SECONDS) $keep[$d] = $row;
+        }
+        // a newer price for a day wins over an older one
+        if (!isset($keep[$date]) || (int)$keep[$date]['t'] <= $seenAt) $keep[$date] = ['p' => round($price), 't' => $seenAt];
+        ksort($keep);
+        self::store($file, array_slice($keep, 0, 400, true));
+    }
+
+    /** Lowest prices seen in the last 3 hours: [ 'YYYY-MM-DD' => price ]. */
+    public static function fareCalendar(string $from, string $to, string $cabin, int $adults, int $children, int $infants): array
+    {
+        $file = self::fareFile($from, $to, $cabin, $adults, $children, $infants);
+        if (!$file) return self::err('Choose valid airports.', 400);
+        $now = time();
+        $today = date('Y-m-d');
+        $fares = [];
+        foreach ((self::cached($file, self::FARE_SECONDS) ?? []) as $d => $row) {
+            if (is_string($d) && $d >= $today && is_array($row) && ($now - (int)($row['t'] ?? 0)) < self::FARE_SECONDS) $fares[$d] = (float)$row['p'];
+        }
+        return self::ok(['fares' => (object)$fares, 'max_age_hours' => self::FARE_SECONDS / 3600]);
+    }
+
+    /**
+     * Nuitee flexible-date matrix: the cheapest price of each day from 3 days before to 3 days after $date
+     * (one call, one-way, economy only: the matrix has no cabin choice). Net prices in INR, for all travellers.
+     * Returns ['success', 'cells' => [['date', 'price', 'currency']], 'seen_at'] — or 'disabled' when the account
+     * has no matrix access (then it is not asked again for 12 hours).
+     */
+    public static function fareMatrix(string $from, string $to, string $date, int $adults, int $children, int $infants): array
+    {
+        $from = strtoupper(trim($from)); $to = strtoupper(trim($to));
+        if (!preg_match('/^[A-Z]{3}$/', $from) || !preg_match('/^[A-Z]{3}$/', $to) || $from === $to) return self::err('Choose valid airports.', 400);
+        if (!in_array($from, self::GOA_AIRPORTS, true) && !in_array($to, self::GOA_AIRPORTS, true)) return self::err('Goa flights only.', 400);
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) return self::err('Choose a date.', 400);
+        // keep all 7 days in the future and inside Nuitee's 11 months
+        $first = date('Y-m-d', strtotime('+3 days'));
+        if ($date < $first) $date = $first;
+        if ($date > date('Y-m-d', strtotime('+10 months'))) return self::ok(['cells' => [], 'seen_at' => time()]);
+        $adults = max(1, min(self::MAX_ADULTS, $adults));
+        $children = max(0, min(self::MAX_CHILDREN, $children));
+        $infants = max(0, min($adults, $infants));
+
+        $off = self::cachePath('fmatrix_off');
+        if (self::cached($off, 43200) !== null) return self::ok(['cells' => [], 'disabled' => true, 'seen_at' => time()]);
+
+        $body = ['legs' => [['origin' => $from, 'destination' => $to, 'date' => $date]], 'adults' => $adults, 'currency' => 'INR', 'flexDays' => 3];
+        if ($children) $body['children'] = $children;
+        if ($infants) $body['infants'] = $infants;
+        $file = self::cachePath('fmatrix_' . md5(json_encode($body)));
+        $json = self::cached($file, self::FARE_SECONDS);
+        if ($json === null) {
+            $res = LiteApiService::apiCall('POST', '/flights/rates/matrix', $body, 60);
+            if (empty($res['success'])) {
+                if (in_array((int)($res['api_status'] ?? 0), [403, 404], true)) {
+                    self::store($off, ['off' => true]);
+                    return self::ok(['cells' => [], 'disabled' => true, 'seen_at' => time()]);
+                }
+                return $res;
+            }
+            $json = $res['json'];
+            self::store($file, $json);
+        }
+        $seenAt = is_file($file) ? (int)filemtime($file) : time();
+        $cells = [];
+        foreach ((array)($json['data'][0]['cells'] ?? []) as $c) {
+            $d = self::text($c['outboundDate'] ?? '');
+            $p = $c['price'] ?? null;
+            if (empty($c['success']) || !is_numeric($p) || (float)$p <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $d)) continue;
+            $cells[] = ['date' => $d, 'price' => (float)$p, 'currency' => self::text($c['currency'] ?? 'INR') ?: 'INR'];
+        }
+        return self::ok(['cells' => $cells, 'seen_at' => $seenAt]);
     }
 
     private static function text($v): string

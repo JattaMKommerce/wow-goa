@@ -1,0 +1,43 @@
+/* WOW GOA flight calendar (Departure / Return): 2 months, lowest fare under each searched day */
+.wgcal-field { position: relative; }
+.wgcal-field.is-open { z-index: 40; }
+.wgcal-pop {
+  position: absolute; top: calc(100% + 8px); left: 0; z-index: 60;
+  width: 660px; max-width: calc(100vw - 16px);
+  padding: 14px 16px 12px; border-radius: 16px; background: #fff; color: #0f172a;
+  border: 1px solid #e2e8f0; box-shadow: 0 18px 44px rgba(6, 16, 30, 0.28);
+  font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif; cursor: default;
+  animation: wgcalIn .18s cubic-bezier(.2, .8, .2, 1);
+}
+.wgcal-pop.one { width: 340px; }
+@keyframes wgcalIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; } }
+.wgcal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.wgcal-title { font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: #94a3b8; }
+.wgcal-nav { width: 36px; height: 36px; border-radius: 50%; border: 1px solid #e2e8f0; background: #fff; color: #EA580C;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.wgcal-nav:hover:not(:disabled) { background: #FFF3E0; border-color: #FDBA74; }
+.wgcal-nav:disabled { color: #cbd5e1; cursor: default; }
+.wgcal-months { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+.wgcal-pop.one .wgcal-months { grid-template-columns: 1fr; }
+.wgcal-pop.one .wgcal-title { visibility: hidden; }
+.wgcal-mname { text-align: center; font-size: 16.5px; font-weight: 800; margin: -30px 0 10px; pointer-events: none; }
+.wgcal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.wgcal-wd span { text-align: center; font-size: 12px; font-weight: 700; color: #94a3b8; padding: 4px 0 6px; }
+.wgcal-day { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  height: 50px; border: 0; border-radius: 10px; background: transparent; color: #0f172a; cursor: pointer; padding: 0; }
+.wgcal-day b { font-size: 15px; font-weight: 700; line-height: 1.1; }
+.wgcal-day small { font-size: 10.5px; color: #64748b; line-height: 1.1; font-weight: 600; }
+.wgcal-day small.cheap { color: #0F7B54; font-weight: 800; }
+.wgcal-day:hover:not(:disabled) { background: #FFF3E0; }
+.wgcal-day.today b { text-decoration: underline; text-decoration-color: #F97316; text-underline-offset: 3px; }
+.wgcal-day.range { background: #FFF7ED; border-radius: 0; }
+.wgcal-day.start { background: #FED7AA; }
+.wgcal-day.sel, .wgcal-day.sel:hover { background: linear-gradient(135deg, #F97316, #EA580C); color: #fff; box-shadow: 0 4px 12px rgba(234, 88, 12, 0.35); }
+.wgcal-day.sel small, .wgcal-day.sel small.cheap { color: #fff; }
+.wgcal-day.off { color: #cbd5e1; cursor: default; }
+.wgcal-day.off small { visibility: hidden; }
+.wgcal-day:focus-visible, .wgcal-nav:focus-visible { outline: 3px solid #F5B82E; outline-offset: 1px; }
+.wgcal-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; padding-top: 10px;
+  border-top: 1px solid #f1f5f9; font-size: 11.5px; color: #64748b; line-height: 1.4; }
+.wgcal-clear { border: 0; background: none; color: #EA580C; font-weight: 800; font-size: 13px; cursor: pointer; flex-shrink: 0; }
+@media (prefers-reduced-motion: reduce) { .wgcal-pop { animation: none; } }

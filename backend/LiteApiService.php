@@ -687,7 +687,9 @@ final class LiteApiService
             return self::err('Could not reach the Nuitee service. Please try again.', 502);
         }
         $json = json_decode((string)$raw, true);
-        if ($status === 401 || $status === 403) return self::err('The Nuitee key in backend/.env is not valid.', 502);
+        // api_status lets callers tell "this product is not switched on for the account" (403) apart
+        if ($status === 401 || $status === 403) return self::err('The Nuitee key in backend/.env is not valid.', 502)
+            + ['api_status' => $status, 'api_code' => is_array($json) ? (string)($json['error']['code'] ?? '') : ''];
         if ($status === 429) return self::err('Too many searches right now. Please wait a minute.', 429);
         if ($status >= 400 || !is_array($json)) {
             $apiCode = is_array($json) ? (string)($json['error']['code'] ?? '') : '';

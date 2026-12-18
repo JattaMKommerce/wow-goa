@@ -2,13 +2,17 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { 
   MapPin,
   Users, Search, ChevronRight, X, Sparkles, Navigation, 
-  Compass, Car, Hotel, Plane, Check, Info, Clock, ArrowRight, ShieldCheck, Plus, Minus, ChevronDown, ArrowLeftRight
+  Compass, Car, Hotel, Plane, Check, Info, Clock, ArrowRight, ShieldCheck, Plus, Minus, ChevronDown, ArrowLeftRight,
+  Armchair, Sofa, Briefcase, Crown
 } from 'lucide-react';
 import * as api from '../services/api';
 import { getTodayDateStr, getNextDayDateStr, addDays } from '../utils/dateUtils';
 import { useIntroDone } from '../utils/introGate';
 import { GOA_DESTINATIONS, TYPEWRITER_WORDS } from '../data/goaDestinations';
 import { GOA_BEACHES } from '../data/goaPlaces';
+import { toQuery as flightResultsQuery } from './liteapi/flight/flightQuery';
+import FlightDateField from './liteapi/flight/FlightDateField';
+import RecentFlightSearches from './liteapi/flight/RecentFlightSearches';
 
 // Suggestions for the hotel "where to stay" box: towns + beaches.
 const HOTEL_AREAS = [
@@ -175,6 +179,14 @@ const FLIGHT_DEFAULT_TO = { iata: 'BOM', city: 'Mumbai', name: 'Chhatrapati Shiv
 const FLIGHT_DEL = { iata: 'DEL', city: 'New Delhi', name: 'Indira Gandhi Intl Airport' };
 const FLIGHT_MAX_LEGS = 4; // multi-city: up to 4 flights (same limit as the server)
 const FLIGHT_CABINS = [['ECONOMY', 'Economy'], ['PREMIUM_ECONOMY', 'Premium Economy'], ['BUSINESS', 'Business'], ['FIRST', 'First']];
+// Class cards in the Travellers & Class box. The perks are what these classes USUALLY give: they differ by airline,
+// and the fare details after the search show what a fare really includes.
+const CABIN_CARDS = {
+  ECONOMY: { Icon: Armchair, perks: ['Lowest fares', 'Standard seat'] },
+  PREMIUM_ECONOMY: { Icon: Sofa, perks: ['More legroom', 'Extra baggage', 'Better meals'] },
+  BUSINESS: { Icon: Briefcase, perks: ['Wide seat', 'Lounge access', 'Priority check-in'] },
+  FIRST: { Icon: Crown, perks: ['Private suite or flat bed', 'Fine dining', 'Personal service'] },
+};
 
 // From / To box: big city name, "GOI, Dabolim Airport" below; click to type and pick from Nuitee's list.
 function HeroAirportField({ label, value, onChange, className = '', children }) {
@@ -224,11 +236,16 @@ function HeroAirportField({ label, value, onChange, className = '', children }) 
         <div className="hero-sub-val">{value.iata}{value.name ? `, ${value.name}` : ''}</div>
       </div>
       {editing && list.length > 0 && (
-        <ul ref={revealPop} role="listbox" className="hero-where-pop">
+        <ul ref={revealPop} role="listbox" className="hero-where-pop hero-ap-pop">
           {list.map((a, i) => (
             <li key={`${a.iata}-${a.name}`} role="option" aria-selected={i === idx} className={i === idx ? 'on' : ''}
               onMouseDown={(e) => { e.preventDefault(); pick(a); }}>
-              <Plane size={13} /> <strong>{a.iata}</strong>&nbsp;· {a.name}{a.city ? `, ${a.city}` : ''}
+              <span className="hero-ap-ic"><Plane size={16} /></span>
+              <span className="hero-ap-txt">
+                <b>{a.city || a.name || a.iata}</b>
+                <small>{a.name && a.name !== a.city ? a.name : 'All airports'}</small>
+              </span>
+              <span className="hero-ap-code">{a.iata}</span>
             </li>
           ))}
         </ul>
@@ -442,6 +459,17 @@ export default function Hero({
     document.addEventListener('mousedown', close);
     return () => document.removeEventListener('mousedown', close);
   }, [flPaxOpen]);
+  // Cabin Class box: its own pop-up with the class cards
+  const [flCabinOpen, setFlCabinOpen] = useState(false);
+  const flCabinRef = useRef(null);
+  useEffect(() => {
+    if (!flCabinOpen) return undefined;
+    const close = (e) => { if (flCabinRef.current && !flCabinRef.current.contains(e.target)) setFlCabinOpen(false); };
+    const esc = (e) => { if (e.key === 'Escape') setFlCabinOpen(false); };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc); };
+  }, [flCabinOpen]);
   const flTravellers = flAdults + flChildAges.length + flInfantAges.length;
   // Days between departure and return (round trip), for the Duration column. -1 = no return date.
   const flTripDays = (() => {
@@ -579,9 +607,10 @@ export default function Hero({
   };
 
   // After a search: switch to the results page (slim header) and show the results from the top.
-  const goResults = () => {
-    if (onResults) onResults();
-    requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' }));
+  // url: flights go straight to their own results address (/flights?from=…); the page opens at the top.
+  const goResults = (url) => {
+    if (onResults) onResults(url);
+    requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: url ? 'auto' : 'smooth' }));
   };
 
   const handleSearchClick = (e) => {
@@ -609,7 +638,7 @@ export default function Hero({
       window.__wowgoaFlightSearch = detail;
       window.dispatchEvent(new CustomEvent('wowgoa:flight-search', { detail }));
       if (onNavigateTab && activeTab !== 'flights') onNavigateTab('flights');
-      goResults();
+      goResults(`/flights?${flightResultsQuery(detail)}`);
       return;
     }
     if (searchTab === 'flights') {
@@ -632,7 +661,7 @@ export default function Hero({
       window.__wowgoaFlightSearch = detail;
       window.dispatchEvent(new CustomEvent('wowgoa:flight-search', { detail }));
       if (onNavigateTab && activeTab !== 'flights') onNavigateTab('flights');
-      goResults();
+      goResults(`/flights?${flightResultsQuery(detail)}`);
       return;
     }
     // never search with a past date (e.g. an old date kept from an earlier visit): use corrected dates below
@@ -728,7 +757,7 @@ export default function Hero({
           box-sizing: border-box;
         }
 
-        .wow-luxury-hero-container:has(.hero-where-pop, .hero-guests-pop) {
+        .wow-luxury-hero-container:has(.hero-where-pop, .hero-guests-pop, .wgcal-pop) {
           overflow-x: clip;
           overflow-y: visible;
           z-index: 20;
@@ -1323,6 +1352,30 @@ export default function Hero({
         .hero-where-pop li svg { opacity: 0.55; flex-shrink: 0; }
         .hero-where-pop li.zone { font-weight: 700; color: #EA580C; }
         .hero-where-pop li:hover, .hero-where-pop li.on { background: #FFF7E6; }
+        /* Flights: recent searches on the right of One Way / Round Trip (white card) */
+        .hero-recent { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+        .hero-recent-label { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; color: #64748b; }
+        .hero-recent-chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 5px 10px; border-radius: 999px; cursor: pointer;
+          border: 1px solid #e2e8f0; background: #f8fafc; color: #0f172a; line-height: 1.2; }
+        .hero-recent-chip b { font-size: 12.5px; font-weight: 800; letter-spacing: .02em; }
+        .hero-recent-chip span { font-size: 11.5px; color: #64748b; }
+        .hero-recent-chip:hover { border-color: #F59E0B; background: #FFF7E6; }
+        @media (max-width: 767px) { .hero-recent-chip span { display: none; } }
+        /* Flights From / To list: wider, city in bold, airport name below, code on the right */
+        .hero-ap-pop { min-width: 380px; max-height: 360px; padding: 8px; }
+        .hero-ap-pop li { gap: 12px; padding: 10px 12px; }
+        .hero-ap-pop li + li { border-top: 1px solid #f1f5f9; }
+        .hero-ap-pop li.on + li, .hero-ap-pop li:hover + li { border-top-color: transparent; }
+        .hero-ap-ic { width: 36px; height: 36px; flex-shrink: 0; border-radius: 10px; background: #F1F5F9; color: #475569;
+          display: inline-flex; align-items: center; justify-content: center; }
+        .hero-where-pop.hero-ap-pop li svg { opacity: 1; }
+        .hero-ap-txt { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.3; }
+        .hero-ap-txt b { font-size: 15px; font-weight: 700; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .hero-ap-txt small { font-size: 12.5px; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .hero-ap-code { flex-shrink: 0; min-width: 48px; text-align: center; padding: 4px 8px; border-radius: 8px;
+          border: 1px solid #e2e8f0; background: #fff; font-size: 13px; font-weight: 800; letter-spacing: .04em; color: #0f172a; }
+        .hero-ap-pop li.on .hero-ap-ic, .hero-ap-pop li:hover .hero-ap-ic { background: #FFE8C7; color: #EA580C; }
+        @media (max-width: 600px) { .hero-ap-pop { min-width: 0; } }
         .hero-guests-pop {
           position: absolute;
           top: calc(100% + 8px);
@@ -1407,8 +1460,9 @@ export default function Hero({
 
         /* Flights tab */
         @media (min-width: 992px) {
-          .hero-search-fields-grid.five-fields { grid-template-columns: 1.4fr 1.4fr 1fr 1fr 1.25fr; }
-          .hero-search-fields-grid.six-fields { grid-template-columns: 1.3fr 1.3fr 1fr 1fr 0.75fr 1.2fr; }
+          /* From, To, Departure, Return, [Duration], Travellers, Cabin Class */
+          .hero-search-fields-grid.five-fields { grid-template-columns: 1.35fr 1.35fr 1fr 1fr 1fr 1.05fr; }
+          .hero-search-fields-grid.six-fields { grid-template-columns: 1.25fr 1.25fr 1fr 1fr 0.7fr 0.95fr 1fr; }
         }
         .hero-airport-field { cursor: pointer; }
         .hero-airport-field.to-field { padding-left: 26px; }
@@ -1650,6 +1704,38 @@ export default function Hero({
           border-top: 1px solid rgba(255, 255, 255, 0.1);
         }
         .hero-pax-foot .hero-guests-done { width: auto; margin-top: 0; padding: 7px 26px; flex-shrink: 0; }
+        /* Cabin class cards (2 x 2): name, usual perks, icon; the chosen one in orange */
+        .hero-cabin-block { margin-top: 12px; padding-top: 10px; border-top: 1px solid #e2e8f0; }
+        .hero-cabin-block.in-pop { margin-top: 0; padding-top: 0; border-top: 0; }
+        .hero-cabin-pop { width: 520px; }
+        .hero-cabin-val { font-size: 18px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+        .hero-compact .hero-cabin-val { font-size: 16px !important; }
+        .hero-cabin-h { font-size: 11.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: #64748b; margin-bottom: 8px; }
+        .hero-cabin-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .hero-cabin-card {
+          display: flex; align-items: center; gap: 10px; padding: 10px 12px; text-align: left; cursor: pointer;
+          background: #fff; border: 1.5px solid #e2e8f0; border-radius: 12px; color: #0f172a;
+          transition: border-color .15s, background .15s, box-shadow .15s;
+        }
+        .hero-cabin-card:hover { border-color: #FDBA74; box-shadow: 0 6px 14px -10px rgba(234, 88, 12, .5); }
+        .hero-cabin-card.on { border-color: #F97316; background: linear-gradient(135deg, #FFF7ED, #FFFFFF); box-shadow: 0 0 0 3px rgba(249, 115, 22, .12); }
+        .hero-cabin-card:focus-visible { outline: 3px solid #F5B82E; outline-offset: 2px; }
+        .hero-cabin-radio {
+          flex: none; width: 18px; height: 18px; border-radius: 50%; border: 2px solid #94a3b8;
+          display: inline-flex; align-items: center; justify-content: center; color: #fff;
+        }
+        .hero-cabin-card.on .hero-cabin-radio { background: #EA580C; border-color: #EA580C; }
+        .hero-cabin-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+        .hero-cabin-txt b { font-size: 14px; font-weight: 800; }
+        .hero-cabin-txt small { font-size: 11.5px; color: #475569; line-height: 1.35; }
+        .hero-cabin-card.on .hero-cabin-txt small { color: #9A3412; }
+        .hero-cabin-ic {
+          flex: none; width: 42px; height: 42px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center;
+          background: #EEF2FF; color: #3730A3;
+        }
+        .hero-cabin-card.on .hero-cabin-ic { background: linear-gradient(135deg, #F5B82E, #EA580C); color: #fff; }
+        .hero-cabin-note { margin-top: 8px; font-size: 11px; color: #94a3b8; }
+        @media (max-width: 576px) { .hero-cabin-cards { grid-template-columns: 1fr; } }
         @media (max-width: 576px) {
           .hero-pax-cols { grid-template-columns: 1fr; }
           .hero-fl-pax-pop .hero-age-grid { grid-template-columns: 1fr 1fr; }
@@ -1662,17 +1748,18 @@ export default function Hero({
         /* Flights: Multi City rows */
         .wow-luxury-hero-container.hero-tall { height: auto; max-height: none; }
         @media (min-width: 992px) {
-          .hero-search-fields-grid.four-fields { grid-template-columns: 1.4fr 1.4fr 1fr 1.25fr; }
+          /* Multi City first row: From, To, Departure, Travellers, Cabin Class; later rows line up with the first three */
+          .hero-search-fields-grid.four-fields { grid-template-columns: 1.4fr 1.4fr 1fr 1.1fr 1.15fr; }
         }
         .hero-multi-row {
           grid-column: 1 / -1;
           display: grid;
-          grid-template-columns: 1.4fr 1.4fr 1fr 1.25fr;
+          grid-template-columns: 1.4fr 1.4fr 1fr 2.25fr;
           border-top: 1px solid rgba(255, 255, 255, 0.12);
         }
         .hero-multi-row .search-field-box { border-radius: 0 !important; }
         @media (min-width: 992px) {
-          .hero-search-fields-grid.four-fields > .search-field-box:nth-child(4) { border-right: none; }
+          .hero-search-fields-grid.four-fields > .search-field-box:nth-child(5) { border-right: none; }
         }
         .hero-multi-row .search-field-box:nth-last-child(2) { border-right: 1px solid rgba(255, 255, 255, 0.12); }
         .hero-multi-actions {
@@ -2175,7 +2262,16 @@ export default function Hero({
                     );
                   })}
                 </div>
-                <span className="hero-trip-tag">{HERO_TAGLINES.flights}</span>
+                {compact ? null : (
+                  <RecentFlightSearches fallback={<span className="hero-trip-tag">{HERO_TAGLINES.flights}</span>} onPick={(d) => {
+                    setFlError('');
+                    window.__wowgoaFlightSearch = d;
+                    window.dispatchEvent(new CustomEvent('wowgoa:flight-search-sync', { detail: d }));
+                    window.dispatchEvent(new CustomEvent('wowgoa:flight-search', { detail: d }));
+                    if (onNavigateTab && activeTab !== 'flights') onNavigateTab('flights');
+                    goResults(`/flights?${flightResultsQuery(d)}`);
+                  }} />
+                )}
               </div>
             ) : (
               !pageTab && HERO_TAGLINES[searchTab] && <div className="hero-tagline">{HERO_TAGLINES[searchTab]}</div>
@@ -2204,9 +2300,10 @@ export default function Hero({
                       <ArrowLeftRight size={15} />
                     </button>
                   </HeroAirportField>
-                  <HeroDateField label="Departure" value={flDate} min={todayStr}
+                  <FlightDateField label="Departure" value={flDate} min={todayStr}
+                    fareQuery={flReturn ? null : { from: flFrom.iata, to: flTo.iata, cabin: flCabin, adults: flAdults, child_ages: flChildAges, infant_ages: flInfantAges }}
                     onChange={(e) => { const v = e.target.value; setFlDate(v); if (flReturn && v && flReturn < v) setFlReturn(''); }} />
-                  {!flMulti && <HeroDateField label="Return" value={flReturn} min={flDate || todayStr}
+                  {!flMulti && <FlightDateField label="Return" value={flReturn} min={flDate || todayStr} rangeStart={flDate}
                     emptyText="Tap to add a return date for a round trip" onClear={() => setFlReturn('')}
                     onChange={(e) => setFlReturn(e.target.value)} />}
                   {flShowDuration && (
@@ -2222,12 +2319,16 @@ export default function Hero({
                   )}
                   <div className="search-field-box" ref={flPaxRef} style={{ cursor: 'pointer' }} onClick={() => setFlPaxOpen(true)}>
                     <div className="search-field-content">
-                      <span className="search-field-label">Travellers &amp; Class <ChevronDown size={13} className="hero-label-chev" /></span>
+                      <span className="search-field-label">Travellers <ChevronDown size={13} className="hero-label-chev" /></span>
                       <button type="button" className="hero-mix-val" style={{ cursor: 'pointer' }} aria-expanded={flPaxOpen}
                         onClick={(e) => { e.stopPropagation(); setFlPaxOpen((x) => !x); }}>
                         <b>{flTravellers}</b> Traveller{flTravellers === 1 ? '' : 's'}
                       </button>
-                      <div className="hero-sub-val">{(FLIGHT_CABINS.find(([k]) => k === flCabin) || FLIGHT_CABINS[0])[1]}</div>
+                      <div className="hero-sub-val">
+                        {[`${flAdults} Adult${flAdults === 1 ? '' : 's'}`,
+                          flChildAges.length ? `${flChildAges.length} Child${flChildAges.length === 1 ? '' : 'ren'}` : '',
+                          flInfantAges.length ? `${flInfantAges.length} Infant${flInfantAges.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ')}
+                      </div>
                     </div>
                     {flPaxOpen && (
                       <div ref={revealPop} className="hero-guests-pop hero-fl-pax-pop" onClick={(e) => e.stopPropagation()}>
@@ -2273,15 +2374,46 @@ export default function Hero({
                           </div>
                         )}
                         <div className="hero-pax-foot">
-                          <div>
-                            <div className="fw-semibold">Class</div>
-                            <div className="hero-cabin-chips">
-                              {FLIGHT_CABINS.map(([k, l]) => (
-                                <button type="button" key={k} className={`hero-cabin-chip${flCabin === k ? ' on' : ''}`} onClick={() => setFlCabin(k)}>{l}</button>
-                              ))}
-                            </div>
-                          </div>
+                          <span />
                           <button type="button" className="hero-guests-done" onClick={() => setFlPaxOpen(false)}>Done</button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                  <div className="search-field-box hero-cabin-field" ref={flCabinRef} style={{ cursor: 'pointer' }} onClick={() => setFlCabinOpen(true)}>
+                    <div className="search-field-content">
+                      <span className="search-field-label">Cabin Class <ChevronDown size={13} className="hero-label-chev" /></span>
+                      <button type="button" className="hero-mix-val" style={{ cursor: 'pointer' }} aria-expanded={flCabinOpen} aria-haspopup="dialog"
+                        onClick={(e) => { e.stopPropagation(); setFlCabinOpen((x) => !x); }}>
+                        <b className="hero-cabin-val">{(FLIGHT_CABINS.find(([k]) => k === flCabin) || FLIGHT_CABINS[0])[1]}</b>
+                      </button>
+                      <div className="hero-sub-val">{(CABIN_CARDS[flCabin] || CABIN_CARDS.ECONOMY).perks[0]}</div>
+                    </div>
+                    {flCabinOpen && (
+                      <div ref={revealPop} className="hero-guests-pop hero-fl-pax-pop hero-cabin-pop" onClick={(e) => e.stopPropagation()}>
+                            <div className="hero-cabin-block in-pop">
+                              <div className="hero-cabin-h">Choose cabin class</div>
+                              <div className="hero-cabin-cards" role="radiogroup" aria-label="Cabin class">
+                                {FLIGHT_CABINS.map(([k, l]) => {
+                                  const { Icon, perks } = CABIN_CARDS[k];
+                                  const on = flCabin === k;
+                                  return (
+                                    <button type="button" key={k} role="radio" aria-checked={on} className={`hero-cabin-card${on ? ' on' : ''}`} onClick={() => { setFlCabin(k); setFlCabinOpen(false); }}>
+                                      <span className="hero-cabin-radio">{on && <Check size={11} strokeWidth={4} />}</span>
+                                      <span className="hero-cabin-txt">
+                                        <b>{l}{k === 'ECONOMY' || k === 'PREMIUM_ECONOMY' ? '' : ' Class'}</b>
+                                        <small>{perks.join(' · ')}</small>
+                                      </span>
+                                      <span className="hero-cabin-ic"><Icon size={24} /></span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              <div className="hero-cabin-note">Perks are what this class usually offers; they differ by airline. Not every class flies on every route.</div>
+                            </div>
+                        <div className="hero-pax-foot">
+                          <span />
+                          <button type="button" className="hero-guests-done" onClick={() => setFlCabinOpen(false)}>Done</button>
                         </div>
                       </div>
                     )}
@@ -2296,7 +2428,8 @@ export default function Hero({
                           <ArrowLeftRight size={15} />
                         </button>
                       </HeroAirportField>
-                      <HeroDateField label="Departure" value={leg.date} min={(i === 0 ? flDate : flExtra[i - 1].date) || todayStr}
+                      <FlightDateField label="Departure" value={leg.date} min={(i === 0 ? flDate : flExtra[i - 1].date) || todayStr}
+                        fareQuery={{ from: leg.from.iata, to: leg.to.iata, cabin: flCabin, adults: flAdults, child_ages: flChildAges, infant_ages: flInfantAges }}
                         onChange={(e) => { updLeg(i, { date: e.target.value }); setFlError(''); }} />
                       <div className="hero-multi-actions">
                         {i === flExtra.length - 1 && flExtra.length + 1 < FLIGHT_MAX_LEGS && (

@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Building2, CheckCircle2, Clock, CreditCard, Info, Loader2, Lock, Plane, ShieldCheck, User } from 'lucide-react';
+import { AlertTriangle, Armchair, ArrowLeft, Building2, CheckCircle2, ChevronRight, Clock, CreditCard, Info, Loader2, Lock, Plane, ShieldCheck, User } from 'lucide-react';
 import * as api from '../../../services/api';
 import { money } from '../../hotelbeds/hotelbedsUi';
 import { paxText } from '../flightUi';
 import { TripSummary } from './FareSelectPanel';
 import { payWithRazorpay } from './razorpay';
+import SeatMap from './SeatMap';
 import './flight.css';
 
 const TYPE_LABEL = { ADT: 'Adult', CHD: 'Child', INF: 'Infant' };
@@ -66,6 +67,7 @@ export default function FlightCheckout({ ver, query, demo = false, onBack, onBoo
   const [heldAt, setHeldAt] = useState(0);
   const [now, setNow] = useState(Date.now());
   const [picks, setPicks] = useState({});
+  const [seatFor, setSeatFor] = useState(null); // { pi, segKey } while the seat map is open
   const [total, setTotal] = useState(null); // { total_inr, extras_inr }
   const [fieldErr, setFieldErr] = useState({});
   const [payNote, setPayNote] = useState('');
@@ -302,18 +304,33 @@ export default function FlightCheckout({ ver, query, demo = false, onBack, onBoo
                             </select>
                           </div>
                           <div className="col-6 col-md-5">
-                            <select className="form-select form-select-sm" value={picks[sk] || ''} onChange={(e) => setPicks((m) => ({ ...m, [sk]: e.target.value }))} disabled={!seats.length}>
-                              <option value="">{seats.length ? 'Any seat (free, at check-in)' : 'Seat choice not offered'}</option>
-                              {seats.map((x) => (
-                                <option key={x.id} value={x.id} disabled={seatTakenBy(x.id, sk)}>{x.label}{x.position ? ` · ${x.position}` : ''}{x.kind ? ` · ${x.kind}` : ''} · {x.price > 0 ? money(x.price, 'INR') : 'free'}</option>
-                              ))}
-                            </select>
+                            {(() => {
+                              const chosen = seats.find((x) => x.id === picks[sk]);
+                              return (
+                                <button type="button" className="wsm-open" disabled={!seats.length} onClick={() => setSeatFor({ pi, segKey })}>
+                                  <Armchair size={15} />
+                                  <span>{!seats.length ? 'Seat choice not offered' : chosen ? `Seat ${chosen.label} · ${chosen.price > 0 ? money(chosen.price, 'INR') : 'free'}` : 'Choose seat on map'}</span>
+                                  {seats.length > 0 && <ChevronRight size={15} />}
+                                </button>
+                              );
+                            })()}
                           </div>
                         </div>
                       );
                     })}
                   </div>
                 ))}
+                {seatFor && (() => {
+                  const p = hold.passengers[seatFor.pi];
+                  const sk = `${seatFor.pi}|seat|${seatFor.segKey}`;
+                  const all = (hold.seats || []).filter((x) => x.segment === seatFor.segKey);
+                  const ok = all.filter((x) => (x.pax_type === 'ALL' || x.pax_type === p.type) && !(p.type === 'CHD' && x.restrictions.includes('no_child')));
+                  return (
+                    <SeatMap title={(hold.segments || {})[seatFor.segKey] || 'Flight'} who={`${p.first_name} ${p.last_name}`}
+                      seatsAll={all} seatsOk={ok} value={picks[sk] || ''} takenBy={(id) => seatTakenBy(id, sk)}
+                      onPick={(id) => setPicks((m) => ({ ...m, [sk]: id }))} onClose={() => setSeatFor(null)} />
+                  );
+                })()}
                 <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 pt-2">
                   <div className="small">Extras chosen: <b>{money(extrasSum(), 'INR')}</b></div>
                   <div className="d-flex gap-2">

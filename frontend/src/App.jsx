@@ -16,6 +16,7 @@ import HotelBookingModal from './components/HotelBookingModal';
 import PackageDetailsModal from './components/PackageDetailsModal';
 import AIChatbot from './components/AIChatbot';
 import HannahLauncher from './components/HannahLauncher';
+import FlightResultsBar from './components/liteapi/flight/FlightResultsBar';
 import PopupRenderer from './components/website/PopupRenderer';
 
 import DynamicFeaturedHotels from './components/widgets/DynamicFeaturedHotels';
@@ -861,11 +862,32 @@ export default function App() {
   });
   const resultsModeRef = useRef(false);
   resultsModeRef.current = resultsMode;
-  const enterResultsMode = () => {
+  // url: the results address to show (flights: /flights?from=…), else the current address is kept.
+  const enterResultsMode = (url) => {
     resultsModeRef.current = true;
     setResultsMode(true);
-    try { window.history.pushState({ wgResults: true }, '', window.location.pathname + window.location.search); } catch (e) {}
+    try { window.history.pushState({ wgResults: true }, '', typeof url === 'string' && url ? url : window.location.pathname + window.location.search); } catch (e) {}
   };
+  // Flight results page: compact header (no main menu, service tabs or big search box).
+  // "Modify Search" opens the same flight search box in a panel under the header.
+  const [flightModifyOpen, setFlightModifyOpen] = useState(false);
+  const flightResultsMode = activeTab === 'flights' && resultsMode;
+  useEffect(() => {
+    if (!flightResultsMode) { setFlightModifyOpen(false); return undefined; }
+    document.body.classList.add('wg-flight-results');
+    const close = () => setFlightModifyOpen(false);
+    const open = () => { setFlightModifyOpen(true); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    window.addEventListener('wowgoa:flight-search', close);
+    window.addEventListener('wowgoa:flight-modify', open);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.classList.remove('wg-flight-results');
+      window.removeEventListener('wowgoa:flight-search', close);
+      window.removeEventListener('wowgoa:flight-modify', open);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [flightResultsMode]);
   useEffect(() => {
     const onPop = (e) => setResultsMode(Boolean(e.state && e.state.wgResults));
     window.addEventListener('popstate', onPop);
@@ -2692,12 +2714,18 @@ export default function App() {
         triggerOpenLogin={() => setShowLoginModal(true)}
         onOpenLogin={() => setShowLoginModal(true)}
         onLogout={handleLogout}
-        isOverHero={!isDetailOrSubpage}
+        isOverHero={!isDetailOrSubpage && !flightResultsMode}
+        flightResults={flightResultsMode}
+        centerSlot={flightResultsMode ? <FlightResultsBar onNavigate={handleTabChange} modifyOpen={flightModifyOpen} onModify={() => { if (!flightModifyOpen) window.scrollTo({ top: 0, behavior: 'smooth' }); setFlightModifyOpen((x) => !x); }} /> : null}
       />
 
       {/* Hero and Search Widget Container - Only show on general discovery tabs, NOT on detail pages, booking funnels, cabs, or portal tabs */}
       {!isDetailOrSubpage && (
         <>
+          {/* On the flight results page the hero stays mounted (it keeps the search) but is shown
+              only as the "Modify Search" panel under the compact header. */}
+          <div className={flightResultsMode ? `wg-fl-modify${flightModifyOpen ? ' open' : ''}` : undefined} style={flightResultsMode ? undefined : { display: 'contents' }}>
+          {flightResultsMode && flightModifyOpen && <div className="wg-fl-modify-shade" onClick={() => setFlightModifyOpen(false)} aria-hidden="true" />}
           <Hero
             onNavigateTab={handleTabChange}
             activeTab={activeTab}
@@ -2728,6 +2756,7 @@ export default function App() {
             hotelArea={hotelArea}
             setHotelArea={setHotelArea}
           />
+          </div>
           {/* 17 Dec 2026: the big search box is no longer shown on the Flights page; the top menu
               already links every service, and flights are searched in the Nuitee "Live flights" box. */}
           {activeTab === 'visa' && (
@@ -2782,7 +2811,7 @@ export default function App() {
       )}
 
       {/* Dynamic Results & Content Section */}
-      <main className={isDetailOrSubpage || activeTab === 'visa' ? 'p-0 m-0 border-0' : (resultsMode ? 'pt-3 pb-5' : 'py-5')} id="results-section" style={{ scrollMarginTop: '80px', minHeight: '80vh', ...(activeTab === 'flights' ? { backgroundColor: '#F8F5EF' } : {}) }}>
+      <main className={isDetailOrSubpage || activeTab === 'visa' ? 'p-0 m-0 border-0' : (flightResultsMode ? 'pt-0 pb-5 wg-fl-results-main' : (resultsMode ? 'pt-3 pb-5' : 'py-5'))} id="results-section" style={{ scrollMarginTop: '80px', minHeight: '80vh', ...(activeTab === 'flights' ? { backgroundColor: '#F8F5EF' } : {}) }}>
         <div className={isDetailOrSubpage || activeTab === 'visa' ? 'w-100 p-0 m-0' : 'container'}>
           <div className="tab-slide-enter">
           
@@ -3411,8 +3440,8 @@ export default function App() {
         </div>
       </main>
 
-      {/* Footer */}
-      <Footer setActiveTab={handleTabChange} />
+      {/* Footer (flight results: a thin strip only — policies, phone, WhatsApp) */}
+      <Footer setActiveTab={handleTabChange} compact={flightResultsMode} />
 
       {/* Booking Checkout Modal */}
       {activeTab !== 'customize' && selectedBookingItem && (

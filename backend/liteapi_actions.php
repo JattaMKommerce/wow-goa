@@ -14,6 +14,8 @@
  * Flights (LiteApiFlights.php):
  *   action=liteapi_flight_airports q
  *   action=liteapi_flight_search   from, to, date, [return_date], adults, cabin, [child_ages[]], [infant_ages[]], [legs[] multi-city {from,to,date}]
+ *   action=liteapi_flight_fares    from, to, cabin, adults, [child_ages[]], [infant_ages[]], [date] -> lowest one-way fare per day seen in the last 3 hours
+ *                                  (with date + economy: first fills the 7 days around date from Nuitee's flexible-date matrix)
  *   action=liteapi_flight_verify   offer_id, [leg_dest[]]       -> price re-check, saved for booking
  *   action=liteapi_flight_prebook  offer_id, passengers[], first_name, last_name, phone, email -> fare held + extras
  *   action=liteapi_flight_services prebook_id, selections[{passenger_index, service_id}]   -> new total
@@ -362,8 +364,42 @@ function liteapiFlightAction(PDO $pdo, string $action, array $p): void
             }
             unset($j);
             $res['cashback_percent'] = 10;
+            // Fare calendar: remember today's lowest price of a one-way search (real prices only).
+            if (($res['trip'] ?? '') === 'oneway' && !empty($res['journeys'])) {
+                try {
+                    $low = min(array_map(function ($j) { return (float)$j['price']; }, $res['journeys']));
+                    LiteApiFlights::rememberFare((string)$res['from'], (string)$res['to'], (string)$res['date'], (string)($res['cabin'] ?? 'ECONOMY'),
+                        (int)($res['adults'] ?? 1), (int)($res['children'] ?? 0), (int)($res['infants'] ?? 0), $low);
+                } catch (Throwable $e) {}
+            }
         }
         liteapiRespond($res);
+    }
+    if ($action === 'liteapi_flight_fares') {
+        $kids = is_array($p['child_ages'] ?? null) ? count($p['child_ages']) : 0;
+        $babies = is_array($p['infant_ages'] ?? null) ? count($p['infant_ages']) : 0;
+        // date given (economy only): also ask Nuitee's flexible-date matrix for the 7 days around it,
+        // turn the prices into customer prices and save them with the searched ones.
+        $cabinReq = strtoupper((string)($p['cabin'] ?? 'ECONOMY'));
+        $liveOff = false;
+        if (!empty($p['date']) && $cabinReq === 'ECONOMY') {
+            try {
+                $m = LiteApiFlights::fareMatrix((string)($p['from'] ?? ''), (string)($p['to'] ?? ''), (string)$p['date'],
+                    (int)($p['adults'] ?? 1), $kids, $babies);
+                if (!empty($m['disabled'])) $liveOff = true;
+                if (!empty($m['success'])) {
+                    foreach ($m['cells'] as $c) {
+                        $sell = liteapiSell($pdo, 'flight', hotelbedsToInr((float)$c['price'], (string)$c['currency']));
+                        LiteApiFlights::rememberFare((string)$p['from'], (string)$p['to'], $c['date'], 'ECONOMY',
+                            (int)($p['adults'] ?? 1), $kids, $babies, $sell, (int)$m['seen_at']);
+                    }
+                }
+            } catch (Throwable $e) {}
+        }
+        $cal = LiteApiFlights::fareCalendar((string)($p['from'] ?? ''), (string)($p['to'] ?? ''), (string)($p['cabin'] ?? 'ECONOMY'),
+            (int)($p['adults'] ?? 1), $kids, $babies);
+        if ($liveOff) $cal['live_off'] = true;   // Nuitee has not switched on the flexible-date prices for this account
+        liteapiRespond($cal);
     }
     if ($action === 'liteapi_flight_verify') {
         $res = LiteApiFlights::verify((string)($p['offer_id'] ?? ''), is_array($p['leg_dest'] ?? null) ? $p['leg_dest'] : []);

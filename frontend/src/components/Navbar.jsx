@@ -1,12 +1,79 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Compass, LogOut, User, ChevronDown } from 'lucide-react';
+import { Compass, LogOut, User, ChevronDown, Wallet, Ticket, LifeBuoy, ChevronRight } from 'lucide-react';
 import { useSiteConfig } from '../context/SiteConfigContext';
+import { fetchCustomerWallet } from '../services/api';
+import './navbarAccount.css';
 
-export default function Navbar({ activeTab, setActiveTab, currentUser, triggerOpenLogin, onOpenLogin, onLogout, isOverHero = true }) {
+// "Raj Dalabanjan" -> "RD"; an email or phone gives its first letter/digit.
+const initialsOf = (u) => {
+  const raw = String(u?.name || u?.username || '').trim();
+  if (!raw) return '?';
+  if (raw.includes('@') || /^\+?\d[\d\s]+$/.test(raw)) return raw.replace(/^\+/, '').charAt(0).toUpperCase();
+  const parts = raw.split(/\s+/).filter(Boolean);
+  return ((parts[0]?.[0] || '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+};
+const firstNameOf = (u) => {
+  const raw = String(u?.name || u?.username || '').trim();
+  if (!raw || raw.includes('@') || /^\+?\d[\d\s]+$/.test(raw)) return 'My Account';
+  return raw.split(/\s+/)[0];
+};
+const rupees = (n) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
+
+// flightResults: the flight results page uses a compact header: logo, the search (centerSlot), My Bookings and Sign In only.
+// A customer who signed in on the My Bookings page (email code) is kept in localStorage 'customerUser'.
+const readPortalCustomer = () => {
+  try {
+    const c = JSON.parse(localStorage.getItem('customerUser') || 'null');
+    return c && (c.role === 'customer' || !c.role) && (c.id || c.phone || c.email || c.name) ? { ...c, role: 'customer' } : null;
+  } catch (e) { return null; }
+};
+
+export default function Navbar({ activeTab, setActiveTab, currentUser: appUser, triggerOpenLogin, onOpenLogin, onLogout, isOverHero = true, flightResults = false, centerSlot = null }) {
+  // The header shows the site login; if there is none, the My Bookings login (so the customer sees their account, not "Sign In").
+  const [portalCustomer, setPortalCustomer] = useState(readPortalCustomer);
+  useEffect(() => {
+    const sync = () => setPortalCustomer(readPortalCustomer());
+    window.addEventListener('storage', sync);
+    window.addEventListener('focus', sync);
+    window.addEventListener('popstate', sync);
+    return () => {
+      window.removeEventListener('storage', sync);
+      window.removeEventListener('focus', sync);
+      window.removeEventListener('popstate', sync);
+    };
+  }, []);
+  useEffect(() => { setPortalCustomer(readPortalCustomer()); }, [activeTab, appUser]);
+  const currentUser = appUser || portalCustomer;
+  const handleSignOut = () => {
+    try { localStorage.removeItem('customerUser'); sessionStorage.removeItem('customer_login_phone'); } catch (e) {}
+    setPortalCustomer(null);
+    if (onLogout) onLogout();
+  };
   const [isScrolled, setIsScrolled] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef(null);
   const moreCloseTimerRef = useRef(null);
+
+  // Account menu: the wallet balance is loaded only when the customer opens the menu.
+  const isCustomer = currentUser && (currentUser.role === 'customer' || currentUser.role === 'user');
+  const [wallet, setWallet] = useState(null); // null = not loaded, 'loading', or a number
+  useEffect(() => { setWallet(null); }, [currentUser?.id, currentUser?.username]);
+  const loadWallet = () => {
+    if (!isCustomer || wallet !== null) return;
+    const phone = currentUser.phone || currentUser.username || '';
+    const id = currentUser.id || '';
+    setWallet('loading');
+    fetchCustomerWallet(phone, id)
+      .then((w) => setWallet(Number(w?.available_balance) || 0))
+      .catch(() => setWallet(null));
+  };
+  // Opens a tab of the customer area (My Bookings page): bookings, wallet, profile, support.
+  const goAccount = (tab) => {
+    setActiveTab('customer');
+    window.history.replaceState({}, '', `/customer?tab=${tab}`);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
 
   const isHoverDesktop = () =>
     typeof window !== 'undefined' &&
@@ -78,7 +145,7 @@ export default function Navbar({ activeTab, setActiveTab, currentUser, triggerOp
     (activeTab === 'portal' && (!currentUser || currentUser.role === 'driver'));
 
   return (
-    <nav className={`navbar navbar-expand-xl navbar-dark premium-navbar ${isOverHero ? "over-hero" : ""} ${isScrolled ? "scrolled" : ""}`}>
+    <nav className={`navbar navbar-expand-xl navbar-dark premium-navbar ${isOverHero ? "over-hero" : ""} ${isScrolled ? "scrolled" : ""}${flightResults ? " wg-flight-nav" : ""}`}>
       <div className="container-fluid px-xl-5 px-lg-4 px-3" style={{ maxWidth: '1440px' }}>
         <a className="navbar-brand d-flex align-items-center" href="/" onClick={(e) => { e.preventDefault(); setActiveTab('selfdrive'); }}>
           <div className="me-2 text-warning d-flex align-items-center">
@@ -92,6 +159,7 @@ export default function Navbar({ activeTab, setActiveTab, currentUser, triggerOp
             </span>
           </div>
         </a>
+        {flightResults && centerSlot}
         <button className="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
           <span className="navbar-toggler-icon"></span>
         </button>
@@ -390,7 +458,7 @@ export default function Navbar({ activeTab, setActiveTab, currentUser, triggerOp
             </li>
 
             {/* 5. Customer Bookings Link */}
-            <li className="nav-item">
+            <li className="nav-item wg-keep">
               <a 
                 className={`nav-link ${activeTab === 'customer' ? 'active' : ''}`} 
                 href="/customer" 
@@ -439,17 +507,40 @@ export default function Navbar({ activeTab, setActiveTab, currentUser, triggerOp
 
             {/* Conditional Authentication Display */}
             {currentUser ? (
-              <li className="nav-item ms-lg-2 dropdown">
-                <a className="nav-link dropdown-toggle d-flex align-items-center gap-2 text-white py-1 px-2" href="#" onClick={(e) => e.preventDefault()} id="profileDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
-                  <div className="bg-warning text-dark rounded-circle d-flex align-items-center justify-content-center" style={{ width: '28px', height: '28px' }}>
-                    <User size={15} />
-                  </div>
+              <li className="nav-item ms-lg-2 dropdown wg-keep">
+                <a className="nav-link wg-acct-btn d-flex align-items-center gap-2 text-white py-1 px-2" href="#" onClick={(e) => { e.preventDefault(); loadWallet(); }} id="profileDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label={`Account menu for ${currentUser.name || currentUser.username || 'you'}`}>
+                  <span className="wg-acct-avatar" aria-hidden="true">{initialsOf(currentUser)}</span>
+                  <span className="wg-acct-name">{firstNameOf(currentUser)}</span>
+                  <ChevronDown size={14} className="wg-acct-chev" aria-hidden="true" />
                 </a>
-                <ul className="dropdown-menu dropdown-menu-end shadow border-0 mt-2" aria-labelledby="profileDropdown">
-                  <li className="px-3 py-2 border-bottom mb-2 bg-light">
-                    <div className="fw-bold text-dark mb-1" style={{ fontSize: '13px' }}>{currentUser.username || currentUser.name}</div>
-                    <span className="badge bg-primary text-uppercase" style={{ fontSize: '9px' }}>{currentUser.role}</span>
+                <ul className="dropdown-menu dropdown-menu-end border-0 mt-2 wg-acct-menu" aria-labelledby="profileDropdown">
+                  <li className="wg-acct-head">
+                    <span className="wg-acct-avatar lg" aria-hidden="true">{initialsOf(currentUser)}</span>
+                    <div className="min-w-0">
+                      <div className="wg-acct-full">{currentUser.name || currentUser.username}</div>
+                      {(currentUser.email || currentUser.phone) && (
+                        <div className="wg-acct-sub">{currentUser.email || currentUser.phone}</div>
+                      )}
+                      {!isCustomer && <span className="badge bg-primary text-uppercase mt-1" style={{ fontSize: '9px' }}>{currentUser.role}</span>}
+                    </div>
                   </li>
+                  {isCustomer && (
+                    <>
+                      <li>
+                        <button type="button" className="wg-acct-wallet" onClick={() => goAccount('wallet')}>
+                          <span className="ic"><Wallet size={18} /></span>
+                          <span className="min-w-0">
+                            <small>WOW Wallet balance</small>
+                            <b>{wallet === null || wallet === 'loading' ? 'Checking…' : rupees(wallet)}</b>
+                          </span>
+                          <ChevronRight size={16} className="ms-auto" />
+                        </button>
+                      </li>
+                      <li><button type="button" className="dropdown-item wg-acct-item" onClick={() => goAccount('bookings')}><Ticket size={15} /> My Bookings</button></li>
+                      <li><button type="button" className="dropdown-item wg-acct-item" onClick={() => goAccount('profile')}><User size={15} /> My Profile</button></li>
+                      <li><button type="button" className="dropdown-item wg-acct-item" onClick={() => goAccount('support')}><LifeBuoy size={15} /> Help &amp; Support</button></li>
+                    </>
+                  )}
                   {(currentUser.role === 'subadmin' || currentUser.role === 'sub_admin') && (
                     <li>
                       <a 
@@ -660,7 +751,7 @@ export default function Navbar({ activeTab, setActiveTab, currentUser, triggerOp
                     <button 
                       className="dropdown-item text-danger d-flex align-items-center gap-2 py-2 fw-bold" 
                       style={{ fontSize: '13px' }}
-                      onClick={onLogout}
+                      onClick={handleSignOut}
                     >
                       <LogOut size={14} /> Sign Out
                     </button>
@@ -668,7 +759,7 @@ export default function Navbar({ activeTab, setActiveTab, currentUser, triggerOp
                 </ul>
               </li>
             ) : (
-              <li className="nav-item ms-lg-1 d-flex align-items-center gap-2">
+              <li className="nav-item ms-lg-1 d-flex align-items-center gap-2 wg-keep">
                 <a
                   href="/chauffeur"
                   onClick={(e) => {
@@ -677,7 +768,7 @@ export default function Navbar({ activeTab, setActiveTab, currentUser, triggerOp
                     window.history.pushState(null, '', '/chauffeur');
                     window.dispatchEvent(new PopStateEvent('popstate'));
                   }}
-                  className="btn btn-outline-light btn-sm rounded-pill px-2.5 py-1 text-xs fw-bold"
+                  className="btn btn-outline-light btn-sm rounded-pill px-2.5 py-1 text-xs fw-bold wg-driver-app"
                   style={{ fontSize: '11px', borderColor: 'rgba(255,255,255,0.3)', whiteSpace: 'nowrap' }}
                   title="Chauffeur & Driver Portal"
                 >
