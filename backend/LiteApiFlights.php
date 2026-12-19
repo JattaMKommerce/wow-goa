@@ -530,7 +530,10 @@ final class LiteApiFlights
                 if ($sk !== '' && $code !== '' && !isset($craft[$sk])) $craft[$sk] = $code;
             }
         }
-        foreach ($segs as &$sg) $sg['aircraft'] = self::aircraftName($craft[$sg['key']] ?? '');
+        foreach ($segs as &$sg) {
+            $sg['aircraft'] = self::aircraftName($craft[$sg['key']] ?? '');
+            $sg['aircraft_size'] = self::aircraftSize($craft[$sg['key']] ?? '');
+        }
         unset($sg);
         $airlines = [];
         foreach ($segs as $s) if ($s['airline_code'] !== '') $airlines[$s['airline_code']] = $s['airline'];
@@ -564,6 +567,21 @@ final class LiteApiFlights
             'price' => $offers[0]['price'], 'currency' => $offers[0]['currency'],
             'legs' => $legs, 'segments' => $segs, 'offers' => $offers, 'airlines' => $airlines,
         ];
+    }
+
+    /**
+     * Aircraft size from its IATA code, for the "Aircraft Size" filter:
+     * 'large' = wide-body, two aisles (A330/A340/A350/A380, Boeing 747/767/777/787),
+     * 'small' = single aisle or regional (A319-A321, Boeing 737, ATR, Dash 8, Embraer, CRJ),
+     * '' = no code or a code we do not know (never guessed).
+     */
+    private static function aircraftSize(string $code): string
+    {
+        $c = strtoupper(trim($code));
+        if ($c === '') return '';
+        if (preg_match('/^(3[3458]\w|74\w|76\w|77\w|78\w)$/', $c)) return 'large';
+        if (preg_match('/^(31\w|32\w|22\w|73\w|7M\w|AT\w*|ATR|DH\w|E\d\w|E7\w|CR\w|Q4\w*)$/', $c)) return 'small';
+        return '';
     }
 
     /** Aircraft name from its IATA code; '' when the code is not one we know (never guessed). */

@@ -25,8 +25,16 @@ const SLOTS = [
   ['night', 'After 6 PM', 18, 24, Moon],
 ];
 // depT / arrT: [from, to] in minutes of the day (0–1440); minPrice / maxPrice: the price range. null = no limit.
-const EMPTY_FILTERS = { stops: [], dep: [], arr: [], airlines: [], goa: [], via: [], bag: false, refund: false, minPrice: null, maxPrice: null, maxDur: null, depT: null, arrT: null };
+const EMPTY_FILTERS = { stops: [], dep: [], arr: [], airlines: [], goa: [], via: [], size: [], bag: false, refund: false, minPrice: null, maxPrice: null, maxDur: null, depT: null, arrT: null };
 const DAY_TICKS = [0, 360, 720, 1080, 1440];
+// Aircraft size of a journey from the backend's per-segment size: 'large' if any flight is wide-body,
+// 'small' if all known ones are single-aisle, '' when the airline sent no aircraft type.
+const sizeOf = (j) => {
+  const s = (j.segments || []).map((x) => x.aircraft_size).filter(Boolean);
+  if (!s.length) return '';
+  return s.includes('large') ? 'large' : 'small';
+};
+const SIZES = [['small', 'Small / Mid-size aircraft'], ['large', 'Large aircraft']];
 const clock = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTH = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -454,7 +462,7 @@ export default function LiteApiFlightsSection() {
     return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key); };
   }, [moreSortOpen]);
   const stats = useMemo(() => {
-    const c = { stops: [0, 0, 0], dep: {}, arr: {}, airlines: {}, airMin: {}, goa: {}, via: {}, bag: 0, refund: 0 };
+    const c = { stops: [0, 0, 0], dep: {}, arr: {}, airlines: {}, airMin: {}, goa: {}, via: {}, size: {}, bag: 0, refund: 0 };
     let minP = Infinity; let maxP = 0; let maxD = 0; let minD = Infinity;
     all.forEach((j) => {
       c.stops[stopKey(j)] += 1;
@@ -463,6 +471,7 @@ export default function LiteApiFlightsSection() {
       Object.keys(j.airlines).forEach((a) => { c.airlines[a] = (c.airlines[a] || 0) + 1; c.airMin[a] = Math.min(c.airMin[a] ?? Infinity, j.price); });
       goaPorts(j).forEach((g) => { c.goa[g] = (c.goa[g] || 0) + 1; });
       vias(j).forEach((v) => { c.via[v] = (c.via[v] || 0) + 1; });
+      const sz = sizeOf(j); if (sz) c.size[sz] = (c.size[sz] || 0) + 1;
       if (j.offers[0].checked_kg || j.offers[0].has_checked_bag) c.bag += 1;
       if (j.offers.some((o) => o.refundable)) c.refund += 1;
       minP = Math.min(minP, j.price); maxP = Math.max(maxP, j.price);
@@ -472,7 +481,7 @@ export default function LiteApiFlightsSection() {
   }, [all]);
 
   const toggle = (key, v) => setF((x) => ({ ...x, [key]: x[key].includes(v) ? x[key].filter((y) => y !== v) : [...x[key], v] }));
-  const nApplied = f.stops.length + f.dep.length + f.arr.length + f.airlines.length + f.goa.length + f.via.length
+  const nApplied = f.stops.length + f.dep.length + f.arr.length + f.airlines.length + f.goa.length + f.via.length + f.size.length
     + (f.bag ? 1 : 0) + (f.refund ? 1 : 0) + (f.maxPrice != null || f.minPrice != null ? 1 : 0) + (f.maxDur != null ? 1 : 0)
     + (f.depT ? 1 : 0) + (f.arrT ? 1 : 0);
 
@@ -483,6 +492,7 @@ export default function LiteApiFlightsSection() {
     && (!f.airlines.length || Object.keys(j.airlines).some((a) => f.airlines.includes(a)))
     && (!f.goa.length || goaPorts(j).every((g) => f.goa.includes(g)))
     && (!f.via.length || vias(j).some((v) => f.via.includes(v)))
+    && (!f.size.length || f.size.includes(sizeOf(j)))
     && (!f.bag || j.offers[0].checked_kg || j.offers[0].has_checked_bag)
     && (!f.refund || j.offers.some((o) => o.refundable))
     && (f.maxPrice == null || j.price <= f.maxPrice)
@@ -640,6 +650,22 @@ export default function LiteApiFlightsSection() {
           <input type="range" className="form-range" min={stats.minD} max={stats.maxD} step={5}
             value={f.maxDur ?? stats.maxD} onChange={(e) => { const v = Number(e.target.value); setF((x) => ({ ...x, maxDur: v >= stats.maxD ? null : v })); }} />
           <div className="wgf-range"><span>{dur(stats.minD)}</span><b>Up to {dur(f.maxDur ?? stats.maxD)}</b></div>
+        </FilterGroup>
+      )}
+
+      {stats.bag > 0 && (
+        <FilterGroup title="Baggage">
+          <Check on={f.bag} onChange={() => setF((x) => ({ ...x, bag: !x.bag }))} label="Check-in baggage only" count={stats.bag} />
+        </FilterGroup>
+      )}
+
+      {Object.keys(stats.size).length > 0 && (
+        <FilterGroup title="Aircraft Size">
+          <div className="wgf-chips">
+            {SIZES.filter(([k]) => stats.size[k]).map(([k, l]) => (
+              <button type="button" key={k} className={`wgf-chip${f.size.includes(k) ? ' on' : ''}`} onClick={() => toggle('size', k)}>{l} ({stats.size[k]})</button>
+            ))}
+          </div>
         </FilterGroup>
       )}
 
