@@ -373,7 +373,9 @@ export default function CustomerOverviewTab({
   const packagesList = (Array.isArray(packages) && packages.length > 0) ? packages : [];
   const selfDriveList = packagesList;
   const tourPackagesList = packagesList;
-  const hotelsList = (Array.isArray(hotels) && hotels.length > 0) ? hotels : [];
+  // The old own-hotel list held only seeded test hotels; hotels now come from Nuitee on the Hotels page.
+  const SHOW_OWN_HOTELS = false;
+  const hotelsList = (SHOW_OWN_HOTELS && Array.isArray(hotels) && hotels.length > 0) ? hotels : [];
   const carsList = (Array.isArray(cars) && cars.length > 0) ? cars : [];
   const flightsList = (Array.isArray(flights) && flights.length > 0) ? flights : [];
   const activitiesList = (Array.isArray(activities) && activities.length > 0)
@@ -1128,7 +1130,7 @@ export default function CustomerOverviewTab({
             </span>
           </button>
 
-          <button
+          {SHOW_OWN_HOTELS && <button
             type="button"
             onClick={() => setExploreCategory('hotels')}
             className={`btn btn-sm rounded-pill px-3.5 py-2 text-xs fw-bold d-flex align-items-center gap-2 transition-all ${
@@ -1140,7 +1142,7 @@ export default function CustomerOverviewTab({
           >
             <Hotel size={16} />
             <span>🏨 Hotels & Resorts ({hotelsList.length})</span>
-          </button>
+          </button>}
 
           <button
             type="button"

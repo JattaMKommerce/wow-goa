@@ -63,6 +63,9 @@ const PROXIMITY_CSS = `
 
 // Only these 3 approved hotels are allowed in the customer hotel inventory
 const APPROVED_HOTEL_IDS = ['hotel-3star', 'hotel-4star', 'hotel-5star'];
+// Old own-hotel list (the 3 seeded test hotels above). Hotels now come from Nuitee (results above), so it is hidden.
+// Set to true again only when real partner hotels are added.
+const SHOW_OWN_HOTELS = false;
 
 export default function HotelsPage({
   handleOpenBooking,
@@ -282,7 +285,7 @@ export default function HotelsPage({
       )}
 
       {/* Own (approved) hotels: shown only when there is at least one; hidden while the list is empty. */}
-      {displayHotels.length > 0 && (<>
+      {SHOW_OWN_HOTELS && displayHotels.length > 0 && (<>
       {/* ─── 1. PAGE HEADER & QUICK FILTER CHIPS ─── */}
       <div className="d-flex flex-column flex-md-row justify-content-between align-items-start align-items-md-center gap-3 pt-2 pb-4 mb-4 border-bottom">
         <div>
