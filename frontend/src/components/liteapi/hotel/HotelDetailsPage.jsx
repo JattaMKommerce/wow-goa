@@ -254,6 +254,14 @@ export default function HotelDetailsPage({
   const heroPhotos = allPhotos.length ? allPhotos : preview && preview.photo ? [preview.photo] : [];
   const name = (d && d.name) || (preview && preview.name) || 'Hotel';
 
+  // (Hooks must stay above the early return below.) Opened from a card's "N Photos" button: show the photo page as soon as the hotel is loaded.
+  const photosOpened = useRef(false);
+  useEffect(() => {
+    if (!d || photosOpened.current || !(preview && preview.openPhotos)) return;
+    photosOpened.current = true;
+    if (photoGroups.length) setGallery({ title: name, groups: photoGroups, startAt: null });
+  }, [d]);
+
   if (pre && d) {
     return (
       <HotelBookingReview hotel={d} photo={heroPhotos[0]} query={query} pre={pre} demo={demo} onBack={leaveReview}
@@ -266,13 +274,6 @@ export default function HotelDetailsPage({
   });
   const roomGallery = (t, i = 0) => setGallery({ title: name, groups: photoGroups, startAt: { group: `rt-${t.id}`, index: i } });
   const facilities = d ? d.facilities || [] : [];
-  // Opened from a card's "N Photos" button: show the photo page as soon as the hotel is loaded.
-  const photosOpened = useRef(false);
-  useEffect(() => {
-    if (!d || photosOpened.current || !(preview && preview.openPhotos)) return;
-    photosOpened.current = true;
-    if (photoGroups.length) setGallery({ title: name, groups: photoGroups, startAt: null });
-  }, [d]);
   const facGroups = groupFacilities(facilities);
   const facGroup = (k) => facGroups.find((g) => g.key === k);
   const diningPhotos = (photoGroups.find((g) => g.key === 'dining') || { photos: [] }).photos;
