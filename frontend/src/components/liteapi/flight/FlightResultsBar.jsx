@@ -13,7 +13,7 @@ const shortDate = (iso) => { const d = new Date(`${iso}T00:00:00`); return Numbe
  * full search bar under the header instead).
  */
 // Other WOW GOA services, as small icons in the header (computers), like the service tabs on the homepage.
-const SERVICES = [
+export const SERVICES = [
   ['selfdrive', 'Self Drive', Car], ['craftmytrip', 'Design Your Own', Sparkles], ['packages', 'Trip Packages', Compass],
   ['flights', 'Flights', Plane], ['hotels', 'Hotels', Hotel], ['activities', 'Sightseeing', MapPin],
   ['stranger-trips', 'Stranger Trips', Users], ['cabs', 'Taxis & Cabs', Navigation],

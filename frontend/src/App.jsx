@@ -17,6 +17,8 @@ import PackageDetailsModal from './components/PackageDetailsModal';
 import AIChatbot from './components/AIChatbot';
 import HannahLauncher from './components/HannahLauncher';
 import FlightResultsBar from './components/liteapi/flight/FlightResultsBar';
+import HotelResultsBar from './components/liteapi/hotel/HotelResultsBar';
+import { readHotelResultsUrl } from './components/liteapi/hotel/hotelQuery';
 import PopupRenderer from './components/website/PopupRenderer';
 
 import DynamicFeaturedHotels from './components/widgets/DynamicFeaturedHotels';
@@ -222,16 +224,20 @@ export default function App() {
   // Search Widget form fields
   const [pickupLoc, setPickupLoc] = useState('');
   const [dropLoc, setDropLoc] = useState('');
-  const [pickupDate, setPickupDate] = useState(() => getTodayDateStr());
-  const [dropDate, setDropDate] = useState(() => addDays(getTodayDateStr(), 2));
+  // A hotel results address (/hotels?in=…&out=…&ad=…&area=…) opens straight on those dates, guests and area.
+  const [pickupDate, setPickupDate] = useState(() => (readHotelResultsUrl() || {}).checkin || getTodayDateStr());
+  const [dropDate, setDropDate] = useState(() => (readHotelResultsUrl() || {}).checkout || addDays(getTodayDateStr(), 2));
   const [pickupTime, setPickupTime] = useState('10:00');
   const [dropTime, setDropTime] = useState('10:00');
   const [searchTriggered, setSearchTriggered] = useState(false);
   const [selectedFlightOffer, setSelectedFlightOffer] = useState(null);
-  const [hotelRooms, setHotelRooms] = useState(1);
-  const [hotelAdults, setHotelAdults] = useState(2);
-  const [hotelArea, setHotelArea] = useState(''); // "where to stay" from the top hotel search ('' = all Goa)
+  const [hotelRooms, setHotelRooms] = useState(() => (readHotelResultsUrl() || {}).rooms || 1);
+  const [hotelAdults, setHotelAdults] = useState(() => (readHotelResultsUrl() || {}).adults || 2);
+  const [hotelArea, setHotelArea] = useState(() => (readHotelResultsUrl() || {}).area || ''); // "where to stay" from the top hotel search ('' = all Goa)
   const [hotelChildren, setHotelChildren] = useState(0);
+  // Nuitee hotel search: children's ages ([5, 8]) and "travelling with pets" (address: ch=5,8 & pets=1).
+  const [hotelKids, setHotelKids] = useState(() => (readHotelResultsUrl() || {}).children || []);
+  const [hotelPets, setHotelPets] = useState(() => Boolean((readHotelResultsUrl() || {}).pets));
   const [hotelPriceRange, setHotelPriceRange] = useState('All');
   
   // Flight Specific State
@@ -851,13 +857,15 @@ export default function App() {
   }, []);
 
   // Results page: after a search the big banner becomes a slim header (MakeMyTrip style).
-  // A flight results link (/flights?from=GOI&to=BOM&date=…) opens straight on the results page.
+  // A flight results link (/flights?from=GOI&to=BOM&date=…) or a hotel results link
+  // (/hotels?in=…&out=…&ad=…) opens straight on the results page.
   const [resultsMode, setResultsMode] = useState(() => {
     try {
       const q = new URLSearchParams(window.location.search);
       const isFlightResults = window.location.pathname.toLowerCase().startsWith('/flights') && q.get('from') && q.get('to') && q.get('date');
-      if (isFlightResults) window.history.replaceState({ ...(window.history.state || {}), wgResults: true }, '');
-      return Boolean(isFlightResults);
+      const isHotelResults = Boolean(readHotelResultsUrl());
+      if (isFlightResults || isHotelResults) window.history.replaceState({ ...(window.history.state || {}), wgResults: true }, '');
+      return Boolean(isFlightResults || isHotelResults);
     } catch (e) { return false; }
   });
   const resultsModeRef = useRef(false);
@@ -872,24 +880,35 @@ export default function App() {
   // "Modify Search" opens the same flight search box in a panel under the header.
   const [flightModifyOpen, setFlightModifyOpen] = useState(false);
   const flightResultsMode = activeTab === 'flights' && resultsMode;
+  // Hotel results page (/hotels?in=…): the same compact header, open search bar and slim footer as flights.
+  const hotelResultsMode = activeTab === 'hotels' && resultsMode;
+  const compactResults = flightResultsMode || hotelResultsMode;
   useEffect(() => {
-    if (!flightResultsMode) { setFlightModifyOpen(false); return undefined; }
+    if (!compactResults) { setFlightModifyOpen(false); return undefined; }
     document.body.classList.add('wg-flight-results');
+    if (hotelResultsMode) document.body.classList.add('wg-hotel-results');
     const close = () => setFlightModifyOpen(false);
     const open = () => { setFlightModifyOpen(true); window.scrollTo({ top: 0, behavior: 'smooth' }); };
     const onKey = (e) => { if (e.key === 'Escape') close(); };
     window.addEventListener('wowgoa:flight-search', close);
+    window.addEventListener('wowgoa:hotel-search', close);
     window.addEventListener('wowgoa:flight-modify', open);
     window.addEventListener('keydown', onKey);
     return () => {
-      document.body.classList.remove('wg-flight-results');
+      document.body.classList.remove('wg-flight-results', 'wg-hotel-results');
       window.removeEventListener('wowgoa:flight-search', close);
+      window.removeEventListener('wowgoa:hotel-search', close);
       window.removeEventListener('wowgoa:flight-modify', open);
       window.removeEventListener('keydown', onKey);
     };
-  }, [flightResultsMode]);
+  }, [compactResults, hotelResultsMode]);
   useEffect(() => {
-    const onPop = (e) => setResultsMode(Boolean(e.state && e.state.wgResults));
+    const onPop = (e) => {
+      setResultsMode(Boolean(e.state && e.state.wgResults));
+      // Back / Forward between hotel searches: show the search in that address.
+      const h = readHotelResultsUrl();
+      if (h) { setPickupDate(h.checkin); setDropDate(h.checkout); setHotelAdults(h.adults); setHotelArea(h.area); setHotelRooms(h.rooms); setHotelKids(h.children); setHotelPets(h.pets); }
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
@@ -2714,9 +2733,13 @@ export default function App() {
         triggerOpenLogin={() => setShowLoginModal(true)}
         onOpenLogin={() => setShowLoginModal(true)}
         onLogout={handleLogout}
-        isOverHero={!isDetailOrSubpage && !flightResultsMode}
-        flightResults={flightResultsMode}
-        centerSlot={flightResultsMode ? <FlightResultsBar onNavigate={handleTabChange} modifyOpen={flightModifyOpen} onModify={() => { if (!flightModifyOpen) window.scrollTo({ top: 0, behavior: 'smooth' }); setFlightModifyOpen((x) => !x); }} /> : null}
+        isOverHero={!isDetailOrSubpage && !compactResults}
+        flightResults={compactResults}
+        centerSlot={flightResultsMode
+          ? <FlightResultsBar onNavigate={handleTabChange} modifyOpen={flightModifyOpen} onModify={() => { if (!flightModifyOpen) window.scrollTo({ top: 0, behavior: 'smooth' }); setFlightModifyOpen((x) => !x); }} />
+          : hotelResultsMode
+            ? <HotelResultsBar area={hotelArea} checkin={pickupDate} checkout={dropDate} adults={hotelAdults} rooms={hotelRooms} kids={hotelKids} onNavigate={handleTabChange} modifyOpen={flightModifyOpen} onModify={() => { if (!flightModifyOpen) window.scrollTo({ top: 0, behavior: 'smooth' }); setFlightModifyOpen((x) => !x); }} />
+            : null}
       />
 
       {/* Hero and Search Widget Container - Only show on general discovery tabs, NOT on detail pages, booking funnels, cabs, or portal tabs */}
@@ -2724,8 +2747,8 @@ export default function App() {
         <>
           {/* On the flight results page the hero stays mounted (it keeps the search) but is shown
               only as the "Modify Search" panel under the compact header. */}
-          <div className={flightResultsMode ? `wg-fl-modify${flightModifyOpen ? ' open' : ''}` : undefined} style={flightResultsMode ? undefined : { display: 'contents' }}>
-          {flightResultsMode && flightModifyOpen && <div className="wg-fl-modify-shade" onClick={() => setFlightModifyOpen(false)} aria-hidden="true" />}
+          <div className={compactResults ? `wg-fl-modify${hotelResultsMode ? ' wg-ht-modify' : ''}${flightModifyOpen ? ' open' : ''}` : undefined} style={compactResults ? undefined : { display: 'contents' }}>
+          {compactResults && flightModifyOpen && <div className="wg-fl-modify-shade" onClick={() => setFlightModifyOpen(false)} aria-hidden="true" />}
           <Hero
             onNavigateTab={handleTabChange}
             activeTab={activeTab}
@@ -2755,6 +2778,10 @@ export default function App() {
             setHotelAdults={setHotelAdults}
             hotelArea={hotelArea}
             setHotelArea={setHotelArea}
+            hotelKids={hotelKids}
+            setHotelKids={setHotelKids}
+            hotelPets={hotelPets}
+            setHotelPets={setHotelPets}
           />
           </div>
           {/* 17 Dec 2026: the big search box is no longer shown on the Flights page; the top menu
@@ -2811,7 +2838,7 @@ export default function App() {
       )}
 
       {/* Dynamic Results & Content Section */}
-      <main className={isDetailOrSubpage || activeTab === 'visa' ? 'p-0 m-0 border-0' : (flightResultsMode ? 'pt-0 pb-5 wg-fl-results-main' : (resultsMode ? 'pt-3 pb-5' : 'py-5'))} id="results-section" style={{ scrollMarginTop: '80px', minHeight: '80vh', ...(activeTab === 'flights' ? { backgroundColor: '#F8F5EF' } : {}) }}>
+      <main className={isDetailOrSubpage || activeTab === 'visa' ? 'p-0 m-0 border-0' : (compactResults ? 'pt-0 pb-5 wg-fl-results-main' : (resultsMode ? 'pt-3 pb-5' : 'py-5'))} id="results-section" style={{ scrollMarginTop: '80px', minHeight: '80vh', ...(activeTab === 'flights' || hotelResultsMode ? { backgroundColor: '#F8F5EF' } : {}) }}>
         <div className={isDetailOrSubpage || activeTab === 'visa' ? 'w-100 p-0 m-0' : 'container'}>
           <div className="tab-slide-enter">
           
@@ -3030,6 +3057,10 @@ export default function App() {
               dropDate={dropDate}
               hotelAdults={hotelAdults}
               hotelArea={hotelArea}
+              hotelRooms={hotelRooms}
+              hotelKids={hotelKids}
+              hotelPets={hotelPets}
+              showResults={hotelResultsMode}
               hotelPriceRange={hotelPriceRange}
               setHotelPriceRange={setHotelPriceRange}
               markups={markups}
@@ -3441,7 +3472,7 @@ export default function App() {
       </main>
 
       {/* Footer (flight results: a thin strip only — policies, phone, WhatsApp) */}
-      <Footer setActiveTab={handleTabChange} compact={flightResultsMode} />
+      <Footer setActiveTab={handleTabChange} compact={compactResults} />
 
       {/* Booking Checkout Modal */}
       {activeTab !== 'customize' && selectedBookingItem && (

@@ -1,0 +1,53 @@
+/* Rooms & Guests popup (HotelGuestsPicker). Colours follow the box it sits in
+   (navy on the home search, white on the hotel page). */
+.wghg { min-width: 290px; }
+.wghg-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 9px 0; }
+.wghg-row + .wghg-row { border-top: 1px solid rgba(148, 163, 184, 0.25); }
+.wghg-lbl { font-weight: 700; font-size: 14px; }
+.wghg-sub { font-size: 11px; opacity: 0.7; }
+.wghg-count { display: flex; align-items: center; gap: 10px; }
+.wghg-num { min-width: 18px; text-align: center; font-weight: 800; font-size: 15px; }
+.wghg-ages { padding: 8px 0 4px; border-top: 1px solid rgba(148, 163, 184, 0.25); }
+.wghg-ages-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.wghg-age { display: flex; flex-direction: column; gap: 3px; font-size: 11px; font-weight: 600; margin: 0; }
+.wghg-age select {
+  width: 100%; padding: 6px 8px; border-radius: 8px; font-size: 13px;
+  border: 1px solid rgba(148, 163, 184, 0.55); background: transparent; color: inherit; color-scheme: light dark;
+}
+.wghg-age select option { color: #0f172a; background: #fff; }
+.wghg-age select.bad { border-color: #ef4444; }
+.wghg-note { margin-top: 6px; }
+.wghg-pets {
+  display: flex; align-items: center; gap: 8px; margin: 10px 0 0; padding-top: 10px; cursor: pointer;
+  border-top: 1px solid rgba(148, 163, 184, 0.25); font-weight: 600; font-size: 13px;
+}
+.wghg-pets input { width: 16px; height: 16px; accent-color: #F59E0B; }
+.wghg-pets span { display: inline-flex; align-items: center; gap: 6px; }
+.wghg-err { margin-top: 8px; color: #ef4444; font-size: 12px; font-weight: 600; }
+.wghg-apply { letter-spacing: .04em; }
+
+/* Hero popup: let it grow taller than the field and scroll if the screen is short */
+.hero-guests-pop.wghg-hero { max-height: min(70vh, 560px); overflow-y: auto; min-width: 330px; left: auto; right: 0; }
+.wghg-hero .wghg { min-width: 0; }
+@media (max-width: 991px) { .hero-guests-pop.wghg-hero { min-width: 0; left: 0; right: 0; } }
+
+/* Hotel page "Change dates" box: white popup */
+.wghg-pop-light {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; width: 320px; max-width: calc(100vw - 32px);
+  background: #fff; color: #0f172a; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.18); max-height: 70vh; overflow-y: auto;
+}
+.wghg-pop-light .hero-guests-btn {
+  width: 30px; height: 30px; border-radius: 50%; border: 1px solid #F59E0B; background: transparent; color: #EA580C;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.wghg-pop-light .hero-guests-btn:disabled { opacity: 0.35; }
+.wghg-pop-light .hero-guests-done {
+  margin-top: 10px; width: 100%; border: 0; border-radius: 8px; padding: 8px 0; background: #F5C518; color: #111; font-weight: 700;
+}
+@media (max-width: 600px) { .wghg { min-width: 0; } }
+
+/* Inside the hotel page "Change Dates" box its own label style must not apply */
+.wghd-dates .wghg label { text-transform: none; letter-spacing: 0; color: inherit; }
+.wghd-dates .wghg .wghg-pets { display: flex; font-size: 13px; }
+.wghd-dates .wghg .wghg-age { display: flex; font-size: 11px; }

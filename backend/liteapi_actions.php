@@ -93,6 +93,18 @@ function liteapiRespond(array $res): void
     exit();
 }
 
+/** Children's ages from the request (array or "5,8"), each 0-17, at most 16. */
+function liteapiChildAges($v): array
+{
+    if (is_string($v)) $v = $v === '' ? [] : explode(',', $v);
+    $out = [];
+    foreach ((array)$v as $a) {
+        if (is_numeric($a) && (int)$a >= 0 && (int)$a <= 17) $out[] = (int)$a;
+        if (count($out) >= 16) break;
+    }
+    return $out;
+}
+
 function liteapiHandleAction(PDO $pdo, string $action, array $p): void
 {
     // Staff-only live booking (LITEAPI_LIVE_BOOKING=staff or dummy): only a logged-in admin / super admin may book.
@@ -109,7 +121,9 @@ function liteapiHandleAction(PDO $pdo, string $action, array $p): void
             (string)($p['checkin'] ?? ''),
             (string)($p['checkout'] ?? ''),
             (int)($p['adults'] ?? 2),
-            !empty($p['include_all'])
+            !empty($p['include_all']),
+            (int)($p['rooms'] ?? 1),
+            liteapiChildAges($p['children'] ?? [])
         );
         if (!empty($res['success'])) {
             foreach ($res['hotels'] as &$h) {
@@ -133,7 +147,9 @@ function liteapiHandleAction(PDO $pdo, string $action, array $p): void
             (string)($p['hotel_id'] ?? ''),
             (string)($p['checkin'] ?? ''),
             (string)($p['checkout'] ?? ''),
-            (int)($p['adults'] ?? 2)
+            (int)($p['adults'] ?? 2),
+            (int)($p['rooms'] ?? 1),
+            liteapiChildAges($p['children'] ?? [])
         );
         if (!empty($res['success']) && is_array($res['rooms'] ?? null)) {
             foreach ($res['rooms'] as &$r) {
@@ -146,6 +162,35 @@ function liteapiHandleAction(PDO $pdo, string $action, array $p): void
             $res['cashback_percent'] = 10;
         }
         liteapiRespond($res);
+    }
+    if ($action === 'liteapi_hotel_flex') {
+        $res = LiteApiService::flex(
+            (string)($p['hotel_id'] ?? ''),
+            (string)($p['checkin'] ?? ''),
+            (string)($p['checkout'] ?? ''),
+            (int)($p['adults'] ?? 2),
+            (int)($p['rooms'] ?? 1),
+            liteapiChildAges($p['children'] ?? [])
+        );
+        if (!empty($res['success'])) {
+            foreach ($res['days'] as &$d) {
+                if ($d['total'] !== null) {
+                    $d['total'] = liteapiSell($pdo, 'hotel', hotelbedsToInr((float)$d['total'], (string)$d['currency']));
+                    $d['currency'] = 'INR';
+                }
+            }
+            unset($d);
+        }
+        liteapiRespond($res);
+    }
+    if ($action === 'liteapi_hotel_card') {
+        liteapiRespond(LiteApiService::card((string)($p['hotel_id'] ?? '')));
+    }
+    if ($action === 'liteapi_hotel_photo_cats') {
+        liteapiRespond(LiteApiService::photoCats((string)($p['hotel_id'] ?? '')));
+    }
+    if ($action === 'liteapi_hotel_reviews') {
+        liteapiRespond(LiteApiService::reviews((string)($p['hotel_id'] ?? '')));
     }
     if ($action === 'liteapi_payment_info') {
         $upi = hotelbedsPlatformUpi($pdo);
@@ -247,8 +292,9 @@ function liteapiBook(PDO $pdo, array $p): void
         'markup_inr' => $totalInr - $netInr,
         'room_name' => $pb['room_name'],
         'board' => $pb['board'],
-        'adults' => max(1, (int)($p['adults'] ?? 2)),
-        'rooms' => 1,
+        'adults' => max(1, (int)($pb['adults'] ?? 0) ?: (int)($p['adults'] ?? 2)),
+        'rooms' => max(1, (int)($pb['rooms'] ?? 1)),
+        'children' => max(0, (int)($pb['children'] ?? 0)),
         'refundable' => $b['refundable'],
         'cancellation' => $b['cancellation'] ?: $pb['cancellation'],
     ];

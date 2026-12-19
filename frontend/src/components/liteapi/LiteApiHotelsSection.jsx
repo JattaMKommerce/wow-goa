@@ -1,8 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { BedDouble, ChevronRight, Coffee, Filter, Gift, House, ImageOff, MapPin, Star, Umbrella, X, Zap } from 'lucide-react';
-import FetchingLoader from './FetchingLoader';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { BedDouble, Check, ChevronRight, Coffee, Filter, Gift, House, Loader2, Map as MapIcon, MapPin, PawPrint, Sparkles, Star, Umbrella, X } from 'lucide-react';
+import HotelSearchLoader from './hotel/HotelSearchLoader';
+import { taxAtHotelText } from './hotel/hotelTax';
+import { WishHeart, WishlistButton, WishlistHost } from './hotel/Wishlist';
+import CardPhotos from './hotel/CardPhotos';
+import './hotel/hotel.css';
 import * as api from '../../services/api';
-import LiteApiHotelModal from './LiteApiHotelModal';
+import HotelDetailsPage from './hotel/HotelDetailsPage';
+import { hotelResultsQuery, readStayId, childAges, guestsText, HOTEL_MAX_ROOMS, HOTEL_MAX_ADULTS, HOTEL_MAX_CHILDREN } from './hotel/hotelQuery';
 import StaffBookingNotice from './StaffBookingNotice';
 import LiteApiHotelFilters, {
   AMENITY_LABELS, EMPTY_FILTERS, MEAL_LABELS, STAY_GROUPS, activeFilterCount, applyRoomFilters, enrichHotel, hotelMatches, isDormRoom,
@@ -16,27 +21,55 @@ const addDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); retur
 const PAGE = 12;
 const CASHBACK_PCT = 10;
 const HIST_BARS = 24;
-const SORT_OPTIONS = [['price', 'Price: low to high'], ['price_desc', 'Price: high to low'], ['rating', 'Best rated'], ['popular', 'Most reviewed'], ['beach', 'Nearest to beach']];
+// Sort bar. Price is one button that switches Low to High / High to Low.
+// Short names for the stay-type row, so all of them fit on one line (full name on hover)
+const GROUP_SHORT = { hotel: 'Hotels', villa: 'Villas & Apts' };
+const SORT_TABS = [['price', 'Price'], ['popular', 'Popularity'], ['rating', 'Top Rated'], ['value', 'Best Value'], ['beach', 'Nearest Beach']];
+// The map (and its library) loads only when someone opens it.
+const HotelMapExplorer = lazy(() => import('./hotel/HotelMapExplorer'));
 const CARD_AMENITIES = ['pool', 'free_wifi', 'restaurant', 'bar', 'spa', 'beach', 'airport_shuttle'];
+// Guest rating (out of 10) in words, for the rating box on each card.
+const rateWord = (r) => (r >= 9 ? 'Exceptional' : r >= 8 ? 'Excellent' : r >= 7 ? 'Very good' : r >= 6 ? 'Good' : 'Rated');
 
 /**
  * Hotels page: Goa hotels with live prices from Nuitee (LiteAPI), with a TBO-style filter sidebar.
  * Renders nothing unless LITEAPI_KEY is set in backend/.env. Uses the dates picked on the page; if none
  * are picked it shows prices for sample dates (7 days from today, 2 nights) and says so.
  */
-export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, area = '' }) {
+// Beach line on a card: a short walk is given in minutes (straight-line distance at about 80 m a minute,
+// so it says "about"); further away, the distance.
+function beachText(b) {
+  const m = Math.round(Number(b.km) * 1000);
+  if (m > 0 && m <= 1500) {
+    const min = Math.max(1, Math.round(m / 80));
+    return `about ${min} minute${min > 1 ? 's' : ''} walk to ${b.name}`;
+  }
+  return `${formatDistance(b.km)} from ${b.name}`;
+}
+
+export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, area = '', rooms = 1, kids = [], pets = false }) {
   const [enabled, setEnabled] = useState(null);
   const [canBook, setCanBook] = useState(false);
   const [staffBooking, setStaffBooking] = useState(''); // '' | 'staff' (real) | 'dummy' (simulated)
   const [state, setState] = useState({ loading: false, error: '', hotels: [], query: null, withRooms: 0, totalListed: 0 });
   const [showAll, setShowAll] = useState(false); // also hotels with no rooms on these dates
   const [shown, setShown] = useState(PAGE);
-  const [openHotel, setOpenHotel] = useState(null);
+  // One hotel open on its own page: /hotels?…&stay=ID (Back returns to this list).
+  const [stayId, setStayId] = useState(() => readStayId());
+  const [cardInfo, setCardInfo] = useState({}); // hotel id -> { liked } from the hotel's review summary
+  const [stayPreview, setStayPreview] = useState(null);
   const [f, setF] = useState(EMPTY_FILTERS);
-  const [sort, setSort] = useState('price');
+  const [sort, setSort] = useState('price'); // cheapest first by default
   const [mobileFilters, setMobileFilters] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false); // full-screen map with filters
+  const [priceView, setPriceView] = useState('night'); // prices per night or for the whole stay
 
-  const adultsN = Math.min(6, Math.max(1, Number(adults) || 2));
+  const roomsN = Math.min(HOTEL_MAX_ROOMS, Math.max(1, Number(rooms) || 1));
+  const adultsN = Math.min(HOTEL_MAX_ADULTS * roomsN, Math.max(roomsN, Number(adults) || 2));
+  const kidsList = childAges(kids, roomsN * HOTEL_MAX_CHILDREN);
+  const kidsKey = kidsList.join(','); // stable value for effects
+  // Everything that changes the price, passed to the API and kept in the address.
+  const occ = { adults: adultsN, rooms: roomsN, children: kidsList, pets: Boolean(pets) };
   const picked = /^\d{4}-\d{2}-\d{2}$/.test(checkin || '') && /^\d{4}-\d{2}-\d{2}$/.test(checkout || '')
     && checkin >= todayStr() && checkout > checkin;
   const ci = picked ? checkin : addDays(7);
@@ -59,7 +92,7 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
   useEffect(() => {
     if (!enabled) return undefined;
     let cancelled = false;
-    const query = { checkin: ci, checkout: co, adults: adultsN };
+    const query = { checkin: ci, checkout: co, adults: adultsN, rooms: roomsN, children: kidsKey ? kidsKey.split(',').map(Number) : [] };
     setState((s) => ({ ...s, loading: true, error: '' }));
     setShown(PAGE);
     setF((old) => ({ ...old, priceMin: null, priceMax: null })); // prices change with the dates
@@ -69,10 +102,11 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
       else setState({ loading: false, error: '', hotels: res.hotels || [], query, withRooms: res.with_rooms || 0, totalListed: res.total_listed || 0 });
     });
     return () => { cancelled = true; };
-  }, [enabled, ci, co, adultsN, showAll]);
+  }, [enabled, ci, co, adultsN, roomsN, kidsKey, showAll]);
 
   const nights = Math.max(1, nightsBetween(ci, co));
-  const enriched = useMemo(() => state.hotels.map(enrichHotel), [state.hotels]);
+  const qCheckin = state.query ? state.query.checkin : '';
+  const enriched = useMemo(() => state.hotels.map((h) => enrichHotel(h, qCheckin)), [state.hotels, qCheckin]);
 
   // Price slider range + bar chart: per-night "from" prices of all hotels.
   const { priceBounds, histogram } = useMemo(() => {
@@ -107,6 +141,11 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
       if (sort === 'rating') return (Number(b.rating) || 0) - (Number(a.rating) || 0);
       if (sort === 'popular') return (Number(b.review_count) || 0) - (Number(a.review_count) || 0);
       if (sort === 'beach') return (a.beach ? a.beach.km : 999) - (b.beach ? b.beach.km : 999);
+      // Lowest price & best rated: stays rated 8+ first, each group cheapest first.
+      if (sort === 'value') {
+        const ga = Number(a.rating) >= 8 ? 0 : 1; const gb = Number(b.rating) >= 8 ? 0 : 1;
+        if (ga !== gb) return ga - gb;
+      }
       return (a.show_total || 0) - (b.show_total || 0);
     });
     return out;
@@ -127,63 +166,134 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
 
   useEffect(() => { setShown(PAGE); }, [f, sort]);
 
+  // Back / Forward between the list and a hotel page; a new search from the top bar shows the list.
+  useEffect(() => {
+    const onPop = () => setStayId(readStayId());
+    // A new search always applies its area again (even the same one, e.g. after "Clear all").
+    const onSearch = (e) => {
+      setStayId(''); setStayPreview(null);
+      const d = (e && e.detail) || {};
+      if (typeof d.area === 'string') setF((old) => ({ ...old, address: d.area }));
+    };
+    window.addEventListener('popstate', onPop);
+    window.addEventListener('wowgoa:hotel-search', onSearch);
+    return () => { window.removeEventListener('popstate', onPop); window.removeEventListener('wowgoa:hotel-search', onSearch); };
+  }, []);
+
+  const stayUrl = (id, q) => `/hotels?${hotelResultsQuery({
+    area, checkin: q.checkin, checkout: q.checkout, adults: q.adults, stay: id,
+    rooms: q.rooms || roomsN, children: q.children || kidsList, pets: q.pets ?? Boolean(pets),
+  })}`;
+  // opts.photos: open the hotel page straight on its photo page (the "N Photos" button on a card)
+  const openStay = (h, opts = {}) => {
+    if (!h || !h.id) return;
+    setStayPreview({ ...h, openPhotos: Boolean(opts.photos) });
+    setStayId(h.id);
+    // Tell the app (popstate): it switches to the results header with the hotel search bar on top.
+    try {
+      window.history.pushState({ wgResults: true, wgStay: true }, '', stayUrl(h.id, { checkin: ci, checkout: co, ...occ }));
+      window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+    } catch (e) { /* ignore */ }
+  };
+  const closeStay = () => {
+    if (window.history.state && window.history.state.wgStay) { window.history.back(); return; }
+    // Opened straight from a link: go to the list of the same search.
+    setStayId('');
+    try {
+      window.history.pushState({ wgResults: true }, '', stayUrl('', { checkin: ci, checkout: co, ...occ }));
+      window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+    } catch (e) { /* ignore */ }
+  };
+  // New dates / guests on the hotel page: same hotel, new address; App reads the dates from it.
+  const changeStaySearch = (q) => {
+    try {
+      window.history.pushState({ wgResults: true, wgStay: true }, '', stayUrl(stayId, q));
+      window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+    } catch (e) { /* ignore */ }
+  };
+
   // The area typed in the top search ("Where to stay?") goes into the "Search by Address" filter.
   useEffect(() => { setF((old) => ({ ...old, address: area || '' })); }, [area]);
+  // "Travelling with pets" in the Rooms & Guests popup ticks the "Pets Allowed" filter (it can be unticked).
+  useEffect(() => {
+    setF((old) => {
+      const rest = old.amenities.filter((a) => a !== 'pets');
+      return { ...old, amenities: pets ? [...rest, 'pets'] : rest };
+    });
+  }, [pets]);
 
   if (!enabled) return null;
+  if (stayId) {
+    return (
+      <section className="mt-3 wgh-results">
+        {staffBooking && <StaffBookingNotice mode={staffBooking} />}
+        <HotelDetailsPage key={stayId} hotelId={stayId} preview={stayPreview && stayPreview.id === stayId ? stayPreview : null}
+          query={{ checkin: ci, checkout: co, ...occ }} bookingEnabled={canBook} demo={staffBooking === 'demo'}
+          similarPool={enriched} onBack={closeStay} onOpenHotel={openStay} onChangeSearch={changeStaySearch} />
+        <WishlistHost onOpen={openStay} />
+        <style>{'.la-spin{animation:laspin 1s linear infinite}@keyframes laspin{to{transform:rotate(360deg)}}'}</style>
+      </section>
+    );
+  }
   const list = filtered.slice(0, shown);
   const nFilters = activeFilterCount(f);
   const showFilters = !state.loading && state.hotels.length > 0;
-  const clearFilters = () => setF(EMPTY_FILTERS);
+  // "Clear all" keeps the searched area (the page is still "stays in Baga"); the area box can still be emptied by hand.
+  // The title follows the area filter actually applied (empty box = all of Goa).
+  const place = f.address.trim() || 'Goa';
+  const clearFilters = () => setF({ ...EMPTY_FILTERS, address: area || '' });
 
   return (
-    <section className="mt-5">
-      <div className="d-flex align-items-end justify-content-between flex-wrap gap-2 mb-3">
-        <div>
-          <span className="badge rounded-pill bg-success-subtle text-success-emphasis border border-success-subtle mb-2">
-            <Zap size={12} className="me-1" />Live prices · Nuitee
-          </span>
-          <span className="badge rounded-pill bg-warning-subtle text-warning-emphasis border border-warning-subtle mb-2 ms-2">
-            <Gift size={12} className="me-1" />{CASHBACK_PCT}% WOW GOA Cashback on every booking
-          </span>
-          <h3 className="fw-bold mb-0 font-heading">Goa Hotels — Live Prices</h3>
-          {state.totalListed > 0 && (
-            <div className="small fw-semibold text-dark">
-              {state.withRooms.toLocaleString('en-IN')} stays with rooms on your dates · {state.totalListed.toLocaleString('en-IN')} Goa stays in total
-              <button type="button" className="btn btn-link btn-sm p-0 ms-2 align-baseline" onClick={() => setShowAll((x) => !x)}>
-                {showAll ? 'Show only stays with rooms' : `Show all ${state.totalListed.toLocaleString('en-IN')} stays`}
+    <section className="mt-3 wgh-results">
+      <WishlistHost onOpen={openStay} />
+      {/* Page head: where you are, how many stays, your search in one line; cashback + wishlist on the right */}
+      <header className="wgh-head">
+        <div className="wgh-crumb">Home <span>›</span> Hotels in Goa{place !== 'Goa' ? <><span>›</span> {place}</> : null}</div>
+        <div className="wgh-head-row">
+          <div className="wgh-head-l">
+            <h1 className="wgh-title font-heading">
+              {state.loading ? `Finding stays in ${place}…` : `${filtered.length.toLocaleString('en-IN')} Properties in ${place}`}
+            </h1>
+            <p className="wgh-meta">
+              <span className="live"><i /> Live prices</span>
+              <span>{shortDate(ci)} – {shortDate(co)}</span>
+              <span>{nights} night{nights === 1 ? '' : 's'}</span>
+              <span>{guestsText({ rooms: roomsN, adults: adultsN, children: kidsList })}</span>
+              {roomsN > 1 && <span><b>prices for all {roomsN} rooms</b></span>}
+              {!picked && <span><em>sample dates — pick yours in the search above</em></span>}
+              {state.totalListed > 0 && (
+                <span>
+                  <button type="button" className="wgh-linkbtn" onClick={() => setShowAll((x) => !x)}>
+                    {showAll ? 'Show only stays with rooms' : `Show all ${state.totalListed.toLocaleString('en-IN')} Goa stays`}
+                  </button>
+                </span>
+              )}
+            </p>
+          </div>
+          <div className="wgh-head-r">
+            <span className="wgh-cb"><Gift size={14} /><span>{CASHBACK_PCT}% cashback<span className="d-none d-sm-inline"> on every booking</span></span></span>
+            <WishlistButton />
+            {showFilters && (
+              <button type="button" className="wgh-filter-btn d-lg-none" onClick={() => setMobileFilters((x) => !x)} aria-expanded={mobileFilters}>
+                <Filter size={14} /> Filters{nFilters ? ` (${nFilters})` : ''}
               </button>
-            </div>
-          )}
-          <div className="small text-muted">
-            Prices for {shortDate(ci)} → {shortDate(co)} · {nights} night{nights === 1 ? '' : 's'} · {adultsN} adult{adultsN === 1 ? '' : 's'}
-            {!picked && <> · <em>sample dates — pick your dates in the search above</em></>}
+            )}
           </div>
         </div>
-        {showFilters && (
-          <div className="d-flex align-items-center gap-2 flex-wrap">
-            <button type="button" className="btn btn-outline-dark btn-sm rounded-pill d-lg-none" onClick={() => setMobileFilters((x) => !x)}>
-              <Filter size={14} /> Filters{nFilters ? ` (${nFilters})` : ''}
-            </button>
-            <span className="small text-muted">{filtered.length.toLocaleString('en-IN')} shown</span>
-            <select className="form-select form-select-sm rounded-pill" style={{ width: 'auto' }} value={sort} onChange={(e) => setSort(e.target.value)}>
-              {SORT_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-          </div>
-        )}
-      </div>
+      </header>
 
       {staffBooking && <StaffBookingNotice mode={staffBooking} />}
 
       <div className="row g-4">
         {showFilters && (
           <aside className={`col-12 col-lg-3 ${mobileFilters ? '' : 'd-none d-lg-block'}`}>
-            <LiteApiHotelFilters hotels={enriched} f={f} setF={setF} priceBounds={priceBounds} histogram={histogram} />
+            <LiteApiHotelFilters hotels={enriched} f={f} setF={setF} onClear={clearFilters} priceBounds={priceBounds} histogram={histogram} nights={nights}
+              onExploreMap={() => setMapOpen(true)} />
           </aside>
         )}
         <div className={showFilters ? 'col-12 col-lg-9' : 'col-12'}>
           {state.loading && (
-            <FetchingLoader kind="hotels" note="Loading Goa stays and live room prices." />
+            <HotelSearchLoader area={area} checkin={ci} checkout={co} adults={adultsN} rooms={roomsN} kids={kidsList.length} nights={nights} />
           )}
           {!state.loading && state.error && <div className="alert alert-warning small">{state.error}</div>}
           {!state.loading && !state.error && state.query && state.hotels.length === 0 && (
@@ -195,105 +305,163 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
             </div>
           )}
 
+
           {showFilters && (
-            <div className="d-flex flex-wrap gap-2 mb-3 la-tabs">
-              {STAY_GROUPS.filter(([k]) => k === 'all' || groupCounts[k]).map(([k, label]) => (
-                <button key={k} type="button" onClick={() => setF((old) => ({ ...old, group: k }))}
-                  className={`btn btn-sm rounded-pill px-3 ${f.group === k ? (k === 'homestay' ? 'btn-success' : 'btn-dark') : 'btn-outline-secondary'}`}>
-                  {k === 'homestay' && <House size={13} className="me-1" />}
-                  {k === 'hostel' && <BedDouble size={13} className="me-1" />}
-                  {label} <span className="opacity-75">({(groupCounts[k] || 0).toLocaleString('en-IN')})</span>
-                </button>
-              ))}
+            <div className="wgh-bar" id="wgh-top">
+              {/* 1. type of stay, one row */}
+              <div className="wgh-groups" role="group" aria-label="Type of stay">
+                {STAY_GROUPS.filter(([k]) => k === 'all' || groupCounts[k]).map(([k, label]) => (
+                  <button key={k} type="button" aria-pressed={f.group === k} onClick={() => setF((old) => ({ ...old, group: k }))}
+                    className={`wgh-group${f.group === k ? ' on' : ''}`} title={label}>
+                    {k === 'homestay' && <House size={13} />}
+                    {k === 'hostel' && <BedDouble size={13} />}
+                    {GROUP_SHORT[k] || label} <small>{(groupCounts[k] || 0).toLocaleString('en-IN')}</small>
+                  </button>
+                ))}
+              </div>
+              {/* 2. sort (left) and how to show (right), one row */}
+              <div className="wgh-bar-row">
+                <div className="wgh-sorts" role="group" aria-label="Sort hotels">
+                  <small>Sort by</small>
+                  {SORT_TABS.map(([v, l]) => {
+                    const isPrice = v === 'price';
+                    const on = isPrice ? (sort === 'price' || sort === 'price_desc') : sort === v;
+                    return (
+                      <button key={v} type="button" className={`wgh-sort${on ? ' on' : ''}`} aria-pressed={on}
+                        onClick={() => setSort(isPrice ? (sort === 'price' ? 'price_desc' : 'price') : v)}>
+                        {isPrice ? (sort === 'price_desc' ? 'Price: High to Low ↓' : 'Price: Low to High ↑') : l}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="wgh-right">
+                  <div className="wgh-seg" role="group" aria-label="Show prices">
+                    <button type="button" className={priceView === 'night' ? 'on' : ''} aria-pressed={priceView === 'night'} onClick={() => setPriceView('night')}>Per night</button>
+                    <button type="button" className={priceView === 'total' ? 'on' : ''} aria-pressed={priceView === 'total'} onClick={() => setPriceView('total')}>Total stay</button>
+                  </div>
+                  {/* computers open the map from "Explore on map" in the filter column; phones get this button */}
+                  <button type="button" className="wgh-mapbtn d-lg-none" onClick={() => setMapOpen(true)}><MapIcon size={14} /> Map</button>
+                </div>
+              </div>
             </div>
           )}
 
           {!state.loading && nFilters > 0 && filtered.length > 0 && (
             <div className="d-flex flex-wrap gap-2 mb-3">
               <span className="small text-muted align-self-center">{nFilters} filter{nFilters === 1 ? '' : 's'} on</span>
+              {f.amenities.includes('pets') && (
+                <button type="button" className="btn btn-sm btn-light border rounded-pill" title="Show all stays"
+                  onClick={() => setF((old) => ({ ...old, amenities: old.amenities.filter((a) => a !== 'pets') }))}>
+                  <PawPrint size={13} /> Pets allowed <X size={13} />
+                </button>
+              )}
               <button type="button" className="btn btn-sm btn-light border rounded-pill" onClick={clearFilters}><X size={13} /> Clear all</button>
             </div>
           )}
 
+          {mapOpen && !state.loading && state.hotels.length > 0 && (
+            <Suspense fallback={(
+              <div style={{ position: 'fixed', inset: 0, zIndex: 3000, background: 'rgba(11,30,63,.55)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <span className="bg-white rounded-3 px-4 py-3 fw-semibold shadow"><Loader2 size={16} className="la-spin me-2" />Loading map…</span>
+              </div>
+            )}>
+              <HotelMapExplorer hotels={filtered} allHotels={enriched} f={f} setF={setF} onClear={clearFilters}
+                priceBounds={priceBounds} histogram={histogram} nights={nights} priceView={priceView}
+                onOpen={(h) => { setMapOpen(false); openStay(h); }} onClose={() => setMapOpen(false)} />
+            </Suspense>
+          )}
+
           {!state.loading && list.length > 0 && (
-            <div className="row g-4">
-              {list.map((h) => {
+            <div className="wgh-list">
+              {list.map((h, i) => {
                 const total = h.show_total;
                 const perNight = total ? Math.round(total / nights) : null;
                 const cardAmenities = CARD_AMENITIES.filter((a) => (h.amenities || []).includes(a)).slice(0, 4);
                 const room = h.show_room;
+                // Taxes not in the price, for the room whose price is shown (cheapest when no room filter)
+                const priceRoom = room || (h.rooms || []).reduce((a, b) => (!a || b.total < a.total ? b : a), null);
+                const taxNote = priceRoom ? taxAtHotelText(priceRoom.tax_at_hotel, total, priceView === 'total' ? 1 : nights, priceView === 'total' ? '' : '/night') : '';
                 const homestay = h.stay_group === 'homestay';
                 const dorm = (h.rooms || []).some(isDormRoom);
+                const easy = (h.amenities || []).includes('easy_checkin');
+                const r = Number(h.rating) || 0;
                 return (
-                  <div key={h.id} className="col-12 col-md-6 col-xxl-4">
-                    <div className={`card h-100 shadow-sm rounded-4 overflow-hidden ${homestay ? 'la-homestay' : 'border-0'}`}>
-                      <div className="position-relative bg-light" style={{ height: 200 }}>
-                        {h.photo ? (
-                          <img src={h.photo} alt={h.name} loading="lazy" className="w-100 h-100" style={{ objectFit: 'cover' }}
-                            onError={(e) => { e.currentTarget.style.display = 'none'; }} />
-                        ) : (
-                          <div className="w-100 h-100 d-flex align-items-center justify-content-center text-muted"><ImageOff size={28} /></div>
-                        )}
-                        {homestay ? (
-                          <span className="position-absolute top-0 start-0 m-2 badge rounded-pill bg-success"><House size={11} className="me-1" />Homestay · {h.property_type}</span>
-                        ) : h.property_type && h.property_type !== 'Other' && (
-                          <span className="position-absolute top-0 start-0 m-2 badge rounded-pill bg-dark bg-opacity-75">{h.property_type}</span>
-                        )}
-                        {dorm && <span className="position-absolute bottom-0 start-0 m-2 badge rounded-pill bg-info text-dark"><BedDouble size={11} className="me-1" />Dorm beds</span>}
-                        {h.rating ? (
-                          <span className="position-absolute top-0 end-0 m-2 badge rounded-pill bg-success">
-                            {Number(h.rating).toFixed(1)}{h.review_count ? ` · ${h.review_count} reviews` : ''}
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="card-body d-flex flex-column">
-                        {h.stars > 0 && <div className="text-warning mb-1">{Array.from({ length: Math.min(5, h.stars) }).map((_, i) => <Star key={i} size={13} fill="currentColor" />)}</div>}
-                        <h6 className="fw-bold mb-1">{h.name}</h6>
-                        {h.area && <div className="small fw-semibold text-secondary mb-1">{h.area}{h.district ? ` · ${h.district}` : ''}</div>}
-                        {homestay && <div className="small text-success mb-1">Stay with a local host · homely Goan stay</div>}
-                        {h.address && <div className="small text-muted mb-1"><MapPin size={13} /> {h.address}</div>}
-                        {h.beach && (
-                          <div className="small text-info-emphasis mb-1"><Umbrella size={13} /> {formatDistance(h.beach.km)} from {h.beach.name}</div>
-                        )}
-                        {cardAmenities.length > 0 && (
-                          <div className="d-flex flex-wrap gap-1 my-1">
-                            {cardAmenities.map((a) => <span key={a} className="badge rounded-pill bg-light text-secondary border fw-normal">{AMENITY_LABELS[a]}</span>)}
-                          </div>
-                        )}
-                        <div className="small text-muted mb-3 mt-1">
-                          {room ? (
-                            <>
-                              <div className="text-dark text-truncate" title={room.name}>{room.name}</div>
-                              <Coffee size={12} /> {MEAL_LABELS[room.meal] || 'Meal plan'}
-                              {' · '}<span className={room.refundable ? 'text-success' : 'text-danger'}>{room.refundable ? 'Free cancellation' : 'Non-refundable'}</span>
-                            </>
-                          ) : h.room_count > 0
-                            ? <>{h.room_count} room option{h.room_count === 1 ? '' : 's'}{h.refundable_available ? ' · free cancellation available' : ''}</>
-                            : 'No rooms free on these dates'}
+                  <article key={h.id} className={`wgh-card${homestay ? ' home' : ''}`} style={{ '--i': i % PAGE }}>
+                    <CardPhotos hotel={h} label={`View ${h.name}`} onOpen={() => openStay(h)} onPhotos={() => openStay(h, { photos: true })}
+                      onInfo={(id, x) => { if (x.liked && x.liked.length) setCardInfo((m) => (m[id] ? m : { ...m, [id]: x })); }}
+                      extra={<WishHeart hotel={h} />}>
+                      {homestay ? (
+                        <span className="wgh-tag home"><House size={11} /> Homestay</span>
+                      ) : h.property_type && h.property_type !== 'Other' && (
+                        <span className="wgh-tag">{h.property_type}</span>
+                      )}
+                      {dorm && <span className="wgh-tag dorm"><BedDouble size={11} /> Dorm beds</span>}
+                    </CardPhotos>
+
+                    <div className="wgh-card-main">
+                      {h.stars > 0 && (
+                        <div className="wgh-stars" aria-label={`${h.stars} star`}>
+                          {Array.from({ length: Math.min(5, h.stars) }).map((_, k) => <Star key={k} size={13} fill="currentColor" />)}
                         </div>
-                        <div className="mt-auto d-flex align-items-end justify-content-between gap-2">
-                          <div>
-                            {total ? (
-                              <>
-                                <div className="text-muted" style={{ fontSize: 11 }}>STARTING FROM</div>
-                                <div className="fw-bold" style={{ fontSize: 20 }}>
-                                  {money(perNight, 'INR')}
-                                  <span className="text-muted fw-normal" style={{ fontSize: 12 }}> / night</span>
-                                </div>
-                                {nights > 1 && <div className="text-muted" style={{ fontSize: 11 }}>{money(total, 'INR')} total</div>}
-                                <div className="text-success fw-semibold" style={{ fontSize: 11 }}>
-                                  <Gift size={11} /> Get {money(Math.round(total * CASHBACK_PCT / 100), 'INR')} cashback
-                                </div>
-                              </>
-                            ) : <div className="text-muted small">Sold out for these dates</div>}
-                          </div>
-                          <button type="button" className="btn btn-warning fw-semibold rounded-pill px-3" onClick={() => setOpenHotel(h)}>
-                            {canBook ? 'View & Book' : 'View Hotel'} <ChevronRight size={16} />
-                          </button>
-                        </div>
+                      )}
+                      <h3 className="wgh-name">{h.name}</h3>
+                      {(h.area || h.address) && (
+                        <div className="wgh-where"><MapPin size={13} /> {h.area ? `${h.area}${h.district ? ` · ${h.district}` : ''}` : h.address}</div>
+                      )}
+                      {h.beach && <div className="wgh-beach"><Umbrella size={13} /> {beachText(h.beach)}</div>}
+                      {cardInfo[h.id] && cardInfo[h.id].liked.length > 0 && (
+                        <div className="wgh-liked"><Sparkles size={14} /> <span><b>Guests liked:</b> {cardInfo[h.id].liked.join(', ')}</span></div>
+                      )}
+                      {homestay && <div className="wgh-home-note">Stay with a local host · homely Goan stay</div>}
+                      {(() => {
+                        // Ticked benefits from the hotel's real data (never invented).
+                        const perks = [];
+                        if (h.refundable_available) perks.push('Free cancellation available');
+                        if ((h.rooms || []).some((x) => x.meal === 'breakfast')) perks.push('Breakfast included options');
+                        if (easy) perks.push('Contactless / express check-in');
+                        cardAmenities.forEach((a) => perks.push(AMENITY_LABELS[a]));
+                        return perks.length > 0 && (
+                          <ul className="wgh-perks">
+                            {perks.slice(0, 4).map((x) => <li key={x}><Check size={13} /> {x}</li>)}
+                          </ul>
+                        );
+                      })()}
+                      <div className="wgh-room">
+                        {room ? (
+                          <>
+                            <b title={room.name}>{room.name}</b>
+                            <span><Coffee size={12} /> {MEAL_LABELS[room.meal] || 'Meal plan'}</span>
+                            <span className={room.refundable ? 'ok' : 'no'}>{room.refundable ? <><Check size={12} /> Free cancellation</> : 'Non-refundable'}</span>
+                          </>
+                        ) : h.room_count > 0
+                          ? <span>{h.room_count} room option{h.room_count === 1 ? '' : 's'}{h.refundable_available ? ' · free cancellation available' : ''}</span>
+                          : <span className="no">No rooms free on these dates</span>}
                       </div>
                     </div>
-                  </div>
+
+                    <div className="wgh-card-side">
+                      {r > 0 ? (
+                        <div className="wgh-rate">
+                          <div><b>{rateWord(r)}</b>{h.review_count ? <small>{Number(h.review_count).toLocaleString('en-IN')} reviews</small> : null}</div>
+                          <span>{r.toFixed(1)}</span>
+                        </div>
+                      ) : <div />}
+                      <div className="wgh-price">
+                        {total ? (
+                          <>
+                            <small>{priceView === 'total' ? `Total for ${nights} night${nights === 1 ? '' : 's'}` : 'Per night from'}</small>
+                            <b>{money(priceView === 'total' ? total : perNight, 'INR')}</b>
+                            {nights > 1 && <em>{priceView === 'total' ? `${money(perNight, 'INR')} / night` : `${money(total, 'INR')} for ${nights} nights`}</em>}
+                            {taxNote && <em className="wgh-tax" title="Not included in this price. The hotel collects it at check-in.">{taxNote}</em>}
+                            <span className="wgh-cash"><Gift size={11} /> {money(Math.round(total * CASHBACK_PCT / 100), 'INR')} cashback</span>
+                          </>
+                        ) : <span className="wgh-sold">Sold out for these dates</span>}
+                        <button type="button" className="wgh-cta" onClick={() => openStay(h)}>
+                          {canBook ? 'View & Book' : 'View rooms'} <ChevronRight size={16} />
+                        </button>
+                      </div>
+                    </div>
+                  </article>
                 );
               })}
             </div>
@@ -309,14 +477,11 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
         </div>
       </div>
 
-      {openHotel && state.query && (
-        <LiteApiHotelModal hotel={openHotel} query={state.query} bookingEnabled={canBook} demo={staffBooking === 'demo'} onClose={() => setOpenHotel(null)} />
-      )}
       <style>{`
         .la-spin{animation:laspin 1s linear infinite}@keyframes laspin{to{transform:rotate(360deg)}}
         .la-filters{background:#f3f4f6;border-radius:16px;padding:18px 16px}
         .la-homestay{border:2px solid #198754 !important;background:#f6fbf8}
-        @media (min-width:992px){.la-filters{position:sticky;top:90px;max-height:calc(100vh - 110px);overflow-y:auto}}
+        /* Filters: full length, scrolling with the page (no small inner scroll box) */
         .la-f-section{padding:14px 0;border-top:1px solid #e3e5e8}
         .la-f-title{font-weight:600;font-size:15px;color:#111827}
         .la-f-input{background:#fff;border:1px solid #d6d9de;border-radius:8px;padding-top:10px;padding-bottom:10px}

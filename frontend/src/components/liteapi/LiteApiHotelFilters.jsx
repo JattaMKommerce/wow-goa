@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Filter, MapPin, Search, Star } from 'lucide-react';
+import { Filter, Map as MapIcon, MapPin, Search, Star } from 'lucide-react';
 import { GOA_ATTRACTIONS, GOA_BEACHES, distanceKm } from '../../data/goaPlaces';
 
 /**
@@ -15,7 +15,7 @@ export const AMENITY_LABELS = {
   room_service: 'Room Service', spa: 'Spa & Massage', beach: 'Beach Access', airport_shuttle: 'Airport Shuttle',
   family: 'Family Rooms', pets: 'Pets Allowed', lift: 'Lift / Elevator', laundry: 'Laundry', garden: 'Garden',
   security: '24-Hour Security', kids_meals: 'Kids Meals', bbq: 'BBQ Facilities', car_hire: 'Car Hire',
-  non_smoking: 'Non-Smoking Rooms',
+  non_smoking: 'Non-Smoking Rooms', easy_checkin: 'Contactless / Express Check-in',
 };
 export const MEAL_LABELS = {
   room_only: 'Room Only', breakfast: 'Breakfast', half_board: 'Half Board', full_board: 'Full Board',
@@ -44,13 +44,62 @@ export const ATTRACTION_KM = 3; // "Attractions nearby" = within 3 km
 export const EMPTY_FILTERS = {
   name: '', address: '', room: '', stars: [], meals: [], cancel: [], ratings: [], amenities: [], types: [],
   beach: 'any', locations: [], attractions: [], priceMin: null, priceMax: null,
-  group: 'all', areas: [], dorm: false,
+  group: 'all', areas: [], dorm: false, brands: [], reviews100: false,
 };
+
+// Hotel chain names from Nuitee, merged where one brand is spelt several ways. '' = independent / unknown.
+const BRAND_ALIASES = [
+  [/^fab ?hotels?$/i, 'FabHotels'],
+  [/^(the indian hotels co(mpany)? ltd|taj hotels.*|ihcl)$/i, 'Taj (IHCL)'],
+  [/^royal orchid( hotels)?$/i, 'Royal Orchid'],
+  [/^oyo( rooms)?$/i, 'OYO'],
+  [/^treebo( hotels)?$/i, 'Treebo'],
+];
+export function brandName(chain) {
+  const c = String(chain || '').trim();
+  if (!c || /^(independent|not available|none|n\/a)$/i.test(c)) return '';
+  const hit = BRAND_ALIASES.find(([re]) => re.test(c));
+  return hit ? hit[1] : c;
+}
+const dayBefore = (ymd) => {
+  const d = new Date(`${ymd}T00:00:00`);
+  d.setDate(d.getDate() - 1);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+};
+
+/** One chip per active filter: { key, label, remove(old) -> new filters }. Used for "Applied Filters". */
+export function filterChips(f) {
+  const out = [];
+  const arr = (k, label) => (v) => out.push({ key: `${k}:${v}`, label: label(v), remove: (o) => ({ ...o, [k]: o[k].filter((x) => x !== v) }) });
+  if (f.address.trim()) out.push({ key: 'address', label: f.address.trim(), remove: (o) => ({ ...o, address: '' }) });
+  if (f.name.trim()) out.push({ key: 'name', label: `"${f.name.trim()}"`, remove: (o) => ({ ...o, name: '' }) });
+  if (f.room.trim()) out.push({ key: 'room', label: `Room: ${f.room.trim()}`, remove: (o) => ({ ...o, room: '' }) });
+  if (f.group !== 'all') out.push({ key: 'group', label: (STAY_GROUPS.find((g) => g[0] === f.group) || [, f.group])[1], remove: (o) => ({ ...o, group: 'all' }) });
+  f.stars.forEach(arr('stars', (v) => (v === 'lt2' ? 'Under 2 star' : `${v} star`)));
+  if (f.priceMin != null || f.priceMax != null) {
+    const r = (n) => `₹${Number(n).toLocaleString('en-IN')}`;
+    out.push({ key: 'price', label: f.priceMax == null ? `${r(f.priceMin)}+ / night` : `${r(f.priceMin || 0)} – ${r(f.priceMax)} / night`, remove: (o) => ({ ...o, priceMin: null, priceMax: null }) });
+  }
+  f.meals.forEach(arr('meals', (v) => MEAL_LABELS[v] || v));
+  f.cancel.forEach(arr('cancel', (v) => ({ free: 'Free cancellation', late: 'Free cancellation till 1 day before', nonref: 'Non-refundable' }[v] || v)));
+  f.ratings.forEach(arr('ratings', (v) => (RATING_BANDS.find((b) => b[0] === v) || [, v])[1]));
+  if (f.reviews100) out.push({ key: 'reviews100', label: '100+ reviews', remove: (o) => ({ ...o, reviews100: false }) });
+  f.amenities.forEach(arr('amenities', (v) => AMENITY_LABELS[v] || v));
+  f.types.forEach(arr('types', (v) => v));
+  f.brands.forEach(arr('brands', (v) => v));
+  f.areas.forEach(arr('areas', (v) => v));
+  f.locations.forEach(arr('locations', (v) => `Near ${v}`));
+  f.attractions.forEach(arr('attractions', (v) => (GOA_ATTRACTIONS[v] ? GOA_ATTRACTIONS[v].label : v)));
+  if (f.beach !== 'any') out.push({ key: 'beach', label: `Beach ${(BEACH_OPTIONS.find((b) => b[0] === f.beach) || [, f.beach])[1].toLowerCase()}`, remove: (o) => ({ ...o, beach: 'any' }) });
+  if (f.dorm) out.push({ key: 'dorm', label: 'Dormitory beds', remove: (o) => ({ ...o, dorm: false }) });
+  return out;
+}
 
 export function activeFilterCount(f) {
   let n = 0;
   ['name', 'address', 'room'].forEach((k) => { if (f[k].trim()) n += 1; });
-  ['stars', 'meals', 'cancel', 'ratings', 'amenities', 'types', 'locations', 'attractions', 'areas'].forEach((k) => { n += f[k].length; });
+  ['stars', 'meals', 'cancel', 'ratings', 'amenities', 'types', 'locations', 'attractions', 'areas', 'brands'].forEach((k) => { n += f[k].length; });
+  if (f.reviews100) n += 1;
   if (f.group !== 'all') n += 1;
   if (f.dorm) n += 1;
   if (f.beach !== 'any') n += 1;
@@ -68,8 +117,9 @@ const ALL_PLACES = (() => {
   return out;
 })();
 
-/** Adds map-based info to a hotel: nearest beach, places within LOCATION_KM, attraction types within ATTRACTION_KM. */
-export function enrichHotel(h) {
+/** Adds map-based info to a hotel: nearest beach, places within LOCATION_KM, attraction types within ATTRACTION_KM.
+ *  With the check-in date, each room also gets late_free: free cancellation until at least 1 day before check-in. */
+export function enrichHotel(h, checkin = '') {
   const has = typeof h.latitude === 'number' && typeof h.longitude === 'number';
   let beach = null;
   const nearPlaces = [];
@@ -84,7 +134,11 @@ export function enrichHotel(h) {
       if (a.places.some((p) => distanceKm(h.latitude, h.longitude, p.lat, p.lng) <= ATTRACTION_KM)) attractions.push(key);
     });
   }
-  return { ...h, beach, nearPlaces, attractions };
+  const lastFreeDay = /^\d{4}-\d{2}-\d{2}$/.test(String(checkin)) ? dayBefore(checkin) : '';
+  const rooms = lastFreeDay && Array.isArray(h.rooms)
+    ? h.rooms.map((r) => ({ ...r, late_free: Boolean(r.refundable && r.free_cancel_until && String(r.free_cancel_until).slice(0, 10) >= lastFreeDay) }))
+    : h.rooms;
+  return { ...h, rooms, beach, nearPlaces, attractions, brand: brandName(h.chain) };
 }
 
 const starKey = (h) => (Number(h.stars) >= 2 ? String(Math.min(5, Number(h.stars))) : 'lt2');
@@ -101,7 +155,7 @@ export function matchingRooms(h, f) {
   return (h.rooms || []).filter((r) => (
     (!f.dorm || hostel || isDormRoom(r))
     && (!f.meals.length || f.meals.includes(r.meal))
-    && (!f.cancel.length || (f.cancel.includes('free') && r.refundable) || (f.cancel.includes('nonref') && !r.refundable))
+    && (!f.cancel.length || (f.cancel.includes('free') && r.refundable) || (f.cancel.includes('late') && r.late_free) || (f.cancel.includes('nonref') && !r.refundable))
     && (!q || String(r.name).toLowerCase().includes(q))
   ));
 }
@@ -126,7 +180,9 @@ export function hotelMatches(h, f) {
     const words = addr.replace(/,?\s*goa\s*$/, '').replace(/\b(beach|market)\b/g, '').trim() || addr;
     const hay = [h.address, h.name, h.area, h.district, ...(h.nearPlaces || []), h.beach && h.beach.km <= LOCATION_KM ? h.beach.name : '']
       .join(' | ').toLowerCase();
-    if (!hay.includes(words)) return false;
+    // Whole words from the start: "Baga" must not match "Rajbaga" (Canacona).
+    const re = new RegExp(`(^|[^a-z0-9])${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`);
+    if (!re.test(hay)) return false;
   }
   if (f.group !== 'all' && (h.stay_group || 'hotel') !== f.group) return false;
   if (f.areas.length && !f.areas.includes(h.area)) return false;
@@ -134,6 +190,8 @@ export function hotelMatches(h, f) {
   if (f.ratings.length && !f.ratings.includes(ratingKey(h))) return false;
   if (f.amenities.length && !f.amenities.every((a) => (h.amenities || []).includes(a))) return false;
   if (f.types.length && !f.types.includes(h.property_type || 'Other')) return false;
+  if (f.brands.length && !f.brands.includes(h.brand || '')) return false;
+  if (f.reviews100 && !(Number(h.review_count) >= 100)) return false;
   const maxBeach = (BEACH_OPTIONS.find((o) => o[0] === f.beach) || BEACH_OPTIONS[0])[2];
   if (maxBeach !== Infinity && !(h.beach && h.beach.km <= maxBeach)) return false;
   if (f.locations.length && !f.locations.some((p) => h.nearPlaces.includes(p))) return false;
@@ -230,7 +288,11 @@ function PriceRange({ bounds, f, set, histogram }) {
 }
 
 /** The sidebar. hotels = enriched hotels (all of them, for the counts). */
-export default function LiteApiHotelFilters({ hotels, f, setF, priceBounds, histogram }) {
+// Price per night ranges (₹), shown with how many stays fall in each.
+const PRICE_BANDS = [[0, 2000], [2000, 4000], [4000, 7000], [7000, 12000], [12000, null]];
+const rupee = (n) => `₹${Number(n).toLocaleString('en-IN')}`;
+
+export default function LiteApiHotelFilters({ hotels, f, setF, priceBounds, histogram, nights = 1, onExploreMap, onClear }) {
   const set = (patch) => setF((old) => ({ ...old, ...patch }));
   const toggle = (key, value) => setF((old) => ({
     ...old, [key]: old[key].includes(value) ? old[key].filter((x) => x !== value) : [...old[key], value],
@@ -258,18 +320,81 @@ export default function LiteApiHotelFilters({ hotels, f, setF, priceBounds, hist
   const areaOpts = Object.entries(areaCounts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .map(([a, c]) => ({ value: a, label: a, count: c }));
   const dormCount = count((h) => h.property_type === 'Hostel' || (h.rooms || []).some(isDormRoom));
+  const brandCounts = {};
+  hotels.forEach((h) => { if (h.brand) brandCounts[h.brand] = (brandCounts[h.brand] || 0) + 1; });
+  const brandOpts = Object.entries(brandCounts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([b, c]) => ({ value: b, label: b, count: c }));
+  const hasAmenity = (a) => (h) => (h.amenities || []).includes(a);
   const n = activeFilterCount(f);
 
   return (
     <div className="la-filters">
       <div className="d-flex justify-content-between align-items-center mb-3">
         <div className="fw-bold fs-5 d-flex align-items-center gap-2"><Filter size={18} /> Filter your results</div>
-        {n > 0 && <button type="button" className="btn btn-link p-0 la-f-more" onClick={() => setF(EMPTY_FILTERS)}>Clear all ({n})</button>}
+        {n > 0 && <button type="button" className="btn btn-link p-0 la-f-more" onClick={() => (onClear ? onClear() : setF(EMPTY_FILTERS))}>Clear all ({n})</button>}
       </div>
 
-      <Section title="Search by Property Name">
+      {onExploreMap && (
+        <button type="button" className="wgh-mapcard" onClick={onExploreMap}>
+          <span><MapIcon size={15} /> Explore on map</span>
+        </button>
+      )}
+
+      <Section title="Search for hotel">
         <SearchBox value={f.name} onChange={(v) => set({ name: v })} placeholder="eg. Taj, ITC, Marriott" />
       </Section>
+
+      {(() => {
+        // Popular filters: one click for the most used choices (only those with stays).
+        const n = Math.max(1, nights || 1);
+        const opts = [
+          { key: 'free', label: 'Free cancellation', on: f.cancel.includes('free'), click: () => toggle('cancel', 'free'), count: count((h) => (h.rooms || []).some((r) => r.refundable)) },
+          { key: 'bf', label: 'Breakfast included', on: f.meals.includes('breakfast'), click: () => toggle('meals', 'breakfast'), count: count((h) => (h.rooms || []).some((r) => r.meal === 'breakfast')) },
+          { key: 'exc', label: 'Rated Excellent (9+)', on: f.ratings.includes('excellent'), click: () => toggle('ratings', 'excellent'), count: count((h) => ratingKey(h) === 'excellent') },
+          { key: 'beach', label: 'Within 1 km of a beach', on: f.beach === '1', click: () => set({ beach: f.beach === '1' ? 'any' : '1' }), count: count((h) => h.beach && h.beach.km <= 1) },
+          { key: 'pool', label: 'Swimming pool', on: f.amenities.includes('pool'), click: () => toggle('amenities', 'pool'), count: count((h) => (h.amenities || []).includes('pool')) },
+          { key: 'ci', label: 'Contactless / Express check-in', on: f.amenities.includes('easy_checkin'), click: () => toggle('amenities', 'easy_checkin'), count: count((h) => (h.amenities || []).includes('easy_checkin')) },
+          { key: 'late', label: 'Free cancellation till 1 day before check-in', on: f.cancel.includes('late'), click: () => toggle('cancel', 'late'), count: count((h) => (h.rooms || []).some((r) => r.late_free)) },
+          { key: 'rev', label: '100+ guest reviews', on: f.reviews100, click: () => set({ reviews100: !f.reviews100 }), count: count((h) => Number(h.review_count) >= 100) },
+          { key: 'fpark', label: 'Free parking', on: f.amenities.includes('free_parking'), click: () => toggle('amenities', 'free_parking'), count: count(hasAmenity('free_parking')) },
+          { key: 'family', label: 'Family rooms', on: f.amenities.includes('family'), click: () => toggle('amenities', 'family'), count: count(hasAmenity('family')) },
+          { key: 'pets', label: 'Pets allowed', on: f.amenities.includes('pets'), click: () => toggle('amenities', 'pets'), count: count(hasAmenity('pets')) },
+          { key: 'shuttle', label: 'Airport shuttle', on: f.amenities.includes('airport_shuttle'), click: () => toggle('amenities', 'airport_shuttle'), count: count(hasAmenity('airport_shuttle')) },
+        ].filter((o) => o.count > 0);
+        const bands = PRICE_BANDS.map(([lo, hi]) => ({
+          lo, hi,
+          label: hi == null ? `${rupee(lo)}+` : `${rupee(lo)} – ${rupee(hi)}`,
+          on: f.priceMin === (lo || null) && f.priceMax === hi && !(lo === 0 && hi == null),
+          count: count((h) => { if (!h.min_total) return false; const p = h.min_total / n; return p >= lo && (hi == null || p < hi); }),
+        })).filter((b) => b.count > 0);
+        return (
+          <>
+            {opts.length > 0 && (
+              <Section title="Popular filters">
+                {opts.map((o) => (
+                  <label key={o.key} className="d-flex align-items-start gap-2 la-f-check">
+                    <input type="checkbox" className="form-check-input mt-1 flex-shrink-0" checked={o.on} onChange={o.click} />
+                    <span className="flex-grow-1">{o.label}</span>
+                    <span className="text-muted small">({o.count})</span>
+                  </label>
+                ))}
+              </Section>
+            )}
+            {bands.length > 0 && (
+              <Section title="Price per night">
+                {bands.map((b) => (
+                  <label key={b.label} className="d-flex align-items-start gap-2 la-f-check">
+                    <input type="checkbox" className="form-check-input mt-1 flex-shrink-0" checked={b.on}
+                      onChange={() => set(b.on ? { priceMin: null, priceMax: null } : { priceMin: b.lo || null, priceMax: b.hi })} />
+                    <span className="flex-grow-1">{b.label}</span>
+                    <span className="text-muted small">({b.count})</span>
+                  </label>
+                ))}
+              </Section>
+            )}
+          </>
+        );
+      })()}
 
       <Section title="Star Rating">
         <div className="d-flex gap-2">
@@ -282,7 +407,7 @@ export default function LiteApiHotelFilters({ hotels, f, setF, priceBounds, hist
         </div>
       </Section>
 
-      <Section title="Search by Address">
+      <Section title="Search for locality">
         <SearchBox value={f.address} onChange={(v) => set({ address: v })} placeholder="eg. Candolim, Calangute" icon={<MapPin size={16} />} />
       </Section>
 
@@ -304,7 +429,7 @@ export default function LiteApiHotelFilters({ hotels, f, setF, priceBounds, hist
         <SearchBox value={f.room} onChange={(v) => set({ room: v })} placeholder="eg. Junior suite, Sea view" />
       </Section>
 
-      <Section title="Search By Price Range">
+      <Section title="Your budget (per night)">
         <PriceRange bounds={priceBounds} f={f} set={set} histogram={histogram} />
       </Section>
 
@@ -318,6 +443,7 @@ export default function LiteApiHotelFilters({ hotels, f, setF, priceBounds, hist
       <Section title="Cancellation Policies">
         <CheckList options={[
           { value: 'free', label: 'Free Cancellation', count: count((h) => (h.rooms || []).some((r) => r.refundable)) },
+          { value: 'late', label: 'Free cancellation till 1 day before check-in', count: count((h) => (h.rooms || []).some((r) => r.late_free)) },
           { value: 'nonref', label: 'Non-Refundable', count: count((h) => (h.rooms || []).some((r) => !r.refundable)) },
         ]} selected={f.cancel} onToggle={(v) => toggle('cancel', v)} />
       </Section>
@@ -331,6 +457,11 @@ export default function LiteApiHotelFilters({ hotels, f, setF, priceBounds, hist
             <span className="ms-auto small text-muted">{count((h) => ratingKey(h) === v)}</span>
           </label>
         ))}
+        <label className="d-flex align-items-center gap-2 la-f-check mt-1">
+          <input type="checkbox" className="form-check-input mt-0" checked={f.reviews100} onChange={() => set({ reviews100: !f.reviews100 })} />
+          <span className="flex-grow-1">100+ guest reviews</span>
+          <span className="ms-auto small text-muted">{count((h) => Number(h.review_count) >= 100)}</span>
+        </label>
       </Section>
 
       {amenityKeys.length > 0 && (
@@ -343,6 +474,12 @@ export default function LiteApiHotelFilters({ hotels, f, setF, priceBounds, hist
       {typeOpts.length > 0 && (
         <Section title="Property Types">
           <CheckList options={typeOpts} selected={f.types} onToggle={(v) => toggle('types', v)} limit={6} />
+        </Section>
+      )}
+
+      {brandOpts.length > 0 && (
+        <Section title="Hotel Chains">
+          <CheckList options={brandOpts} selected={f.brands} onToggle={(v) => toggle('brands', v)} limit={6} />
         </Section>
       )}
 

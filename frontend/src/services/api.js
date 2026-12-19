@@ -4910,6 +4910,10 @@ export const hotelbedsCancel = (bookingId, reference) => hotelbedsCall('hotelbed
 export const liteapiStatus = () => hotelbedsCall('liteapi_status');
 export const liteapiSearch = (params) => hotelbedsCall('liteapi_search', params);
 export const liteapiHotel = (params) => hotelbedsCall('liteapi_hotel', params);
+export const liteapiHotelReviews = (hotelId) => hotelbedsCall('liteapi_hotel_reviews', { hotel_id: hotelId });
+export const liteapiHotelPhotoCats = (hotelId) => hotelbedsCall('liteapi_hotel_photo_cats', { hotel_id: hotelId });
+export const liteapiHotelCard = (hotelId) => hotelbedsCall('liteapi_hotel_card', { hotel_id: hotelId });
+export const liteapiHotelFlex = (params) => hotelbedsCall('liteapi_hotel_flex', params);
 export const liteapiPaymentInfo = () => hotelbedsCall('liteapi_payment_info');
 export const liteapiPrebook = (offerId) => hotelbedsCall('liteapi_prebook', { offer_id: offerId });
 export const liteapiBook = (params) => hotelbedsCall('liteapi_book', params);

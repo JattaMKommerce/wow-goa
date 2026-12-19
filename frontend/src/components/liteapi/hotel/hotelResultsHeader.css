@@ -1,0 +1,59 @@
+/* Hotel results page only (/hotels?in=…): a clean white search bar under the header
+   (like the hotel listing in the reference video), in WOW GOA colours. The service icons stay in the
+   header on top. Each field is a light box with a small uppercase label; orange Search button. */
+
+.hero-ht-head { display: none; }
+
+@keyframes wghBandIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+
+@media (min-width: 900px) {
+  .wg-ht-modify.wg-fl-modify .wow-luxury-hero-container.hero-compact {
+    background: #fff; padding: 10px 0 12px; border-bottom: 1px solid #ECE5D8;
+    box-shadow: 0 6px 16px -10px rgba(11, 30, 63, .25);
+    animation: wghBandIn .4s ease both;
+  }
+  .wg-ht-modify.wg-fl-modify .hero-compact .hero-search-glass-card { padding: 0 210px 0 0 !important; background: transparent !important; }
+  .wg-ht-modify.wg-fl-modify .hero-search-fields-grid {
+    gap: 10px; background: transparent; border: 0 !important; box-shadow: none; border-radius: 0;
+    grid-template-columns: 2fr 1fr 1fr 0.75fr 1.2fr;
+  }
+  .wg-ht-modify.wg-fl-modify .search-field-box {
+    min-height: 56px; padding: 7px 12px 6px !important;
+    background: #F8FAFC; border: 1px solid #E2E8F0 !important; border-radius: 10px !important;
+    box-shadow: none; transform: none;
+  }
+  .wg-ht-modify.wg-fl-modify .search-field-box:hover { background: #fff; border-color: #FDBA74 !important; transform: none; box-shadow: none; }
+  .wg-ht-modify.wg-fl-modify .search-field-box:focus-within { background: #fff; border-color: #F97316 !important; box-shadow: 0 0 0 3px rgba(249, 115, 22, .15); }
+  .wg-ht-modify.wg-fl-modify .search-field-label { font-size: 10.5px !important; letter-spacing: .08em; color: #64748B; }
+  .wg-ht-modify.wg-fl-modify .hero-compact .hero-sub-val { display: none; }
+  .wg-ht-modify.wg-fl-modify .hero-compact .hero-search-cta-col {
+    position: absolute; left: auto; right: 0; top: auto; bottom: 0; width: 196px; transform: none;
+  }
+  .wg-ht-modify.wg-fl-modify .hero-compact .hero-search-submit-btn {
+    height: 56px; border-radius: 10px; letter-spacing: .06em; text-transform: uppercase; font-weight: 800;
+    background: linear-gradient(135deg, #F5B82E 0%, #F97316 50%, #EA580C 100%);
+    box-shadow: 0 8px 18px -8px rgba(234, 88, 12, .55);
+  }
+}
+
+@media (min-width: 900px) and (prefers-reduced-motion: reduce) {
+  .wg-ht-modify.wg-fl-modify .wow-luxury-hero-container.hero-compact { animation: none; }
+}
+
+/* Hotel results + hotel pages: the site's "overflow-x: hidden" on html/body turns them into scroll boxes,
+   which stops the header and the hotel page's section tabs from staying at the top while scrolling.
+   "clip" still stops sideways scrolling but keeps sticky parts working (only on these pages). */
+html:has(body.wg-hotel-results), body.wg-hotel-results { overflow-x: clip; }
+
+/* Computers: the hotel search bar stays pinned at the top while scrolling; once scrolled, the top menu
+   slides away so the bar sits at the very top (HotelResultsBar sets body.wg-ht-pinned). */
+@media (min-width: 900px) {
+  .wg-fl-modify.wg-ht-modify { position: sticky; top: var(--wgfh-h, 71px); z-index: 1040; transition: top .25s ease; }
+  body.wg-ht-pinned .wg-fl-modify.wg-ht-modify { top: 0; }
+  body.wg-ht-mode .premium-navbar.wg-flight-nav { transition: transform .25s ease, box-shadow .25s ease; }
+  body.wg-ht-pinned .premium-navbar.wg-flight-nav { transform: translateY(-100%); pointer-events: none; }
+  body.wg-ht-pinned .wg-fl-modify.wg-ht-modify .wow-luxury-hero-container.hero-compact { padding-top: 10px; padding-bottom: 10px; }
+}
+@media (min-width: 900px) and (prefers-reduced-motion: reduce) {
+  .wg-fl-modify.wg-ht-modify, body.wg-ht-mode .premium-navbar.wg-flight-nav { transition: none; }
+}

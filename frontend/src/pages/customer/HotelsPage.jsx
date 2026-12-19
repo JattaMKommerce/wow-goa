@@ -22,6 +22,8 @@ import ImageCarousel from '../../components/common/ImageCarousel';
 import UnifiedGalleryViewer from '../../components/UnifiedGalleryViewer';
 import HotelbedsHotelsSection from '../../components/hotelbeds/HotelbedsHotelsSection';
 import LiteApiHotelsSection from '../../components/liteapi/LiteApiHotelsSection';
+import { readStayId } from '../../components/liteapi/hotel/hotelQuery';
+import '../../components/liteapi/hotel/hotel.css';
 
 // 17 Dec 2026: the Hotelbeds section runs on a test key, so it is hidden. Nuitee is the hotel source.
 const SHOW_HOTELBEDS_TEST = false;
@@ -74,11 +76,15 @@ export default function HotelsPage({
   dropDate,
   hotelAdults,
   hotelArea = '',
+  hotelRooms = 1,
+  hotelKids = [],
+  hotelPets = false,
   hotelPriceRange,
   setHotelPriceRange,
   markups = [],
   appliedFilters = {},
-  setAppliedFilters
+  setAppliedFilters,
+  showResults = true, // false: only the search box above (like MakeMyTrip); the list opens after Search
 }) {
   // Local state for star filters
   const [selectedStars, setSelectedStars] = useState(() => appliedFilters?.hotelStars || []);
@@ -266,7 +272,14 @@ export default function HotelsPage({
       <style>{PROXIMITY_CSS}</style>
 
       {/* ─── 0. NUITEE (LiteAPI) GOA HOTELS WITH LIVE PRICES: the main hotel list (only when backend/.env has LITEAPI_KEY) ─── */}
-      <LiteApiHotelsSection checkin={pickupDate} checkout={dropDate} adults={hotelAdults} area={hotelArea} />
+      {showResults || readStayId() ? (
+        <LiteApiHotelsSection checkin={pickupDate} checkout={dropDate} adults={hotelAdults} area={hotelArea} rooms={hotelRooms} kids={hotelKids} pets={hotelPets} />
+      ) : (
+        <div className="wgh-start">
+          <b>Find your stay in Goa</b>
+          <span>Choose the area, your dates and guests in the search box above, then press <strong>Search Hotels</strong>.</span>
+        </div>
+      )}
 
       {/* Own (approved) hotels: shown only when there is at least one; hidden while the list is empty. */}
       {displayHotels.length > 0 && (<>

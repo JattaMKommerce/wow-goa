@@ -26,6 +26,9 @@ final class LiteApiService
     const GOA_CIRCLES = [[15.55, 73.85, 40000], [15.15, 74.02, 40000]];
     const GOA_BOX = [14.85, 15.82, 73.65, 74.35]; // lat min, lat max, lng min, lng max
     const NOT_GOA_TOWNS = ['karwar', 'joida', 'dodamarg', 'vengurla', 'banda', 'bhedshi', 'maneri', 'sawantwadi', 'amboli', 'belgaum', 'belagavi', 'khanapur'];
+    // The map box is a rectangle, so its top edge takes in a strip of Maharashtra across the Terekhol river
+    // (Redi, Shiroda, Aronda, Madura). Stays there are dropped by these two rules.
+    const NOT_GOA_ADDRESS_WORDS = ['maharashtra', 'sindhudurg', 'vengurla', 'aronda', 'madura', 'sawantwadi', 'dodamarg'];
 
     // ── configuration ──────────────────────────────────────────────────────
 
@@ -63,10 +66,13 @@ final class LiteApiService
     // ── public calls ───────────────────────────────────────────────────────
 
     /** Goa hotels with the cheapest price for the dates (hotels with rooms first, cheapest first). */
-    public static function search(string $checkin, string $checkout, int $adults, bool $includeAll = false): array
+    public static function search(string $checkin, string $checkout, int $adults, bool $includeAll = false, int $rooms = 1, array $children = []): array
     {
         if ($bad = self::validateStay($checkin, $checkout)) return $bad;
-        $adults = max(1, min(6, $adults));
+        $occ = self::occupancies($rooms, $adults, $children);
+        $rooms = count($occ);
+        $adults = array_sum(array_column($occ, 'adults'));
+        $children = array_merge([], ...array_map(function ($o) { return $o['children'] ?? []; }, $occ));
         // The first load of the day builds the full Goa list (about 10 Nuitee calls): allow more than PHP's usual 30 s.
         if (function_exists('set_time_limit')) @set_time_limit(150);
 
@@ -76,7 +82,7 @@ final class LiteApiService
         $totalListed = count($hotels);
 
         // One price search for all of Goa (both circles): only hotels with free rooms come back.
-        $rates = self::goaRates($checkin, $checkout, $adults);
+        $rates = self::goaRates($checkin, $checkout, $occ);
         if (empty($rates['success'])) return $rates;
         if (!$includeAll) {
             $hotels = array_values(array_filter($hotels, function ($h) use ($rates) { return isset($rates['by_hotel'][$h['id']]); }));
@@ -90,7 +96,10 @@ final class LiteApiService
             $h['refundable_available'] = $r ? (bool)array_filter($r['rooms'], function ($x) { return $x['refundable']; }) : false;
             // Short room list for the page filters (meal, cancellation, room name) and "from" price.
             $h['rooms'] = $r ? array_map(function ($x) {
-                return ['name' => $x['name'], 'meal' => self::mealKey($x['board']), 'refundable' => $x['refundable'], 'total' => $x['total'], 'currency' => $x['currency']];
+                return [
+                    'name' => $x['name'], 'meal' => self::mealKey($x['board']), 'refundable' => $x['refundable'], 'total' => $x['total'], 'currency' => $x['currency'],
+                    'free_cancel_until' => $x['free_cancel_until'] ?? '', 'tax_at_hotel' => $x['tax_at_hotel'] ?? 0,
+                ];
             }, $r['rooms']) : [];
         }
         unset($h);
@@ -100,7 +109,7 @@ final class LiteApiService
         });
 
         return self::ok([
-            'checkin' => $checkin, 'checkout' => $checkout, 'adults' => $adults,
+            'checkin' => $checkin, 'checkout' => $checkout, 'adults' => $adults, 'rooms' => $rooms, 'children' => $children,
             'nights' => self::nights($checkin, $checkout),
             'hotels' => $hotels,
             'with_rooms' => count(array_filter($hotels, function ($h) { return $h['min_total'] !== null; })),
@@ -110,7 +119,7 @@ final class LiteApiService
     }
 
     /** One hotel: photos, description, facilities, times, and (with valid dates) its rooms and prices. */
-    public static function hotel(string $hotelId, string $checkin = '', string $checkout = '', int $adults = 2): array
+    public static function hotel(string $hotelId, string $checkin = '', string $checkout = '', int $adults = 2, int $rooms = 1, array $children = []): array
     {
         if (!preg_match('/^[A-Za-z0-9_-]{2,40}$/', $hotelId)) return self::err('Invalid hotel.', 400);
         $cacheFile = self::cachePath('hotel_' . $hotelId);
@@ -124,17 +133,65 @@ final class LiteApiService
         }
 
         $images = [];
-        foreach ((array)($data['hotelImages'] ?? []) as $img) {
-            $u = (string)($img['urlHd'] ?? ($img['url'] ?? ''));
-            if (self::safeUrl($u)) $images[] = ['url' => $u, 'caption' => self::text($img['caption'] ?? '')];
-            if (count($images) >= 24) break;
+        $seen = [];
+        // The hotel's main photo first, then Nuitee's own order. Every photo is kept (a few hotels have 200+).
+        $list = array_values(array_filter((array)($data['hotelImages'] ?? []), 'is_array'));
+        usort($list, function ($x, $y) {
+            $dx = empty($x['defaultImage']) ? 1 : 0;
+            $dy = empty($y['defaultImage']) ? 1 : 0;
+            return $dx <=> $dy ?: ((int)($x['order'] ?? 0) <=> (int)($y['order'] ?? 0));
+        });
+        // Most hotel photos have no caption, but many are the same picture as one of the room photos
+        // (same number in the file name). Those are labelled from the room photo: its class, else "hotel room".
+        $aiCats = self::photoCatsStored($hotelId);
+        $roomPic = [];
+        foreach ((array)($data['rooms'] ?? []) as $rm) {
+            foreach ((array)(is_array($rm) ? ($rm['photos'] ?? []) : []) as $ph) {
+                if (!is_array($ph)) continue;
+                $cls = strtolower(trim(preg_replace('/\s+/', ' ', preg_replace('/[^\p{L}&\' ]+/u', ' ', (string)($ph['imageClass1'] ?? '')))));
+                foreach (['url', 'hd_url', 'failoverPhoto'] as $k) {
+                    if (preg_match_all('/\d{6,}/', (string)($ph[$k] ?? ''), $m)) {
+                        foreach ($m[0] as $num) {
+                            if (!isset($roomPic[$num]) || $roomPic[$num] === 'hotel room') $roomPic[$num] = $cls !== '' && $cls !== 'other' ? $cls : 'hotel room';
+                        }
+                    }
+                }
+            }
+        }
+        foreach ($list as $img) {
+            $u = (string)($img['urlHd'] ?? '') ?: (string)($img['url'] ?? '');
+            if (!self::safeUrl($u) || isset($seen[$u])) continue;
+            $seen[$u] = true;
+            $cap = self::text($img['caption'] ?? '');
+            if ($cap === '' && preg_match('/(\d{6,})\.[a-z]+(?:\?|$)/i', $u, $m) && isset($roomPic[$m[1]])) $cap = $roomPic[$m[1]];
+            $images[] = ['url' => $u, 'caption' => $cap, 'cat' => (string)($aiCats[$u] ?? '')];
+            if (count($images) >= 400) break;   // the details page groups them by caption (room, pool, lobby…)
         }
         $facilities = array_values(array_unique(array_filter(array_map([self::class, 'text'], (array)($data['hotelFacilities'] ?? [])))));
         $times = (array)($data['checkinCheckoutTimes'] ?? []);
         $sent = (array)($data['sentiment_analysis'] ?? []);
 
+        // Review scores per topic (Cleanliness, Service, Location…), out of 10.
+        $categories = [];
+        foreach ((array)($sent['categories'] ?? []) as $c) {
+            if (!is_array($c) || !is_numeric($c['rating'] ?? null)) continue;
+            $categories[] = ['name' => self::text($c['name'] ?? ''), 'rating' => round((float)$c['rating'], 1), 'description' => self::text($c['description'] ?? '')];
+        }
+        $policies = [];
+        foreach ((array)($data['policies'] ?? []) as $pol) {
+            if (!is_array($pol)) continue;
+            $desc = self::plain((string)($pol['description'] ?? ''));
+            if ($desc !== '') $policies[] = ['name' => self::text($pol['name'] ?? ''), 'description' => mb_substr($desc, 0, 600)];
+            if (count($policies) >= 20) break;
+        }
+        $instructions = [];
+        foreach ((array)($times['instructions'] ?? []) as $ins) {
+            $t = self::plain((string)(is_array($ins) ? ($ins['instruction'] ?? '') : $ins));
+            if ($t !== '') $instructions[] = mb_substr($t, 0, 600);
+        }
+
         $hotel = [
-            'id' => (string)$data['id'],
+            'id' => (string)($data['id'] ?? $hotelId),
             'name' => self::text($data['name'] ?? ''),
             'stars' => (int)round((float)($data['starRating'] ?? 0)),
             'rating' => isset($data['rating']) ? (float)$data['rating'] : null,
@@ -147,28 +204,200 @@ final class LiteApiService
             'description' => self::plain((string)($data['hotelDescription'] ?? '')),
             'important_info' => self::plain((string)($data['hotelImportantInformation'] ?? '')),
             'images' => $images,
-            'facilities' => array_slice($facilities, 0, 40),
+            'facilities' => array_slice($facilities, 0, 80),
+            'food_drink' => self::foodDrink($data),
             'checkin_time' => self::text($times['checkin_start'] ?? ''),
             'checkout_time' => self::text($times['checkout'] ?? ''),
             'parking' => self::text($data['parking'] ?? ''),
             'pros' => array_slice(array_map([self::class, 'text'], (array)($sent['pros'] ?? [])), 0, 6),
             'cons' => array_slice(array_map([self::class, 'text'], (array)($sent['cons'] ?? [])), 0, 6),
+            'categories' => array_slice($categories, 0, 8),
+            'checkin_end' => self::text($times['checkin_end'] ?? ''),
+            'checkin_instructions' => array_slice($instructions, 0, 8),
+            'special_instructions' => mb_substr(self::plain((string)($times['special_instructions'] ?? '')), 0, 1500),
+            'policies' => $policies,
+            'child_allowed' => isset($data['childAllowed']) ? (bool)$data['childAllowed'] : null,
+            'pets_allowed' => isset($data['petsAllowed']) ? (bool)$data['petsAllowed'] : null,
+            'hotel_type' => self::text($data['hotelType'] ?? ''),
+            'room_types' => self::roomTypes((array)($data['rooms'] ?? [])),
         ];
 
         $out = ['hotel' => $hotel, 'rooms' => null];
         if ($checkin !== '' || $checkout !== '') {
             if ($bad = self::validateStay($checkin, $checkout)) return $bad;
-            $adults = max(1, min(6, $adults));
+            $occ = self::occupancies($rooms, $adults, $children);
+            $adults = array_sum(array_column($occ, 'adults'));
             // All rooms of this one hotel (the list keeps only the cheapest few per hotel).
-            $rates = self::rates([$hotelId], $checkin, $checkout, $adults);
+            $rates = self::rates([$hotelId], $checkin, $checkout, $occ);
             if (empty($rates['success'])) return $rates;
             $rooms = $rates['by_hotel'][$hotelId]['rooms'] ?? [];
+            // Link each price to its room type (photos, size, beds) by room name. Nuitee's own roomMapping
+            // option drops about half of the price options, so names are matched here instead.
+            foreach ($rooms as &$r) $r['room_type_id'] = self::matchRoomType((string)$r['name'], $hotel['room_types']);
+            unset($r);
             $out['rooms'] = $rooms;
             $out['checkin'] = $checkin;
             $out['checkout'] = $checkout;
             $out['adults'] = $adults;
+            $out['room_count'] = count($occ); // 'rooms' is the price list
+            $out['children'] = array_merge([], ...array_map(function ($o) { return $o['children'] ?? []; }, $occ));
             $out['nights'] = self::nights($checkin, $checkout);
         }
+        return self::ok($out);
+    }
+
+    const MAX_ROOMS = 4;
+    const MAX_ADULTS_PER_ROOM = 6;
+    const MAX_CHILDREN_PER_ROOM = 4;
+
+    /**
+     * Rooms + adults + children's ages -> Nuitee occupancies, one per room. Adults are spread evenly
+     * (at least 1 per room), children go round the rooms. Out-of-range values are brought into range.
+     */
+    public static function occupancies(int $rooms, int $adults, array $childAges): array
+    {
+        $rooms = max(1, min(self::MAX_ROOMS, $rooms));
+        $adults = max($rooms, min($rooms * self::MAX_ADULTS_PER_ROOM, $adults));
+        $ages = [];
+        foreach ($childAges as $a) {
+            if (is_numeric($a) && (int)$a >= 0 && (int)$a <= 17) $ages[] = (int)$a;
+            if (count($ages) >= $rooms * self::MAX_CHILDREN_PER_ROOM) break;
+        }
+        $occ = [];
+        for ($i = 0; $i < $rooms; $i++) $occ[$i] = ['adults' => intdiv($adults, $rooms) + ($i < $adults % $rooms ? 1 : 0)];
+        foreach ($ages as $k => $age) $occ[$k % $rooms]['children'][] = $age;
+        return array_values($occ);
+    }
+
+    /** Room types of one hotel (from /data/hotel rooms[]), with their own photos, size, beds and amenities. */
+    private static function roomTypes(array $rooms): array
+    {
+        $out = [];
+        foreach ($rooms as $rm) {
+            if (!is_array($rm) || empty($rm['id'])) continue;
+            $photos = [];
+            foreach ((array)($rm['photos'] ?? []) as $ph) {
+                if (!is_array($ph)) continue;
+                $u = (string)($ph['hd_url'] ?? '') ?: (string)($ph['url'] ?? '') ?: (string)($ph['failoverPhoto'] ?? '');
+                if (self::safeUrl($u) && !in_array($u, $photos, true)) $photos[] = $u;
+                if (count($photos) >= 100) break;
+            }
+            $beds = [];
+            foreach ((array)($rm['bedTypes'] ?? []) as $b) {
+                if (!is_array($b)) continue;
+                $q = (int)($b['quantity'] ?? 1);
+                $t = self::text($b['bedType'] ?? '');
+                if ($t !== '') $beds[] = ($q > 1 ? $q . ' x ' : '') . $t;
+            }
+            $amen = [];
+            foreach ((array)($rm['roomAmenities'] ?? []) as $a) {
+                $n = self::text(is_array($a) ? ($a['name'] ?? '') : $a);
+                if ($n !== '' && !in_array($n, $amen, true)) $amen[] = $n;
+                if (count($amen) >= 40) break;
+            }
+            $size = is_numeric($rm['roomSizeSquare'] ?? null) && (float)$rm['roomSizeSquare'] > 0
+                ? round((float)$rm['roomSizeSquare']) . ' ' . (strtolower((string)($rm['roomSizeUnit'] ?? 'm2')) === 'm2' ? 'sq.m' : self::text($rm['roomSizeUnit'] ?? ''))
+                : '';
+            $out[] = [
+                'id' => (string)$rm['id'],
+                'name' => self::text($rm['roomName'] ?? 'Room'),
+                'photos' => $photos,
+                'size' => $size,
+                'beds' => $beds,
+                'max_adults' => (int)($rm['maxAdults'] ?? 0),
+                'max_occupancy' => (int)($rm['maxOccupancy'] ?? 0),
+                'amenities' => $amen,
+                'description' => mb_substr(self::plain((string)($rm['description'] ?? '')), 0, 1200),
+            ];
+            if (count($out) >= 60) break;
+        }
+        return $out;
+    }
+
+    private static function roomKey(string $s): string
+    {
+        return trim(preg_replace('/[^a-z0-9]+/', ' ', strtolower($s)));
+    }
+
+    /** Words that carry meaning in a room name (offer text after " - " and filler words dropped). */
+    private static function roomWords(string $name): array
+    {
+        $n = strtolower($name);
+        // Offer text is dropped: "Deluxe Room - 15% off F&B" / "Deluxe Room with 15% Discount…" -> "deluxe room"
+        $n = preg_split('/\s[-\x{2013}\x{2014}]\s|\s(with\s+)?\d+\s*%/u', $n)[0];
+        $n = str_replace(['single beds', '2 single', 'two single', 'twin beds'], ' twin ', $n);
+        $n = preg_replace('/(\d+)\s*sq\.?\s*ft|\d+\s*sqft/', ' ', $n);
+        $words = preg_split('/[^a-z0-9]+/', $n, -1, PREG_SPLIT_NO_EMPTY);
+        $stop = ['room', 'rooms', 'with', 'and', 'the', 'a', 'an', 'of', 'bed', 'beds', 'guest', '1', 'one', 'non', 'smoking', 'only', 'in', 'for'];
+        $out = [];
+        foreach ($words as $w) {
+            if (in_array($w, $stop, true)) continue;
+            if (substr($w, -1) === 's' && strlen($w) > 4) $w = substr($w, 0, -1);   // suites -> suite, views -> view
+            $out[$w] = true;
+        }
+        return array_keys($out);
+    }
+
+    /** The room type whose name best matches a price's room name ('' when none fits well). */
+    private static function matchRoomType(string $rateName, array $types): string
+    {
+        $k = self::roomKey($rateName);
+        if ($k === '' || !$types) return '';
+        foreach ($types as $t) if (self::roomKey($t['name']) === $k) return $t['id'];
+        $rw = self::roomWords($rateName);
+        if (!$rw) return '';
+        // A different view or bed type is never the same room ("City View" is not "Pool View").
+        $views = ['city', 'pool', 'garden', 'sea', 'ocean', 'golf', 'beach', 'river', 'lake', 'mountain', 'hill', 'courtyard', 'lagoon', 'tropical', 'coastal', 'forest', 'jungle'];
+        $beds = function (array $w) {
+            $b = array_values(array_intersect($w, ['king', 'queen', 'twin', 'double', 'single']));
+            if (in_array('double', $b, true)) $b = array_merge($b, ['king', 'queen']);
+            return $b;
+        };
+        $clash = function (array $x, array $y) { return $x && $y && !array_intersect($x, $y); };
+        $best = ''; $bestScore = 0.0;
+        foreach ($types as $t) {
+            $tw = self::roomWords($t['name']);
+            if (!$tw) continue;
+            if ($clash(array_intersect($rw, $views), array_intersect($tw, $views)) || $clash($beds($rw), $beds($tw))) continue;
+            $common = count(array_intersect($rw, $tw));
+            if (!$common) continue;
+            // share of the price's words found in the room type, lightly penalising extra words in the room type
+            $score = $common / count($rw) - 0.05 * (count($tw) - $common);
+            if ($score > $bestScore) { $bestScore = $score; $best = $t['id']; }
+        }
+        return $bestScore >= 0.6 ? $best : '';
+    }
+
+    /**
+     * Guest reviews of one hotel (latest 200), cached for a day. Names are cut to the first name.
+     */
+    public static function reviews(string $hotelId): array
+    {
+        if (!preg_match('/^[A-Za-z0-9_-]{2,40}$/', $hotelId)) return self::err('Invalid hotel.', 400);
+        $cacheFile = self::cachePath('reviews_' . $hotelId);
+        $cached = self::cached($cacheFile, self::LIST_CACHE_SECONDS);
+        if ($cached !== null) return self::ok($cached);
+        $res = self::request('GET', '/data/reviews?' . http_build_query(['hotelId' => $hotelId, 'limit' => 200]), null, self::BASE, 40);
+        if (empty($res['success'])) return $res;
+        $list = [];
+        foreach ((array)($res['json']['data'] ?? []) as $rv) {
+            if (!is_array($rv) || !is_numeric($rv['averageScore'] ?? null)) continue;
+            $name = self::text($rv['name'] ?? '');
+            $name = $name !== '' ? mb_substr((string)preg_split('/\s+/', $name)[0], 0, 24) : 'Guest';
+            $date = (string)($rv['date'] ?? '');
+            $list[] = [
+                'score' => round((float)$rv['averageScore'], 1),
+                'type' => preg_replace('/[^a-z_]/', '', strtolower((string)($rv['type'] ?? ''))),
+                'name' => $name,
+                'country' => strtoupper(substr(preg_replace('/[^a-z]/i', '', (string)($rv['country'] ?? '')), 0, 2)),
+                'date' => preg_match('/^\d{4}-\d{2}-\d{2}/', $date) ? substr($date, 0, 10) : '',
+                'headline' => mb_substr(self::text($rv['headline'] ?? ''), 0, 200),
+                'pros' => mb_substr(self::text($rv['pros'] ?? ''), 0, 1200),
+                'cons' => mb_substr(self::text($rv['cons'] ?? ''), 0, 1200),
+            ];
+        }
+        $out = ['reviews' => $list, 'total' => (int)($res['json']['total'] ?? count($list))];
+        self::store($cacheFile, $out);
         return self::ok($out);
     }
 
@@ -253,7 +482,11 @@ final class LiteApiService
             'room_name' => self::text($rate['name'] ?? 'Room'),
             'board' => self::text($rate['boardName'] ?? ''),
             'max_occupancy' => (int)($rate['maxOccupancy'] ?? 0),
+            'rooms' => max(1, count((array)($d['roomTypes'][0]['rates'] ?? []))),
+            'adults' => (int)array_sum(array_map(function ($x) { return (int)($x['adultCount'] ?? 0); }, (array)($d['roomTypes'][0]['rates'] ?? []))),
+            'children' => (int)array_sum(array_map(function ($x) { return (int)($x['childCount'] ?? 0); }, (array)($d['roomTypes'][0]['rates'] ?? []))),
             'refundable' => strtoupper((string)($cp['refundableTag'] ?? '')) === 'RFN',
+            'tax_at_hotel' => self::taxAtHotel((array)($d['roomTypes'][0]['rates'] ?? [])),
             'cancellation' => self::cancelRows((array)($cp['cancelPolicyInfos'] ?? [])),
             'price_difference_percent' => (int)($d['priceDifferencePercent'] ?? 0),
             'cancellation_changed' => !empty($d['cancellationChanged']),
@@ -283,13 +516,19 @@ final class LiteApiService
             'phone' => self::text($holder['phone'] ?? ''),
         ];
         if ($h['firstName'] === '' || $h['lastName'] === '') return self::err('Please enter the guest\'s first and last name.', 400);
-        $guest = ['occupancyNumber' => 1, 'firstName' => $h['firstName'], 'lastName' => $h['lastName'], 'email' => $h['email']];
         $remark = mb_substr(self::text($remark), 0, 200);
-        if ($remark !== '') $guest['remarks'] = $remark;
+        // Nuitee needs a guest for every room (occupancy) of the offer: the lead guest's name for each.
+        $saved = self::savedPrebook($prebookId) ?: [];
+        $guests = [];
+        for ($i = 1; $i <= max(1, min(4, (int)($saved['rooms'] ?? 1))); $i++) {
+            $g = ['occupancyNumber' => $i, 'firstName' => $h['firstName'], 'lastName' => $h['lastName'], 'email' => $h['email']];
+            if ($i === 1 && $remark !== '') $g['remarks'] = $remark;
+            $guests[] = $g;
+        }
         $body = [
             'prebookId' => $prebookId,
             'holder' => $h,
-            'guests' => [$guest],
+            'guests' => $guests,
             'payment' => ['method' => 'ACC_CREDIT_CARD'],
             'clientReference' => $clientReference,
         ];
@@ -349,6 +588,105 @@ final class LiteApiService
         ]]);
     }
 
+    /** Cancellation fee steps of one rate: [{from, pct}], pct = fee / room price (0-100), null when unknown. */
+    private static function cancelSteps(array $infos, array $rate): array
+    {
+        $tot = $rate['retailRate']['total'][0] ?? null;
+        $base = is_array($tot) && isset($tot['amount']) ? (float)$tot['amount'] : 0.0;
+        $cur = is_array($tot) ? (string)($tot['currency'] ?? '') : '';
+        $out = [];
+        foreach ($infos as $i) {
+            if (!is_array($i) || empty($i['cancelTime'])) continue;
+            $amt = (float)($i['amount'] ?? 0);
+            $type = strtolower((string)($i['type'] ?? 'amount'));
+            if ($type === 'percent') $pct = $amt;
+            elseif ($base > 0 && ($cur === '' || (string)($i['currency'] ?? $cur) === $cur)) $pct = $amt / $base * 100;
+            else $pct = null;
+            $out[] = ['from' => self::text($i['cancelTime']), 'pct' => $pct === null ? null : (int)round(max(0, min(100, $pct)))];
+        }
+        usort($out, function ($a, $b) { return strcmp($a['from'], $b['from']); });
+        return array_slice($out, 0, 6);
+    }
+
+    /**
+     * Cheapest price of one hotel for the same number of nights starting 1-3 days earlier or later
+     * ("Are you flexible with travel dates?"). Uses the same cache as the hotel page prices; the missing
+     * dates are asked from Nuitee at the same time (curl_multi). Prices are Nuitee's, the action adds our margin.
+     */
+    public static function flex(string $hotelId, string $checkin, string $checkout, int $adults = 2, int $rooms = 1, array $children = []): array
+    {
+        if (!preg_match('/^[A-Za-z0-9_-]{2,40}$/', $hotelId)) return self::err('Unknown hotel.', 400);
+        if ($bad = self::validateStay($checkin, $checkout)) return $bad;
+        if (!self::isConfigured()) return self::err('Nuitee hotels are not set up: add LITEAPI_KEY to backend/.env.', 503);
+        $occ = self::occupancies($rooms, $adults, $children);
+        $n = self::nights($checkin, $checkout);
+        $today = date('Y-m-d');
+        // 3 days before and 3 after; days before today are replaced by more days after, so there are always 6 to compare.
+        $before = array_values(array_filter([-3, -2, -1], function ($sh) use ($checkin, $today) {
+            return date('Y-m-d', strtotime($checkin . ' 12:00:00 UTC') + $sh * 86400) >= $today;
+        }));
+        $shifts = array_merge($before, [0], range(1, 6 - count($before)));
+        $days = [];
+        foreach ($shifts as $sh) {
+            $ci = date('Y-m-d', strtotime($checkin . ' 12:00:00 UTC') + $sh * 86400);
+            $co = date('Y-m-d', strtotime($ci . ' 12:00:00 UTC') + $n * 86400);
+            // Same body (and key order) as rates(), so both share one cache file.
+            $body = ['hotelIds' => [$hotelId], 'checkin' => $ci, 'checkout' => $co, 'occupancies' => $occ,
+                'currency' => 'INR', 'guestNationality' => 'IN', 'timeout' => 15];
+            $file = self::cachePath('rates_' . md5(json_encode($body)));
+            $days[] = ['shift' => $sh, 'checkin' => $ci, 'checkout' => $co, 'body' => $body, 'file' => $file, 'json' => self::cached($file, self::RATES_CACHE_SECONDS)];
+        }
+        $todo = array_keys(array_filter($days, function ($d) { return $d['json'] === null; }));
+        if ($todo && function_exists('curl_multi_init')) {
+            $mh = curl_multi_init();
+            $hs = [];
+            foreach ($todo as $k) {
+                $ch = curl_init(self::BASE . '/hotels/rates');
+                $opts = [
+                    CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => self::TIMEOUT, CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_ENCODING => '',
+                    CURLOPT_POST => true, CURLOPT_POSTFIELDS => json_encode($days[$k]['body'], JSON_UNESCAPED_UNICODE),
+                    CURLOPT_HTTPHEADER => ['X-API-Key: ' . self::key(), 'Accept: application/json', 'Content-Type: application/json'],
+                ];
+                if (PHP_OS_FAMILY === 'Windows' && !ini_get('curl.cainfo') && !ini_get('openssl.cafile') && defined('CURLSSLOPT_NATIVE_CA')) {
+                    $opts[CURLOPT_SSL_OPTIONS] = CURLSSLOPT_NATIVE_CA;
+                }
+                curl_setopt_array($ch, $opts);
+                curl_multi_add_handle($mh, $ch);
+                $hs[$k] = $ch;
+            }
+            do {
+                $st = curl_multi_exec($mh, $running);
+                if ($running) curl_multi_select($mh, 1.0);
+            } while ($running && $st === CURLM_OK);
+            foreach ($hs as $k => $ch) {
+                $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                $json = json_decode((string)curl_multi_getcontent($ch), true);
+                curl_multi_remove_handle($mh, $ch);
+                // 200 = prices; Nuitee answers "no availability" with an error code: that date is shown as sold out.
+                if ($code === 200 && is_array($json)) {
+                    $days[$k]['json'] = $json;
+                    self::store($days[$k]['file'], $json);
+                } elseif (is_array($json) && $code >= 400 && $code < 500 && $code !== 401 && $code !== 403 && $code !== 429) {
+                    $days[$k]['json'] = ['data' => []];
+                } else {
+                    error_log('WOWGOA LiteAPI flex: HTTP ' . $code . ' for one date');
+                }
+            }
+            curl_multi_close($mh);
+        }
+        $out = [];
+        foreach ($days as $d) {
+            if ($d['json'] === null) continue; // could not ask: leave the date out rather than guess
+            $by = self::normRates((array)($d['json']['data'] ?? []));
+            $h = $by[$hotelId] ?? null;
+            $out[] = ['checkin' => $d['checkin'], 'checkout' => $d['checkout'], 'selected' => $d['shift'] === 0,
+                'total' => $h ? $h['min_total'] : null, 'currency' => $h ? $h['currency'] : 'INR',
+                // the room that cheapest price is for (rooms are sorted cheapest first)
+                'room' => $h ? (string)($h['rooms'][0]['name'] ?? '') : '', 'board' => $h ? (string)($h['rooms'][0]['board'] ?? '') : ''];
+        }
+        return self::ok(['days' => $out, 'nights' => $n]);
+    }
+
     private static function cancelRows(array $infos): array
     {
         $out = [];
@@ -386,6 +724,8 @@ final class LiteApiService
         'front_desk' => [8], 'spa' => [54, 55], 'beach' => [302, 916, 220], 'airport_shuttle' => [17, 140, 209, 210],
         'family' => [28], 'pets' => [4], 'lift' => [48], 'laundry' => [22], 'garden' => [14], 'security' => [418],
         'kids_meals' => [176], 'bbq' => [72], 'car_hire' => [75], 'non_smoking' => [16, 108],
+        // Nuitee facilities 460 Contactless, 49 Express, 127 Private check-in/check-out
+        'easy_checkin' => [460, 49, 127],
     ];
 
     /** Board name -> meal filter key. */
@@ -408,7 +748,7 @@ final class LiteApiService
      */
     private static function hotelList(): array
     {
-        $cacheFile = self::cachePath('goa_catalog_v2');
+        $cacheFile = self::cachePath('goa_catalog_v4');
         $hotels = self::cached($cacheFile, self::LIST_CACHE_SECONDS);
         if ($hotels !== null) return self::ok(['hotels' => $hotels]);
 
@@ -437,6 +777,7 @@ final class LiteApiService
             if ($lat === null || $lng === null || $lat < $latMin || $lat > $latMax || $lng < $lngMin || $lng > $lngMax) continue;
             $city = self::text($h['city'] ?? '');
             if (in_array(strtolower($city), self::NOT_GOA_TOWNS, true)) continue;
+            if (self::acrossNorthBorder($lat, $lng, self::text($h['address'] ?? ''))) continue;
             $photo = (string)($h['main_photo'] ?? '');
             $thumb = (string)($h['thumbnail'] ?? '');
             $type = self::propertyType($typeNames[(int)($h['hotelTypeId'] ?? 0)] ?? '');
@@ -510,6 +851,18 @@ final class LiteApiService
      * Tidy area name + district. Nuitee spells some towns two ways and files some hotels only as "Goa":
      * those get the nearest town by map position. District: North / South Goa.
      */
+    /** True for a stay just over Goa's northern border in Maharashtra. */
+    private static function acrossNorthBorder(float $lat, float $lng, string $address): bool
+    {
+        if ($lat > 15.733 && $lng < 73.75) return true;   // coast north of the Terekhol river (Redi, Shiroda)
+        if ($lat < 15.73) return false;                   // address words only count near the border: some Goa addresses say "Maharashtra" by mistake
+        $address = strtolower($address);
+        foreach (self::NOT_GOA_ADDRESS_WORDS as $w) {
+            if (preg_match('/\\b' . $w . '\\b/', $address)) return true;
+        }
+        return false;
+    }
+
     private static function goaArea(string $city, float $lat, float $lng): array
     {
         $same = ['madgaon' => 'Margao', 'vasco da gama' => 'Vasco da Gama', 'alto de porvorim' => 'Porvorim', 'ashvem' => 'Ashwem',
@@ -562,7 +915,7 @@ final class LiteApiService
     }
 
     /** Live prices for up to MAX_HOTELS hotels. by_hotel[id] = { min_total, currency, rooms[] } */
-    private static function rates(array $hotelIds, string $checkin, string $checkout, int $adults, bool $cacheOnly = false): array
+    private static function rates(array $hotelIds, string $checkin, string $checkout, array $occ, bool $cacheOnly = false): array
     {
         $hotelIds = array_values(array_slice(array_unique(array_filter($hotelIds, function ($id) {
             return is_string($id) && preg_match('/^[A-Za-z0-9_-]{2,40}$/', $id);
@@ -573,7 +926,7 @@ final class LiteApiService
             'hotelIds' => $hotelIds,
             'checkin' => $checkin,
             'checkout' => $checkout,
-            'occupancies' => [['adults' => $adults]],
+            'occupancies' => $occ,
             'currency' => 'INR',
             'guestNationality' => 'IN',
             'timeout' => 15,
@@ -595,9 +948,9 @@ final class LiteApiService
      * Prices for all of Goa (both circles), the cheapest ROOMS_PER_HOTEL offers per hotel.
      * Only hotels with free rooms come back. Normalised result cached for RATES_CACHE_SECONDS.
      */
-    private static function goaRates(string $checkin, string $checkout, int $adults): array
+    private static function goaRates(string $checkin, string $checkout, array $occ): array
     {
-        $cacheFile = self::cachePath('goarates_' . md5($checkin . '|' . $checkout . '|' . $adults . '|v2'));
+        $cacheFile = self::cachePath('goarates_' . md5($checkin . '|' . $checkout . '|' . json_encode($occ) . '|v4'));
         $by = self::cached($cacheFile, self::RATES_CACHE_SECONDS);
         if ($by !== null) return self::ok(['by_hotel' => $by]);
         $by = [];
@@ -605,7 +958,7 @@ final class LiteApiService
         $lastErr = null;
         foreach (self::GOA_CIRCLES as [$lat, $lng, $radius]) {
             $body = [
-                'checkin' => $checkin, 'checkout' => $checkout, 'occupancies' => [['adults' => $adults]],
+                'checkin' => $checkin, 'checkout' => $checkout, 'occupancies' => $occ,
                 'currency' => 'INR', 'guestNationality' => 'IN', 'timeout' => 20,
                 'latitude' => $lat, 'longitude' => $lng, 'radius' => $radius, 'limit' => 6000,
                 'maxRatesPerHotel' => self::ROOMS_PER_HOTEL,
@@ -621,6 +974,20 @@ final class LiteApiService
     }
 
     /** Nuitee rates data -> [hotelId => { min_total, currency, rooms[] }] */
+    /** Taxes Nuitee marks included:false (not in our price, paid at the hotel), summed over the rooms. */
+    private static function taxAtHotel(array $rates): float
+    {
+        $sum = 0.0;
+        foreach ($rates as $rate) {
+            foreach ((array)($rate['retailRate']['taxesAndFees'] ?? []) as $t) {
+                if (is_array($t) && array_key_exists('included', $t) && $t['included'] === false && is_numeric($t['amount'] ?? null)) {
+                    $sum += max(0, (float)$t['amount']);
+                }
+            }
+        }
+        return round($sum, 2);
+    }
+
     private static function normRates(array $data): array
     {
         $by = [];
@@ -631,7 +998,8 @@ final class LiteApiService
             foreach ((array)($h['roomTypes'] ?? []) as $rt) {
                 $rate = $rt['rates'][0] ?? null;
                 if (!is_array($rate)) continue;
-                $total = $rate['retailRate']['total'][0] ?? ($rt['offerRetailRate'] ?? null);
+                // offerRetailRate = the price for ALL rooms of the search; retailRate is one room only.
+                $total = (is_array($rt['offerRetailRate'] ?? null) && isset($rt['offerRetailRate']['amount'])) ? $rt['offerRetailRate'] : ($rate['retailRate']['total'][0] ?? null);
                 if (!is_array($total) || !isset($total['amount'])) continue;
                 $cp = (array)($rate['cancellationPolicies'] ?? []);
                 $infos = (array)($cp['cancelPolicyInfos'] ?? []);
@@ -643,7 +1011,11 @@ final class LiteApiService
                     'currency' => self::text($total['currency'] ?? 'INR') ?: 'INR',
                     'refundable' => strtoupper((string)($cp['refundableTag'] ?? '')) === 'RFN',
                     'free_cancel_until' => isset($infos[0]['cancelTime']) ? self::text($infos[0]['cancelTime']) : '',
+                    // Each fee step as a share of the price: the fee amounts are Nuitee's own money, the page shows our price.
+                    'cancel_steps' => self::cancelSteps($infos, $rate),
                     'offer_id' => is_string($rt['offerId'] ?? null) ? $rt['offerId'] : '',
+                    // GST etc. NOT in the price: the guest pays it at the hotel (all rooms of the offer)
+                    'tax_at_hotel' => self::taxAtHotel((array)($rt['rates'] ?? [])),
                 ];
             }
             if (!$rooms) continue;
@@ -736,6 +1108,226 @@ final class LiteApiService
     private static function safeUrl(string $u): bool
     {
         return (bool)preg_match('#^https://[A-Za-z0-9.-]+/[^\s"\'<>]*$#', $u);
+    }
+
+    /**
+     * What a results card needs from the hotel's stored data (cached 7 days, no rate call): the first photos
+     * for its slider, how many photos the hotel has (hotel + room photos, as on the hotel page) and what
+     * guests liked (Nuitee's review summary; empty when there is none).
+     */
+    // Nuitee policyAttributes.foodAndDrink. Only "true" is trusted: "false" often just means the hotel did not say.
+    // Restaurant names and breakfast price are passed on only when Nuitee actually fills them.
+    private static function foodDrink(array $data): array
+    {
+        $fd = (array)($data['policyAttributes']['foodAndDrink'] ?? []);
+        $raw = $fd['restaurantNames'] ?? null;
+        $names = [];
+        foreach (is_array($raw) ? $raw : ($raw !== null && $raw !== '' ? preg_split('/\s*[,;|]\s*/', (string)$raw) : []) as $n) {
+            $n = self::text(is_array($n) ? ($n['name'] ?? '') : $n);
+            if ($n !== '' && !in_array($n, $names, true)) $names[] = $n;
+        }
+        $bp = (array)($fd['breakfastPrice'] ?? []);
+        $amt = (isset($bp['amount']) && is_numeric($bp['amount']) && (float)$bp['amount'] > 0) ? (float)$bp['amount'] : null;
+        return [
+            'restaurant' => ($fd['restaurant'] ?? null) === true,
+            'bar' => ($fd['bar'] ?? null) === true,
+            'room_service' => ($fd['roomService'] ?? null) === true,
+            'breakfast_available' => ($fd['breakfastAvailable'] ?? null) === true,
+            'breakfast_included' => ($fd['breakfastIncluded'] ?? null) === true,
+            'breakfast_type' => self::text($fd['breakfastType'] ?? ''),
+            'breakfast_price' => $amt === null ? null : [
+                'amount' => $amt, 'currency' => self::text($bp['currency'] ?? ''), 'period' => self::text($bp['period'] ?? ''),
+            ],
+            'restaurant_names' => array_slice($names, 0, 8),
+        ];
+    }
+
+    public static function card(string $hotelId): array
+    {
+        $r = self::hotel($hotelId);
+        if (empty($r['success'])) return $r;
+        $h = (array)($r['hotel'] ?? []);
+        $images = (array)($h['images'] ?? []);
+        $count = count($images);
+        foreach ((array)($h['room_types'] ?? []) as $t) $count += count((array)($t['photos'] ?? []));
+        return self::ok([
+            'id' => $hotelId,
+            'photos' => array_slice(array_column($images, 'url'), 0, 10),
+            'photo_count' => $count,
+            'liked' => array_slice((array)($h['pros'] ?? []), 0, 3),
+        ]);
+    }
+
+    // ── AI photo categories ───────────────────────────────────────────────────────────────────
+    // Nuitee leaves about half of the hotel photos without a caption. A vision model (Groq, the same
+    // account as Hannah and Luzia) looks at those once per hotel and files each under one category.
+    // Results are kept for 180 days in a folder the web server never serves. A daily cap limits cost.
+    const PHOTO_CAT_KEYS = ['room', 'pool', 'facade', 'spa', 'bathroom', 'views', 'reception', 'common', 'gym', 'dining', 'kitchen', 'kids', 'activities', 'meeting', 'other'];
+    const PHOTO_AI_PER_IMAGE = 3;      // photos in one request (model limit)
+    const PHOTO_AI_PER_CALL = 8;       // requests per page call (24 photos); the page calls again for the rest
+    const PHOTO_AI_DEFAULT_DAILY = 1500;
+    const PHOTO_CAT_SECONDS = 15552000; // 180 days
+
+    private static function photoCatDir(): string
+    {
+        $dir = __DIR__ . '/.photo-cats';
+        if (!is_dir($dir)) @mkdir($dir, 0750, true);
+        if (!is_file($dir . '/.htaccess')) {
+            @file_put_contents($dir . '/.htaccess', "<IfModule mod_authz_core.c>\n  Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n  Deny from all\n</IfModule>\n");
+        }
+        return $dir;
+    }
+
+    private static function photoCatFile(string $hotelId): string
+    {
+        return self::photoCatDir() . '/' . preg_replace('/[^A-Za-z0-9_-]/', '', $hotelId) . '.json';
+    }
+
+    /** url => category key, for the photos already sorted. */
+    private static function photoCatsStored(string $hotelId): array
+    {
+        if (!preg_match('/^[A-Za-z0-9_-]{2,40}$/', $hotelId)) return [];
+        $v = self::cached(self::photoCatFile($hotelId), self::PHOTO_CAT_SECONDS);
+        return is_array($v) ? $v : [];
+    }
+
+    /** Groq key: GROQ_API_KEY from the environment, else hannah-secrets.php outside the web folder (as Hannah). */
+    private static function groqKey(): string
+    {
+        $k = self::env('GROQ_API_KEY');
+        if ($k !== '') return $k;
+        $files = [];
+        $home = (string)(getenv('HOME') ?: '');
+        if ($home === '' && function_exists('posix_getpwuid') && function_exists('posix_geteuid')) {
+            $home = (string)(posix_getpwuid(posix_geteuid())['dir'] ?? '');
+        }
+        if ($home !== '') $files[] = rtrim($home, '/') . '/hannah-secrets.php';
+        $root = rtrim((string)($_SERVER['DOCUMENT_ROOT'] ?? ''), '/');
+        if ($root !== '') $files[] = dirname($root) . '/hannah-secrets.php';
+        foreach ($files as $f) {
+            if (is_file($f)) {
+                $sec = require $f;
+                if (is_array($sec) && !empty($sec['GROQ_API_KEY'])) return trim((string)$sec['GROQ_API_KEY']);
+            }
+        }
+        return '';
+    }
+
+    /** Takes up to $want requests from today's budget; returns how many may be sent. */
+    private static function photoAiBudget(int $want): int
+    {
+        $limit = (int)(self::env('PHOTO_AI_DAILY_LIMIT') ?: self::PHOTO_AI_DEFAULT_DAILY);
+        $fh = @fopen(self::photoCatDir() . '/_budget.json', 'c+');
+        if (!$fh) return 0;
+        flock($fh, LOCK_EX);
+        $b = json_decode((string)stream_get_contents($fh), true);
+        $today = gmdate('Y-m-d');
+        if (!is_array($b) || ($b['day'] ?? '') !== $today) $b = ['day' => $today, 'used' => 0];
+        $give = max(0, min($want, $limit - (int)$b['used']));
+        $b['used'] = (int)$b['used'] + $give;
+        ftruncate($fh, 0); rewind($fh); fwrite($fh, json_encode($b));
+        flock($fh, LOCK_UN); fclose($fh);
+        return $give;
+    }
+
+    /**
+     * Sorts the next uncaptioned photos of one hotel with the vision model and returns every category known
+     * so far: ['cats' => [url => key], 'pending' => photos still to sort, 'ai' => key configured].
+     */
+    public static function photoCats(string $hotelId): array
+    {
+        if (!preg_match('/^[A-Za-z0-9_-]{2,40}$/', $hotelId)) return self::err('Invalid hotel.', 400);
+        $h = self::hotel($hotelId); // no dates: photos and facts only, no rate call
+        if (empty($h['success'])) return $h;
+        $known = self::photoCatsStored($hotelId);
+        $todo = [];
+        foreach ((array)($h['hotel']['images'] ?? []) as $im) {
+            $cap = strtolower((string)($im['caption'] ?? ''));
+            if (in_array($cap, ['', 'other', 'human'], true) && !isset($known[$im['url']])) $todo[] = (string)$im['url'];
+        }
+        $key = self::groqKey();
+        if ($key === '' || !$todo) return self::ok(['cats' => $known, 'pending' => $key === '' ? 0 : count($todo), 'ai' => $key !== '']);
+
+        // one sorter per hotel at a time (two visitors opening the same hotel do not pay twice)
+        $lock = @fopen(self::photoCatFile($hotelId) . '.lock', 'c');
+        if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) return self::ok(['cats' => $known, 'pending' => count($todo), 'ai' => true, 'busy' => true]);
+        $known = self::photoCatsStored($hotelId); // may have grown while waiting
+        $todo = array_values(array_filter($todo, function ($u) use ($known) { return !isset($known[$u]); }));
+
+        $batches = array_chunk(array_slice($todo, 0, self::PHOTO_AI_PER_CALL * self::PHOTO_AI_PER_IMAGE), self::PHOTO_AI_PER_IMAGE);
+        $batches = array_slice($batches, 0, self::photoAiBudget(count($batches)));
+        $done = 0;
+        if ($batches) {
+            $got = self::photoAiRun($batches, $key);
+            foreach ($got as $u => $cat) { $known[$u] = $cat; $done++; }
+            if ($done) self::store(self::photoCatFile($hotelId), $known);
+        }
+        flock($lock, LOCK_UN); fclose($lock);
+        return self::ok(['cats' => $known, 'pending' => max(0, count($todo) - $done), 'ai' => true, 'limited' => !$batches]);
+    }
+
+    /** Sends the batches in parallel; returns url => key for the photos the model answered. */
+    private static function photoAiRun(array $batches, string $key): array
+    {
+        $model = self::env('GROQ_VISION_MODEL') ?: 'qwen/qwen3.8-27b';
+        $sys = 'You sort hotel photos for a travel website. For each photo pick exactly one category key: '
+            . 'room (bedroom, hotel room or suite interior), bathroom, pool (swimming pool), '
+            . 'facade (building exterior, entrance, aerial view of the property), '
+            . 'views (balcony, terrace, garden, sea, beach or scenery), reception (lobby, front desk), '
+            . 'common (lounge, corridor, shared seating area), gym, spa (spa, massage, sauna, jacuzzi), '
+            . 'dining (restaurant, bar, breakfast, food, drinks), kitchen, kids (children\'s play area), '
+            . 'activities (games, sports, entertainment), meeting (conference room, banquet hall), '
+            . 'other (anything else: logos, maps, close-ups of people, documents). '
+            . 'Reply with JSON only, like {"1":"room","2":"pool"}.';
+        $mh = curl_multi_init();
+        $handles = [];
+        foreach ($batches as $i => $urls) {
+            $content = [['type' => 'text', 'text' => 'Photos 1 to ' . count($urls) . ', in order.']];
+            foreach ($urls as $u) $content[] = ['type' => 'image_url', 'image_url' => ['url' => $u]];
+            $payload = [
+                'model' => $model,
+                'messages' => [['role' => 'system', 'content' => $sys], ['role' => 'user', 'content' => $content]],
+                'temperature' => 0,
+                'max_completion_tokens' => 400,
+                'response_format' => ['type' => 'json_object'],
+            ];
+            $ch = curl_init(rtrim(self::env('GROQ_API_BASE') ?: 'https://api.groq.com/openai/v1', '/') . '/chat/completions');
+            curl_setopt_array($ch, [
+                CURLOPT_POST => true,
+                CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_SLASHES),
+                CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $key, 'Content-Type: application/json'],
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_CONNECTTIMEOUT => 5,
+                CURLOPT_TIMEOUT => 40,
+            ]);
+            curl_multi_add_handle($mh, $ch);
+            $handles[$i] = $ch;
+        }
+        do {
+            $st = curl_multi_exec($mh, $running);
+            if ($running) curl_multi_select($mh, 1.0);
+        } while ($running && $st === CURLM_OK);
+
+        $out = [];
+        foreach ($handles as $i => $ch) {
+            $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            $body = (string)curl_multi_getcontent($ch);
+            curl_multi_remove_handle($mh, $ch);
+            curl_close($ch);
+            if ($code !== 200) { error_log('photo AI: HTTP ' . $code . ' ' . substr($body, 0, 200)); continue; }
+            $json = json_decode($body, true);
+            $text = (string)($json['choices'][0]['message']['content'] ?? '');
+            $text = preg_replace('/<think>.*?<\/think>/s', '', $text);
+            if (!preg_match('/\{.*\}/s', $text, $m)) continue;
+            $ans = json_decode($m[0], true);
+            if (!is_array($ans)) continue;
+            foreach ($batches[$i] as $n => $u) {
+                $cat = strtolower(trim((string)($ans[(string)($n + 1)] ?? '')));
+                $out[$u] = in_array($cat, self::PHOTO_CAT_KEYS, true) ? $cat : 'other';
+            }
+        }
+        curl_multi_close($mh);
+        return $out;
     }
 
     private static function cachePath(string $name): string

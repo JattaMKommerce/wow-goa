@@ -1,0 +1,83 @@
+/* Full-screen hotel map (HotelMapExplorer) — WOW GOA colours */
+.wgmx { position: fixed; inset: 0; z-index: 3000; background: rgba(11, 30, 63, .55); padding: 18px; animation: wgmxIn .18s ease; }
+@keyframes wgmxIn { from { opacity: 0; } to { opacity: 1; } }
+.wgmx-box {
+  position: relative; height: 100%; max-width: 1500px; margin: 0 auto; background: #fff; border-radius: 18px; overflow: hidden;
+  display: grid; grid-template-columns: minmax(0, 1fr) 360px; box-shadow: 0 24px 60px rgba(11, 30, 63, .35);
+}
+.wgmx-mapcol { position: relative; min-height: 0; }
+.wgmx-map { position: absolute; inset: 0; background: #EEF2F5; z-index: 0; }
+
+.wgmx-top { position: absolute; top: 14px; left: 14px; right: 14px; z-index: 1001; display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; pointer-events: none; }
+.wgmx-top > * { pointer-events: auto; }
+.wgmx-search { position: relative; flex: 1 1 320px; max-width: 560px; display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 14px;
+  background: #fff; border: 1px solid #E2E8F0; border-radius: 12px; box-shadow: 0 6px 18px rgba(11, 30, 63, .16); color: #64748B; }
+.wgmx-search input { flex: 1; min-width: 0; border: 0; outline: 0; font-size: 14.5px; color: #0B1E3F; background: transparent; }
+.wgmx-search:focus-within { border-color: #F97316; box-shadow: 0 0 0 3px rgba(249, 115, 22, .18), 0 6px 18px rgba(11, 30, 63, .16); }
+.wgmx-x { border: 0; background: none; color: #94A3B8; padding: 4px; display: inline-flex; }
+.wgmx-sug { position: absolute; top: calc(100% + 6px); left: 0; right: 0; margin: 0; padding: 6px; list-style: none; background: #fff;
+  border: 1px solid #E2E8F0; border-radius: 12px; box-shadow: 0 14px 34px rgba(11, 30, 63, .22); max-height: 360px; overflow-y: auto; }
+.wgmx-sug li { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-radius: 8px; cursor: pointer; color: #EA580C; }
+.wgmx-sug li span { display: grid; color: #0B1E3F; font-size: 13.5px; }
+.wgmx-sug li small { color: #64748B; font-size: 11.5px; }
+.wgmx-sug li.on, .wgmx-sug li:hover { background: #FFF4E6; }
+.wgmx-sug.none { padding: 12px 14px; font-size: 13px; color: #64748B; }
+
+.wgmx-btn { height: 46px; display: inline-flex; align-items: center; gap: 7px; padding: 0 16px; border-radius: 12px; border: 1px solid #F5B82E;
+  background: #fff; color: #C2410C; font-weight: 800; font-size: 14px; box-shadow: 0 6px 18px rgba(11, 30, 63, .16); white-space: nowrap; }
+.wgmx-btn:hover, .wgmx-btn.on { background: #FFF4E6; }
+.wgmx-btn:focus-visible { outline: 3px solid #F5B82E; outline-offset: 2px; }
+.wgmx-count { position: absolute; left: 14px; bottom: 14px; z-index: 1000; background: rgba(255, 255, 255, .95); border-radius: 10px; padding: 6px 12px;
+  font-size: 12.5px; font-weight: 700; color: #0B1E3F; box-shadow: 0 4px 12px rgba(11, 30, 63, .15); }
+
+.wgmx-side { position: relative; overflow-y: auto; border-left: 1px solid #EDE6DA; background: #FBF8F3; padding: 64px 16px 24px; }
+.wgmx-side .la-filters { background: transparent; padding: 0; border: 0; box-shadow: none; }
+.wgmx-close { position: absolute; top: 14px; right: 16px; z-index: 1300; width: 40px; height: 40px; border-radius: 50%; border: 1px solid #E2E8F0; background: #fff;
+  color: #0B1E3F; display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(11, 30, 63, .15); }
+.wgmx-close:hover { background: #FFF4E6; color: #C2410C; }
+.wgmx-applied { margin-bottom: 14px; padding: 12px; background: #fff; border: 1px solid #F5E3BE; border-radius: 12px; }
+.wgmx-applied-h { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; color: #0B1E3F; }
+.wgmx-applied-h button { border: 0; background: none; color: #C2410C; font-weight: 800; font-size: 13px; text-decoration: underline; }
+.wgmx-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.wgmx-chips button { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #F5B82E; background: #FFF8EC; color: #9A3412;
+  border-radius: 999px; padding: 4px 10px; font-size: 12.5px; font-weight: 700; }
+.wgmx-chips button:hover { background: #FFEDD5; }
+
+.wgmx-back { border: 0; background: none; color: #C2410C; font-weight: 800; font-size: 13px; display: inline-flex; align-items: center; gap: 5px; padding: 0; margin-bottom: 8px; }
+.wgmx-h { font-size: 18px; font-weight: 800; color: #0B1E3F; margin: 0 0 2px; }
+.wgmx-sub { font-size: 12.5px; color: #64748B; margin: 0 0 12px; }
+.wgmx-areas { display: grid; gap: 10px; }
+.wgmx-area { display: flex; gap: 12px; text-align: left; padding: 10px; border-radius: 14px; border: 1px solid #EDE6DA; background: #fff;
+  box-shadow: 0 2px 8px rgba(11, 30, 63, .06); transition: border-color .15s, transform .15s; }
+.wgmx-area:hover { border-color: #F5B82E; transform: translateY(-1px); }
+.wgmx-area.on { border-color: #F97316; box-shadow: 0 0 0 2px rgba(249, 115, 22, .25); }
+.wgmx-area img, .wgmx-area .ph { width: 92px; height: 92px; border-radius: 10px; object-fit: cover; flex-shrink: 0; background: #FFF4E6; color: #F97316;
+  display: flex; align-items: center; justify-content: center; }
+.wgmx-area .t { display: grid; align-content: start; gap: 2px; min-width: 0; }
+.wgmx-area b { font-size: 15px; color: #0B1E3F; }
+.wgmx-area small { font-size: 11px; color: #94A3B8; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.wgmx-area .d { font-size: 12.5px; color: #475569; line-height: 1.35; }
+.wgmx-area .m { font-size: 12px; color: #0B1E3F; margin-top: 2px; }
+.wgmx-area .m strong { color: #C2410C; }
+
+.wgmx-only-phone { display: none !important; }
+
+@media (max-width: 900px) {
+  .wgmx { padding: 0; }
+  .wgmx-box { border-radius: 0; grid-template-columns: 1fr; }
+  .wgmx-only-phone { display: inline-flex !important; }
+  .wgmx-btn { height: 40px; padding: 0 12px; font-size: 13px; }
+  .wgmx-search { flex-basis: 100%; max-width: none; height: 44px; }
+  .wgmx-side { position: absolute; left: 0; right: 0; bottom: 0; height: 72%; z-index: 1100; border-left: 0; border-top: 1px solid #EDE6DA;
+    border-radius: 18px 18px 0 0; box-shadow: 0 -12px 30px rgba(11, 30, 63, .25); transform: translateY(105%); transition: transform .22s ease; }
+  .wgmx-side.open { transform: none; }
+  .wgmx-hide { border: 0; background: #0B1E3F; color: #fff; border-radius: 999px; padding: 6px 14px; font-size: 12.5px; font-weight: 800; margin-bottom: 10px; }
+  .wgmx-top { right: 62px; }
+  .wgmx-close { top: 14px; right: 12px; }
+  .wgmx-side { padding-top: 16px; }
+  .wgmx-count { bottom: 10px; left: 10px; font-size: 11.5px; }
+}
+@media (prefers-reduced-motion: reduce) { .wgmx, .wgmx-side, .wgmx-area { animation: none; transition: none; } }
+
+/* The chat helper sits over the filter panel: hidden while the map is open */
+body.wgmx-open .sophia-floating-trigger, body.wgmx-open .ai-floating-trigger, body.wgmx-open .luzia-chooser { display: none !important; }

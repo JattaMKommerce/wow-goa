@@ -78,3 +78,7 @@ archive_scratch/*.sql
 # Temporary browser profiles from local testing (may hold cookies / logins): never in git.
 .tmp_chrome_verify/
 .tmp_chrome*/
+
+# AI photo categories per hotel (made by backend/LiteApiService.php; never in git)
+.photo-cats/
+**/.photo-cats/

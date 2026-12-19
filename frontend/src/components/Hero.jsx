@@ -11,7 +11,10 @@ import { useIntroDone } from '../utils/introGate';
 import { GOA_DESTINATIONS, TYPEWRITER_WORDS } from '../data/goaDestinations';
 import { GOA_BEACHES } from '../data/goaPlaces';
 import { toQuery as flightResultsQuery } from './liteapi/flight/flightQuery';
+import { hotelResultsQuery } from './liteapi/hotel/hotelQuery';
+import HotelGuestsPicker from './liteapi/hotel/HotelGuestsPicker';
 import FlightDateField from './liteapi/flight/FlightDateField';
+import HotelStayDates from './liteapi/hotel/HotelStayDates';
 import RecentFlightSearches from './liteapi/flight/RecentFlightSearches';
 
 // Suggestions for the hotel "where to stay" box: towns + beaches.
@@ -357,6 +360,10 @@ export default function Hero({
   setHotelRooms,
   hotelArea = '',
   setHotelArea,
+  hotelKids = [],
+  setHotelKids,
+  hotelPets = false,
+  setHotelPets,
   handleSearchSubmit,
   setSearchTriggered,
   searchQuery = '',
@@ -396,7 +403,6 @@ export default function Hero({
     const b = Date.parse(`${localCheckOut}T00:00:00`);
     return a && b && b > a ? Math.round((b - a) / 86400000) : 0;
   })();
-  const nightsBadge = tripNights ? `${tripNights} Night${tripNights === 1 ? '' : 's'}` : '';
   // Flights tab
   const [flFrom, setFlFrom] = useState(FLIGHT_DEFAULT_FROM);
   const [flTo, setFlTo] = useState(FLIGHT_DEFAULT_TO);
@@ -481,6 +487,10 @@ export default function Hero({
   const flShowDuration = !flMulti && flTripDays >= 0;
   const fixEnd = () => { if (!localCheckOut || localCheckOut < endMin) setLocalCheckOut(endMin); };
   const [localGuests, setLocalGuests] = useState(hotelAdults || 2);
+  // Hotels: rooms, children's ages and pets (set in the Rooms & Guests popup, used on Search)
+  const [localRooms, setLocalRooms] = useState(hotelRooms || 1);
+  const [localKids, setLocalKids] = useState(hotelKids || []);
+  const [localPets, setLocalPets] = useState(Boolean(hotelPets));
   // Hotels: own "where to stay" box. It is never filled in automatically (the rotating banner
   // used to overwrite it); empty = all of Goa.
   const [hotelWhere, setHotelWhere] = useState(hotelArea || '');
@@ -496,6 +506,14 @@ export default function Hero({
     return [...zones, ...areas].slice(0, 8);
   })();
   const pickWhere = (v) => { setHotelWhere(v); setWhereOpen(false); setWhereIdx(-1); };
+  // Back / Forward between hotel results addresses changes the search: show it in the fields too.
+  useEffect(() => { if (pickupDate) setLocalCheckIn((v) => (v === pickupDate ? v : pickupDate)); }, [pickupDate]);
+  useEffect(() => { if (dropDate) setLocalCheckOut((v) => (v === dropDate ? v : dropDate)); }, [dropDate]);
+  useEffect(() => { if (hotelAdults) setLocalGuests((v) => (v === hotelAdults ? v : hotelAdults)); }, [hotelAdults]);
+  useEffect(() => { if (hotelRooms) setLocalRooms(hotelRooms); }, [hotelRooms]);
+  useEffect(() => { setLocalKids(hotelKids || []); }, [hotelKids]);
+  useEffect(() => { setLocalPets(Boolean(hotelPets)); }, [hotelPets]);
+  useEffect(() => { setHotelWhere((v) => (hotelAreaFromInput(v) === (hotelArea || '') ? v : (hotelArea || ''))); }, [hotelArea]);
   const [guestsOpen, setGuestsOpen] = useState(false);
   const guestsRef = useRef(null);
   useEffect(() => {
@@ -504,7 +522,6 @@ export default function Hero({
     document.addEventListener('mousedown', close);
     return () => document.removeEventListener('mousedown', close);
   }, [guestsOpen]);
-  const HOTEL_MAX_ADULTS = 6;
   const [transferPickup, setTransferPickup] = useState(pickupLoc || 'Manohar Intl Airport, Mopa (GOX)');
   const [transferDropoff, setTransferDropoff] = useState(dropLoc || 'Candolim & Calangute Beach');
   const [activityType, setActivityType] = useState('Scuba Diving & Grand Island Cruise');
@@ -700,13 +717,17 @@ export default function Hero({
       const area = hotelAreaFromInput(hotelWhere);
       if (setHotelArea) setHotelArea(area);
       if (setHotelAdults) setHotelAdults(localGuests);
-      if (setHotelRooms) setHotelRooms(1);
+      if (setHotelRooms) setHotelRooms(localRooms);
+      if (setHotelKids) setHotelKids(localKids);
+      if (setHotelPets) setHotelPets(localPets);
       if (setPickupDate && checkIn) setPickupDate(checkIn);
       if (setDropDate && checkOut) setDropDate(checkOut);
       if (setSearchTriggered) setSearchTriggered(true);
       if (onNavigateTab) onNavigateTab('hotels');
       if (handleSearchSubmit) handleSearchSubmit('hotels');
-      goResults();
+      window.dispatchEvent(new CustomEvent('wowgoa:hotel-search', { detail: { area, checkin: checkIn, checkout: checkOut, adults: localGuests, rooms: localRooms, children: localKids, pets: localPets } }));
+      // Own results address (like flights): refresh, share and Back show the same results.
+      goResults(`/hotels?${hotelResultsQuery({ area, checkin: checkIn, checkout: checkOut, adults: localGuests, rooms: localRooms, children: localKids, pets: localPets })}`);
       return;
     }
 
@@ -1233,6 +1254,9 @@ export default function Hero({
           }
           .hero-search-fields-grid.sd-fields {
             grid-template-columns: 2fr 1.3fr 1.3fr 0.9fr;
+          }
+          .hero-search-fields-grid.ht-fields {
+            grid-template-columns: 1.8fr 1.2fr 1.2fr 0.85fr 1.3fr;
           }
         }
         .hero-duration-box { cursor: default; }
@@ -2192,7 +2216,7 @@ export default function Hero({
                 onClick={() => {
                   setSearchTab('hotels');
                   if (onNavigateTab) onNavigateTab('hotels');
-                  scrollToResultsSection();
+                  // Hotels: only the search box shows here; the results page opens after "Search Hotels".
                 }}
               >
                 <Hotel size={14} />
@@ -2276,6 +2300,10 @@ export default function Hero({
             ) : (
               !pageTab && HERO_TAGLINES[searchTab] && <div className="hero-tagline">{HERO_TAGLINES[searchTab]}</div>
             )}
+            {/* Hotel results page: a small heading over the search bar (styled in hotelResultsHeader.css) */}
+            {compact && searchTab === 'hotels' && (
+              <div className="hero-ht-head"><b>Find your stay in Goa</b><span>Live room prices · 10% WOW GOA cashback on every booking</span></div>
+            )}
 
             {/* Dynamic Search Fields based on Selected Tab */}
             {pageTab ? (
@@ -2288,7 +2316,7 @@ export default function Hero({
                 </button>
               </div>
             ) : (
-            <form onSubmit={handleSearchClick} className={`hero-search-fields-grid${searchTab === 'packages' ? ' three-fields' : ''}${searchTab === 'selfdrive' ? ' sd-fields' : ''}${searchTab === 'flights' ? (flMulti ? ' four-fields' : flShowDuration ? ' six-fields' : ' five-fields') : ''}`}>
+            <form onSubmit={handleSearchClick} className={`hero-search-fields-grid${searchTab === 'packages' ? ' three-fields' : ''}${searchTab === 'selfdrive' ? ' sd-fields' : ''}${searchTab === 'hotels' ? ' ht-fields' : ''}${searchTab === 'flights' ? (flMulti ? ' four-fields' : flShowDuration ? ' six-fields' : ' five-fields') : ''}`}>
               
               {/* TAB: FLIGHTS (Nuitee) */}
               {searchTab === 'flights' && (
@@ -2583,11 +2611,19 @@ export default function Hero({
                     )}
                   </div>
 
-                  <HeroDateField label="Check-in" value={localCheckIn} min={todayStr}
-                    onChange={(e) => changeStart(e.target.value)} onBlur={fixStart} />
+                  <HotelStayDates checkin={startOk(localCheckIn)} checkout={localCheckOut} min={todayStr}
+                    onChange={(a, b) => { setLocalCheckIn(a); setLocalCheckOut(b); }} />
 
-                  <HeroDateField label="Check-out" value={localCheckOut} min={endMin} badge={nightsBadge}
-                    onChange={(e) => setLocalCheckOut(e.target.value)} onBlur={fixEnd} />
+                  {/* Nights in their own column (like Self Drive's Duration), not a badge inside Check-out */}
+                  <div className="search-field-box hero-duration-box">
+                    <div className="search-field-content">
+                      <span className="search-field-label">Nights</span>
+                      <div className="hero-big-val">
+                        {tripNights ? (<><b>{tripNights}</b> {tripNights === 1 ? 'Night' : 'Nights'}</>) : '--'}
+                      </div>
+                      <div className="hero-sub-val">Total stay</div>
+                    </div>
+                  </div>
 
                   <div className="search-field-box" ref={guestsRef} style={{ cursor: 'pointer' }}
                     onClick={() => setGuestsOpen(true)}>
@@ -2596,27 +2632,19 @@ export default function Hero({
                       <span className="search-field-label">Guests &amp; Rooms <ChevronDown size={13} className="hero-label-chev" /></span>
                       <button type="button" className="hero-mix-val" style={{ cursor: 'pointer' }}
                         aria-expanded={guestsOpen} onClick={(e) => { e.stopPropagation(); setGuestsOpen((x) => !x); }}>
-                        <b>1</b> Room <b>{localGuests}</b> Adult{localGuests === 1 ? '' : 's'}
+                        <b>{localRooms}</b> Room{localRooms === 1 ? '' : 's'} <b>{localGuests}</b> Adult{localGuests === 1 ? '' : 's'}
                       </button>
-                      <div className="hero-sub-val">Prices are for 1 room</div>
+                      <div className="hero-sub-val">
+                        {localKids.length ? `${localKids.length} Child${localKids.length === 1 ? '' : 'ren'}` : `Prices are for ${localRooms} room${localRooms === 1 ? '' : 's'}`}
+                        {localPets ? ' · With pets' : ''}
+                      </div>
                     </div>
                     {guestsOpen && (
-                      <div ref={revealPop} className="hero-guests-pop" onClick={(e) => e.stopPropagation()}>
-                        <div className="d-flex align-items-center justify-content-between gap-3">
-                          <div>
-                            <div className="fw-semibold">Adults</div>
-                            <div style={{ fontSize: 11, opacity: 0.65 }}>Age 12+ · up to {HOTEL_MAX_ADULTS} in 1 room</div>
-                          </div>
-                          <div className="d-flex align-items-center gap-2">
-                            <button type="button" className="hero-guests-btn" aria-label="Fewer adults" disabled={localGuests <= 1}
-                              onClick={() => setLocalGuests((n) => Math.max(1, n - 1))}><Minus size={14} /></button>
-                            <span className="fw-bold" style={{ minWidth: 18, textAlign: 'center' }}>{localGuests}</span>
-                            <button type="button" className="hero-guests-btn" aria-label="More adults" disabled={localGuests >= HOTEL_MAX_ADULTS}
-                              onClick={() => setLocalGuests((n) => Math.min(HOTEL_MAX_ADULTS, n + 1))}><Plus size={14} /></button>
-                          </div>
-                        </div>
-                        <div className="mt-2" style={{ fontSize: 11, opacity: 0.65 }}>Prices are for 1 room.</div>
-                        <button type="button" className="hero-guests-done" onClick={() => setGuestsOpen(false)}>Done</button>
+                      <div ref={revealPop} className="hero-guests-pop wghg-hero">
+                        <HotelGuestsPicker
+                          value={{ rooms: localRooms, adults: localGuests, children: localKids, pets: localPets }}
+                          onApply={(v) => { setLocalRooms(v.rooms); setLocalGuests(v.adults); setLocalKids(v.children); setLocalPets(v.pets); setGuestsOpen(false); }}
+                        />
                       </div>
                     )}
                   </div>

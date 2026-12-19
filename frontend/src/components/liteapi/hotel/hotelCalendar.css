@@ -1,0 +1,12 @@
+/* Hotel stay calendar (HotelStayDates.jsx): flight calendar look + stay range, long weekends, holidays */
+.wght-date.on { box-shadow: inset 0 -3px 0 #F97316; }
+.wght-cal .wgcal-day { height: 42px; }
+.wght-cal .wgcal-day.range { background: #FFEDD5; }
+.wght-cal .wgcal-day.lw:not(.sel):not(.off) { background: #FEF3C7; }
+.wght-cal .wgcal-day.lw.range:not(.sel) { background: #FDE68A; }
+.wght-cal .wgcal-day.hol b { text-decoration: underline; text-decoration-color: #D97706; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.wght-cal .wgcal-day.sel.hol b { text-decoration-color: #fff; }
+.wght-foot { align-items: flex-start; }
+.wght-foot .lws { flex: 1; min-width: 0; }
+.wght-foot .lw-key { display: inline-block; width: 12px; height: 12px; border-radius: 3px; background: #FEF3C7; border: 1px solid #FCD34D; vertical-align: -2px; margin-right: 2px; }
+.wght-foot .nights { flex-shrink: 0; color: #C2410C; font-size: 13px; }
