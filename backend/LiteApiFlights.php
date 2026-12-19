@@ -218,7 +218,9 @@ final class LiteApiFlights
         }
         $body = [
             'offerId' => $offerId,
-            'usePaymentSdk' => false,
+            // Nuitee requires true on our account ("false" needs payment bypass enabled by their support);
+            // the payment method (ACC_CREDIT_CARD = WOW GOA's card on file) is then chosen at the book step.
+            'usePaymentSdk' => true,
             'contact' => [
                 'firstName' => $contact['first_name'], 'lastName' => $contact['last_name'], 'email' => $contact['email'],
                 'phoneCountryCode' => '91', 'phoneNumber' => $contact['phone'],
@@ -231,7 +233,8 @@ final class LiteApiFlights
         $prebookId = (string)($pd['prebookId'] ?? '');
         if (!preg_match('/^[A-Za-z0-9_-]{3,80}$/', $prebookId)) return self::err('Could not hold this fare. Please search again.', 502);
         $types = array_map('strtoupper', (array)($pd['paymentTypes'] ?? []));
-        if ($types && !in_array('ACC_CREDIT_CARD', $types, true)) {
+        // Real bookings are charged to WOW GOA's card on file; demo / dummy bookings are never sent to Nuitee.
+        if ($types && !in_array('ACC_CREDIT_CARD', $types, true) && !LiteApiService::isDummy()) {
             return self::err('This fare cannot be booked online right now. Please contact WOW GOA.', 409);
         }
 
