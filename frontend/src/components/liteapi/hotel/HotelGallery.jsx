@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, BedDouble, ChevronLeft, ChevronRight, Images, Ruler, Users, X } from 'lucide-react';
+import { ArrowLeft, BedDouble, ChevronLeft, ChevronRight, Eye, Images, Ruler, Users, X } from 'lucide-react';
 import { useScrollLock } from '../../../utils/scrollLock';
 import Thumb from './Thumb';
 
@@ -125,6 +125,7 @@ export default function HotelGallery({ title, groups, roomTypes = [], facilities
     key: `rt-${t.id}`, label: t.name, photos: t.photos,
     facts: [
       t.size ? { t: t.size, icon: <Ruler size={14} /> } : null,
+      t.view ? { t: t.view, icon: <Eye size={14} /> } : null,
       t.beds && t.beds.length ? { t: t.beds.join(', '), icon: <BedDouble size={14} /> } : null,
       (t.max_adults || t.max_occupancy) ? { t: `Max ${t.max_adults || t.max_occupancy} adults`, icon: <Users size={14} /> } : null,
     ].filter(Boolean),

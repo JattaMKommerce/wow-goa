@@ -2,18 +2,18 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2, Sparkles, ThumbsDown, ThumbsUp } from 'lucide-react';
 import * as api from '../../../services/api';
 
-// Nuitee traveller types -> tab names.
-const TYPE_LABEL = {
-  couple: 'Couple',
-  solo_traveller: 'Solo',
-  business_traveller: 'Business',
-  family_with_children: 'Family',
-  family_with_young_children: 'Family',
-  family_with_older_children: 'Family',
-  group_of_friends: 'Group',
-  extended_group: 'Group',
+// Nuitee traveller types -> tab names. Review sources spell them many ways
+// ("couple", "couples", "youngcouple", "family_with_children", "familywithyoungchildren", "friendsgetaway",
+// "extended_group", "solotraveller", "reviewcategorybusinesstravellers"…), so we match by word.
+const typeOf = (t) => {
+  const s = String(t || '').toLowerCase();
+  if (s.includes('business')) return 'Business';
+  if (s.includes('solo') || s === 'self') return 'Solo';
+  if (s.includes('famil')) return 'Family';
+  if (s.includes('couple') || s.includes('partner')) return 'Couple';
+  if (s.includes('group') || s.includes('friend')) return 'Group';
+  return 'Other';
 };
-const typeOf = (t) => TYPE_LABEL[t] || 'Other';
 const TAB_ORDER = ['Couple', 'Family', 'Solo', 'Group', 'Business', 'Other'];
 const BANDS = [['Excellent', 9], ['Very Good', 7], ['Average', 5], ['Poor', 3], ['Bad', 0]];
 export const rateWord = (r) => (r >= 9 ? 'Exceptional' : r >= 8 ? 'Excellent' : r >= 7 ? 'Very Good' : r >= 6 ? 'Good' : 'Rated');

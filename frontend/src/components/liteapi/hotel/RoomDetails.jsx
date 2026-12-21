@@ -57,7 +57,7 @@ export default function RoomDetails({ room, hotelName, onClose, onSelect }) {
   const [i, setI] = useState(0);
   const [big, setBig] = useState(false);
   const groups = useMemo(() => groupAmenities(room.amenities), [room.amenities]);
-  const view = roomView(room.name);
+  const view = room.view || roomView(room.name);
   const adults = room.max_adults || room.max_occupancy;
   const n = photos.length;
   const go = (d) => setI((x) => (x + d + n) % n);

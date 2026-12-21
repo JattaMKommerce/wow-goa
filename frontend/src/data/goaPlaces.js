@@ -52,6 +52,30 @@ export const GOA_ATTRACTIONS = {
   },
 };
 
+// Airports, railway stations and bus stands (approximate points), for the hotel page "Transport" tab.
+export const GOA_TRANSPORT = [
+  ['Manohar International Airport, Mopa (GOX)', 15.7375, 73.8630, 'airport'],
+  ['Goa International Airport, Dabolim (GOI)', 15.3808, 73.8314, 'airport'],
+  ['Thivim Railway Station', 15.6155, 73.8760, 'train'],
+  ['Karmali Railway Station (Old Goa)', 15.4990, 73.9240, 'train'],
+  ['Madgaon Railway Station (Margao)', 15.2670, 73.9720, 'train'],
+  ['Vasco da Gama Railway Station', 15.3975, 73.8140, 'train'],
+  ['Canacona Railway Station', 15.0120, 74.0460, 'train'],
+  ['Panaji Kadamba Bus Stand', 15.4950, 73.8370, 'bus'],
+  ['Mapusa Bus Stand', 15.5925, 73.8110, 'bus'],
+  ['Margao Kadamba Bus Stand', 15.2860, 73.9610, 'bus'],
+].map(([name, lat, lng, kind]) => ({ name, lat, lng, kind }));
+
+// Beaches, forts, churches and markets in one list (no repeats), for the hotel page "Key Landmarks" tab.
+export const GOA_LANDMARKS = (() => {
+  const seen = new Set();
+  const out = [];
+  [['beach', GOA_BEACHES], ['history', GOA_ATTRACTIONS.history.places], ['market', GOA_ATTRACTIONS.markets.places]].forEach(([kind, list]) => {
+    list.forEach((p) => { if (!seen.has(p.name)) { seen.add(p.name); out.push({ ...p, kind }); } });
+  });
+  return out;
+})();
+
 /** Straight-line distance in km between two points. */
 export function distanceKm(lat1, lng1, lat2, lng2) {
   const r = (x) => (x * Math.PI) / 180;

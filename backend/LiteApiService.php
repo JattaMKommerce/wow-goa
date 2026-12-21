@@ -216,6 +216,7 @@ final class LiteApiService
             'checkin_instructions' => array_slice($instructions, 0, 8),
             'special_instructions' => mb_substr(self::plain((string)($times['special_instructions'] ?? '')), 0, 1500),
             'policies' => $policies,
+            'rule_groups' => self::ruleGroups((array)($data['policyAttributes'] ?? [])),
             'child_allowed' => isset($data['childAllowed']) ? (bool)$data['childAllowed'] : null,
             'pets_allowed' => isset($data['petsAllowed']) ? (bool)$data['petsAllowed'] : null,
             'hotel_type' => self::text($data['hotelType'] ?? ''),
@@ -298,11 +299,13 @@ final class LiteApiService
             $size = is_numeric($rm['roomSizeSquare'] ?? null) && (float)$rm['roomSizeSquare'] > 0
                 ? round((float)$rm['roomSizeSquare']) . ' ' . (strtolower((string)($rm['roomSizeUnit'] ?? 'm2')) === 'm2' ? 'sq.m' : self::text($rm['roomSizeUnit'] ?? ''))
                 : '';
+            $name = self::text($rm['roomName'] ?? 'Room');
             $out[] = [
                 'id' => (string)$rm['id'],
-                'name' => self::text($rm['roomName'] ?? 'Room'),
+                'name' => $name,
                 'photos' => $photos,
                 'size' => $size,
+                'view' => self::roomView((array)($rm['views'] ?? []), $name),
                 'beds' => $beds,
                 'max_adults' => (int)($rm['maxAdults'] ?? 0),
                 'max_occupancy' => (int)($rm['maxOccupancy'] ?? 0),
@@ -312,6 +315,124 @@ final class LiteApiService
             if (count($out) >= 60) break;
         }
         return $out;
+    }
+
+    /**
+     * Nuitee policyAttributes -> rule groups for the "Property Rules" chips: Must Read, Children, Pets,
+     * Payment & Deposit, Wi-Fi & Parking. Only things the hotel said "yes" to (or wrote out) are used:
+     * a "false" from Nuitee often only means the hotel did not answer. Empty groups are left out.
+     */
+    private static function ruleGroups(array $pa): array
+    {
+        $yes = function ($v) { return $v === true; };
+        $amt = function ($a, $cur, $per = '') {
+            if (!is_numeric($a) || (float)$a <= 0) return '';
+            $cur = self::text($cur);
+            return trim(($cur === 'INR' || $cur === '' ? '₹' : $cur . ' ') . rtrim(rtrim(number_format((float)$a, 2, '.', ''), '0'), '.') . ($per ? ' ' . str_replace('_', ' ', strtolower(self::text($per))) : ''));
+        };
+        $day = function ($s) { $t = strtotime((string)$s); return $t ? date('j M Y', $t) : ''; };
+        $g = ['must' => [], 'children' => [], 'pets' => [], 'payment' => [], 'wifi_parking' => []];
+
+        // Must read
+        $age = $pa['minimumCheckInAge'] ?? null;
+        if (is_numeric($age) && (int)$age > 0) $g['must'][] = 'The main guest must be at least ' . (int)$age . ' years old to check in.';
+        foreach ((array)($pa['houseRules'] ?? []) as $r) {
+            $t = self::text($r);
+            if ($t !== '' && !preg_match('/\b(pets?|children|kids)\b/i', $t)) $g['must'][] = ucfirst($t);    // pets/children go to their own chips
+            if ($t !== '' && preg_match('/\bpets?\b/i', $t)) $g['pets'][] = ucfirst($t);
+            if ($t !== '' && preg_match('/\b(children|kids)\b/i', $t)) $g['children'][] = ucfirst($t);
+        }
+        if ($yes($pa['facilities']['nonSmokingProperty'] ?? null)) $g['must'][] = 'This is a non-smoking property.';
+        foreach ((array)($pa['facilityClosures'] ?? []) as $c) {
+            if (!is_array($c)) continue;
+            $until = (string)($c['until'] ?? '');
+            if ($until !== '' && strtotime($until) && strtotime($until) < strtotime('today')) continue;   // already open again
+            $f = mb_substr(self::text($c['facility'] ?? ''), 0, 220);
+            if ($f === '') continue;
+            $when = trim($day($c['from'] ?? '') . ($until !== '' ? ' – ' . $day($until) : ''), ' –');
+            $g['must'][] = 'Closed for a time: ' . ucfirst($f) . ($when ? " ($when)" : '') . '.';
+        }
+        if ($yes($pa['renovation']['underway'] ?? null)) {
+            $n = self::text($pa['renovation']['notes'] ?? '');
+            $g['must'][] = 'Renovation work is going on at the property' . ($n !== '' ? ': ' . mb_substr($n, 0, 220) : '.');
+        }
+        $rf = $amt($pa['resortFee']['amount'] ?? null, $pa['resortFee']['currency'] ?? '', $pa['resortFee']['period'] ?? '');
+        if ($rf !== '') $g['must'][] = "Resort fee paid at the hotel: $rf.";
+
+        // Children
+        $ch = (array)($pa['children'] ?? []);
+        if ($yes($ch['allowed'] ?? null) && !$g['children']) $g['children'][] = 'Children are welcome.';
+        if ($yes($ch['infantsAllowed'] ?? null)) $g['children'][] = 'Infants are welcome.';
+        if ($yes($ch['cribAvailable'] ?? null)) {
+            $fee = $amt($ch['cribFee'] ?? null, 'INR');
+            $max = is_numeric($ch['cribAgeMax'] ?? null) ? ' (for children up to ' . (int)$ch['cribAgeMax'] . ' years)' : '';
+            $g['children'][] = 'Cots / cribs are available' . $max . ($fee ? ", $fee" : '') . '.';
+        }
+
+        // Pets
+        $pe = (array)($pa['pets'] ?? []);
+        $terms = self::text($pe['terms'] ?? '');
+        if ($terms !== '') $g['pets'] = [ucfirst($terms)];   // the hotel's own words replace the short "No pets" house rule
+        elseif ($terms === '' && $yes($pe['allowed'] ?? null) && !$g['pets']) $g['pets'][] = 'Pets are allowed.';
+        $pf = $amt($pe['feeAmount'] ?? null, $pe['feeCurrency'] ?? '', $pe['feeBasis'] ?? '');
+        if ($pf !== '') $g['pets'][] = "Pet fee: $pf.";
+        if (is_numeric($pe['weightLimitLb'] ?? null)) $g['pets'][] = 'Pet weight limit: ' . round((float)$pe['weightLimitLb'] * 0.4536) . ' kg.';
+
+        // Payment & deposit
+        $pay = (array)($pa['payment'] ?? []);
+        if ($yes($pay['cardsAccepted'] ?? null)) $g['payment'][] = 'Cards are accepted at the hotel.';
+        if ($yes($pay['cashAccepted'] ?? null)) $g['payment'][] = 'Cash is accepted at the hotel.';
+        $dep = (array)($pa['deposit'] ?? []);
+        if ($yes($dep['required'] ?? null)) {
+            $da = $amt($dep['amount'] ?? null, $dep['currency'] ?? '', $dep['basis'] ?? '');
+            $how = is_string($dep['method'] ?? null) ? self::text($dep['method']) : '';
+            $g['payment'][] = 'A security deposit is taken at check-in' . ($da ? " ($da)" : '') . ($how !== '' ? ", by $how" : '') . '.';
+        }
+
+        // Wi-Fi & parking
+        $w = (array)($pa['wifi'] ?? []);
+        if ($yes($w['inRoom'] ?? null)) {
+            $wf = $amt($w['feeAmount'] ?? null, 'INR', $w['feePeriod'] ?? '');
+            $g['wifi_parking'][] = $yes($w['free'] ?? null) ? 'Free Wi-Fi in rooms.' : 'Wi-Fi in rooms' . ($wf ? " ($wf)" : '') . '.';
+        }
+        if ($yes($w['freeInPublicAreas'] ?? null)) $g['wifi_parking'][] = 'Free Wi-Fi in public areas.';
+        $p = (array)($pa['parking'] ?? []);
+        if ($yes($p['selfParking'] ?? null)) {
+            $pfee = $amt($p['feeAmount'] ?? null, 'INR', $p['feePeriod'] ?? '');
+            $g['wifi_parking'][] = ($yes($p['free'] ?? null) ? 'Free parking' : 'Parking' . ($pfee ? " ($pfee)" : '')) . ' at the property.';
+        }
+        if ($yes($p['valet'] ?? null)) $g['wifi_parking'][] = 'Valet parking available.';
+        if ($yes($p['evCharger'] ?? null)) $g['wifi_parking'][] = 'Electric car charging available.';
+        if ($yes($p['reservationRequired'] ?? null)) $g['wifi_parking'][] = 'Parking must be booked in advance.';
+
+        $labels = ['must' => 'Must Read Rules', 'children' => 'Children', 'pets' => 'Pets', 'payment' => 'Payment & Deposit', 'wifi_parking' => 'Wi-Fi & Parking'];
+        $out = [];
+        foreach ($g as $k => $items) {
+            $items = array_values(array_unique($items));
+            if ($items) $out[] = ['key' => $k, 'label' => $labels[$k], 'items' => array_slice($items, 0, 12)];
+        }
+        return $out;
+    }
+
+    /**
+     * A room's view ("Lake View", "Sea View"…): Nuitee's views[] first (about 6 in 10 rooms have it),
+     * else read from the room name ("Deluxe Lake Facing Room" -> "Lake View"). Two views are joined: "Sea View, Pool View".
+     */
+    private static function roomView(array $views, string $name): string
+    {
+        $out = [];
+        foreach ($views as $v) {
+            $t = self::text(is_array($v) ? ($v['view'] ?? '') : $v);
+            if ($t === '' || preg_match('/^no\b|without/i', $t)) continue;
+            $t = ucwords(strtolower($t));
+            if (!in_array($t, $out, true)) $out[] = $t;
+            if (count($out) >= 2) break;
+        }
+        if ($out) return implode(', ', $out);
+        if (preg_match('/\b(sea|ocean|beach|pool|garden|city|river|lake|mountain|hill|lagoon|courtyard|park|golf|forest|backwater|bay)[\s-]*(?:facing|view|side|front)\b/i', $name, $m)) {
+            return ucfirst(strtolower($m[1])) . ' View';
+        }
+        return '';
     }
 
     private static function roomKey(string $s): string
@@ -748,7 +869,7 @@ final class LiteApiService
      */
     private static function hotelList(): array
     {
-        $cacheFile = self::cachePath('goa_catalog_v4');
+        $cacheFile = self::cachePath('goa_catalog_v5');   // v5: lake_view tag
         $hotels = self::cached($cacheFile, self::LIST_CACHE_SECONDS);
         if ($hotels !== null) return self::ok(['hotels' => $hotels]);
 
@@ -783,6 +904,8 @@ final class LiteApiService
             $type = self::propertyType($typeNames[(int)($h['hotelTypeId'] ?? 0)] ?? '');
             [$area, $district] = self::goaArea($city, $lat, $lng);
             $chain = self::text($h['chain'] ?? '');
+            $amenities = self::amenityKeys((array)($h['facilityIds'] ?? []));
+            if (self::isLakeStay(self::text($h['name'] ?? ''), (string)($h['hotelDescription'] ?? ''))) $amenities[] = 'lake_view';
             $hotels[] = [
                 'id' => (string)$h['id'],
                 'name' => self::text($h['name'] ?? ''),
@@ -799,7 +922,7 @@ final class LiteApiService
                 'area' => $area,
                 'district' => $district,
                 'chain' => strcasecmp($chain, 'Not Available') === 0 ? '' : $chain,
-                'amenities' => self::amenityKeys((array)($h['facilityIds'] ?? [])),
+                'amenities' => $amenities,
             ];
         }
         if (!$hotels) return self::err('No Goa hotels found.', 502);
@@ -807,6 +930,20 @@ final class LiteApiService
         usort($hotels, function ($a, $b) { return $b['review_count'] <=> $a['review_count']; });
         self::store($cacheFile, $hotels);
         return self::ok(['hotels' => $hotels]);
+    }
+
+    /**
+     * Is this stay by a lake? Nuitee has no "lake view" facility, so we read the name ("Om Lake Resort",
+     * "Lakeview Resort") and, when the list sends it, the description ("overlooking the lake", "lake-facing rooms").
+     * "Near Arambol Sweet Water Lake" does not count: near is not facing.
+     */
+    private static function isLakeStay(string $name, string $description): bool
+    {
+        if (preg_match('/\blake/i', $name)) return true;
+        $d = self::plain($description);
+        if ($d === '') return false;
+        return (bool)(preg_match('/\blake[\s-]*(?:view|facing|front|side)/i', $d)
+            || preg_match('/\b(?:overlook(?:s|ing)?|facing|fronting|beside|by|on the (?:banks?|shores?) of)\s+(?:the|a)\s+(?:[A-Z][\w\']*\s+){0,3}[Ll]ake\b/', $d));
     }
 
     /** Nuitee hotelTypeId -> name (cached 7 days). */

@@ -16,6 +16,7 @@ export const AMENITY_LABELS = {
   family: 'Family Rooms', pets: 'Pets Allowed', lift: 'Lift / Elevator', laundry: 'Laundry', garden: 'Garden',
   security: '24-Hour Security', kids_meals: 'Kids Meals', bbq: 'BBQ Facilities', car_hire: 'Car Hire',
   non_smoking: 'Non-Smoking Rooms', easy_checkin: 'Contactless / Express Check-in',
+  lake_view: 'Lake View',
 };
 export const MEAL_LABELS = {
   room_only: 'Room Only', breakfast: 'Breakfast', half_board: 'Half Board', full_board: 'Full Board',
@@ -352,6 +353,7 @@ export default function LiteApiHotelFilters({ hotels, f, setF, priceBounds, hist
           { key: 'bf', label: 'Breakfast included', on: f.meals.includes('breakfast'), click: () => toggle('meals', 'breakfast'), count: count((h) => (h.rooms || []).some((r) => r.meal === 'breakfast')) },
           { key: 'exc', label: 'Rated Excellent (9+)', on: f.ratings.includes('excellent'), click: () => toggle('ratings', 'excellent'), count: count((h) => ratingKey(h) === 'excellent') },
           { key: 'beach', label: 'Within 1 km of a beach', on: f.beach === '1', click: () => set({ beach: f.beach === '1' ? 'any' : '1' }), count: count((h) => h.beach && h.beach.km <= 1) },
+          { key: 'lake', label: 'Lake view', on: f.amenities.includes('lake_view'), click: () => toggle('amenities', 'lake_view'), count: count(hasAmenity('lake_view')) },
           { key: 'pool', label: 'Swimming pool', on: f.amenities.includes('pool'), click: () => toggle('amenities', 'pool'), count: count((h) => (h.amenities || []).includes('pool')) },
           { key: 'ci', label: 'Contactless / Express check-in', on: f.amenities.includes('easy_checkin'), click: () => toggle('amenities', 'easy_checkin'), count: count((h) => (h.amenities || []).includes('easy_checkin')) },
           { key: 'late', label: 'Free cancellation till 1 day before check-in', on: f.cancel.includes('late'), click: () => toggle('cancel', 'late'), count: count((h) => (h.rooms || []).some((r) => r.late_free)) },

@@ -27,7 +27,7 @@ const GROUP_SHORT = { hotel: 'Hotels', villa: 'Villas & Apts' };
 const SORT_TABS = [['price', 'Price'], ['popular', 'Popularity'], ['rating', 'Top Rated'], ['value', 'Best Value'], ['beach', 'Nearest Beach']];
 // The map (and its library) loads only when someone opens it.
 const HotelMapExplorer = lazy(() => import('./hotel/HotelMapExplorer'));
-const CARD_AMENITIES = ['pool', 'free_wifi', 'restaurant', 'bar', 'spa', 'beach', 'airport_shuttle'];
+const CARD_AMENITIES = ['lake_view', 'pool', 'free_wifi', 'restaurant', 'bar', 'spa', 'beach', 'airport_shuttle'];
 // Guest rating (out of 10) in words, for the rating box on each card.
 const rateWord = (r) => (r >= 9 ? 'Exceptional' : r >= 8 ? 'Excellent' : r >= 7 ? 'Very good' : r >= 6 ? 'Good' : 'Rated');
 

@@ -1,12 +1,12 @@
-import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, Baby, BedDouble, Check, ChevronDown, ChevronRight, Clock, Coffee, ExternalLink, Gift, Images, Loader2,
-  MapPin, PawPrint, Ruler, Star, Umbrella, Users, Utensils, Wine,
+  ArrowLeft, BedDouble, Check, ChevronDown, ChevronRight, Coffee, Eye, Gift, Images, Loader2,
+  MapPin, Ruler, Star, Users, Utensils, Wine,
 } from 'lucide-react';
 import * as api from '../../../services/api';
 import { money, nightsBetween, shortDate } from '../../hotelbeds/hotelbedsUi';
 import { enrichHotel } from '../LiteApiHotelFilters';
-import { formatDistance } from '../../../data/goaPlaces';
+import { distanceKm, formatDistance } from '../../../data/goaPlaces';
 import HotelGallery, { groupHotelPhotos } from './HotelGallery';
 import RoomDetails from './RoomDetails';
 import AmenitiesModal, { groupFacilities } from './HotelAmenities';
@@ -15,6 +15,9 @@ import RatePolicy from './RatePolicy';
 import FlexDates from './FlexDates';
 import { WishHeart } from './Wishlist';
 import HotelReviews, { rateWord } from './HotelReviews';
+import HotelLocation from './HotelLocation';
+import HotelRules from './HotelRules';
+import SimilarCompare from './SimilarCompare';
 import HotelBookingReview from './HotelBookingReview';
 import HotelGuestsPicker from './HotelGuestsPicker';
 import { guestsText } from './hotelQuery';
@@ -22,7 +25,6 @@ import { taxAtHotelText } from './hotelTax';
 import './hotelDetails.css';
 import Thumb from './Thumb';
 
-const HotelSpotMap = lazy(() => import('./HotelSpotMap'));
 const CASHBACK_PCT = 10;
 const TABS = [['overview', 'Overview'], ['rooms', 'Rooms'], ['location', 'Location'], ['rules', 'Property Rules'], ['reviews', 'User Reviews'], ['similar', 'Similar Properties']];
 const ymd = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -211,14 +213,21 @@ export default function HotelDetailsPage({
     const price = me && me.min_total ? me.min_total : best ? best.rate.total : 0;
     const area = me ? me.area : '';
     const group = me ? me.stay_group : '';
+    const lat = Number(d.latitude);
+    const lng = Number(d.longitude);
     return (similarPool || []).filter((h) => h.id !== d.id && h.min_total && h.photo)
-      .map((h) => ({
-        h,
-        s: (area && h.area === area ? 2 : 0) + (group && h.stay_group === group ? 1 : 0)
-          + (price && Math.abs(h.min_total - price) / price < 0.4 ? 1 : 0) + (Number(h.rating) >= 8 ? 0.5 : 0),
-      }))
+      .map((h) => {
+        const km = lat && lng && Number(h.latitude) && Number(h.longitude) ? distanceKm(lat, lng, Number(h.latitude), Number(h.longitude)) : null;
+        return {
+          h,
+          km,
+          s: (area && h.area === area ? 2 : 0) + (group && h.stay_group === group ? 1 : 0)
+            + (km != null ? (km <= 3 ? 2 : km <= 6 ? 1 : 0) : 0)
+            + (price && Math.abs(h.min_total - price) / price < 0.4 ? 1 : 0) + (Number(h.rating) >= 8 ? 0.5 : 0),
+        };
+      })
       .sort((a, b) => b.s - a.s || Math.abs(a.h.min_total - price) - Math.abs(b.h.min_total - price))
-      .slice(0, 8).map((x) => x.h);
+      .slice(0, 10);
   }, [d, similarPool, best]);
 
   const goTo = (k) => {
@@ -253,6 +262,24 @@ export default function HotelDetailsPage({
 
   const heroPhotos = allPhotos.length ? allPhotos : preview && preview.photo ? [preview.photo] : [];
   const name = (d && d.name) || (preview && preview.name) || 'Hotel';
+
+  // This stay as the first column of "Similar Properties". (A hook: must stay above the early return below.)
+  const meCol = useMemo(() => {
+    if (!d) return null;
+    const me = (similarPool || []).find((h) => h.id === d.id);
+    const total = best ? best.rate.total : me && me.min_total ? me.min_total : 0;
+    return {
+      id: d.id, name, photo: heroPhotos[0] || (me && me.photo) || '', stars: Number(d.stars) || 0,
+      rating: Number(d.rating) || 0, reviews: Number(d.review_count) || 0,
+      night: total ? Math.round(total / nights) : 0,
+      tax: best ? taxAtHotelText(best.rate.tax_at_hotel, best.rate.total, nights, '') : '',
+      type: (me && me.property_type) || d.hotel_type || '',
+      dist: geo && geo.beach ? `${formatDistance(geo.beach.km).replace(/^about /, '')} from ${geo.beach.name}` : '',
+      refund: rates.some((r) => r.refundable),
+      breakfast: rates.some((r) => isBreakfast(r.board)),
+      area: (me && me.area) || (preview && preview.area) || d.city || '',
+    };
+  }, [d, similarPool, best, rates, nights, geo, preview, name, heroPhotos[0]]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // (Hooks must stay above the early return below.) Opened from a card's "N Photos" button: show the photo page as soon as the hotel is loaded.
   const photosOpened = useRef(false);
@@ -512,6 +539,7 @@ export default function HotelDetailsPage({
                     {t && (
                       <ul className="facts">
                         {t.size && <li><Ruler size={14} /> {t.size}</li>}
+                        {t.view && <li><Eye size={14} /> {t.view}</li>}
                         {t.beds.length > 0 && <li><BedDouble size={14} /> {t.beds.join(', ')}</li>}
                         {(t.max_adults || t.max_occupancy) ? <li><Users size={14} /> Max {t.max_adults || t.max_occupancy} adults</li> : null}
                       </ul>
@@ -572,51 +600,13 @@ export default function HotelDetailsPage({
           {/* 5. Location */}
           <section id="wghd-location" className="wghd-sec">
             <h2>Location</h2>
-            <div className="wghd-loc">
-              {Number(d.latitude) && Number(d.longitude) ? (
-                <Suspense fallback={<div className="wghd-map d-flex align-items-center justify-content-center text-muted small">Loading map…</div>}>
-                  <HotelSpotMap lat={Number(d.latitude)} lng={Number(d.longitude)} name={name} />
-                </Suspense>
-              ) : <div className="wghd-map d-flex align-items-center justify-content-center text-muted small">Map location not available.</div>}
-              <div className="wghd-loc-info">
-                {(d.address || d.city) && <p><MapPin size={15} /> {[d.address, d.city, d.zip].filter(Boolean).join(', ')}</p>}
-                {geo && geo.beach && <p><Umbrella size={15} /> {formatDistance(geo.beach.km)} from {geo.beach.name}</p>}
-                {geo && geo.nearPlaces && geo.nearPlaces.length > 0 && (
-                  <>
-                    <h4>Close by</h4>
-                    <ul>{geo.nearPlaces.slice(0, 8).map((p) => <li key={p}>{p}</li>)}</ul>
-                  </>
-                )}
-                {Number(d.latitude) && Number(d.longitude) ? (
-                  <a className="wghd-link" href={`https://www.google.com/maps/search/?api=1&query=${Number(d.latitude)},${Number(d.longitude)}`} target="_blank" rel="noopener noreferrer">
-                    Open in Google Maps <ExternalLink size={13} />
-                  </a>
-                ) : null}
-              </div>
-            </div>
+            <HotelLocation hotel={{ ...d, name }} geo={geo} nearbyPool={similarPool} nights={nights} onOpenHotel={onOpenHotel} />
           </section>
 
           {/* 6. Property rules */}
           <section id="wghd-rules" className="wghd-sec">
             <h2>Property Rules</h2>
-            <div className="wghd-rules-top">
-              {d.checkin_time && <div><Clock size={16} /><span>Check-in</span><b>{d.checkin_time}{d.checkin_end ? ` – ${d.checkin_end}` : ''}</b></div>}
-              {d.checkout_time && <div><Clock size={16} /><span>Check-out</span><b>by {d.checkout_time}</b></div>}
-              {d.child_allowed !== null && d.child_allowed !== undefined && <div><Baby size={16} /><span>Children</span><b>{d.child_allowed ? 'Allowed' : 'Not allowed'}</b></div>}
-              {d.pets_allowed !== null && d.pets_allowed !== undefined && <div><PawPrint size={16} /><span>Pets</span><b>{d.pets_allowed ? 'Allowed' : 'Not allowed'}</b></div>}
-            </div>
-            {(d.policies || []).length > 0 && (
-              <ul className="wghd-info">{d.policies.map((p, i) => <li key={i}>{p.name ? <b>{p.name}: </b> : null}{p.description}</li>)}</ul>
-            )}
-            {(d.checkin_instructions || []).length > 0 && (
-              <>
-                <h3>Check-in instructions</h3>
-                <ul className="wghd-info">{d.checkin_instructions.map((x, i) => <li key={i}>{x}</li>)}</ul>
-              </>
-            )}
-            {d.special_instructions && <><h3>Special instructions</h3><p className="wghd-pre">{d.special_instructions}</p></>}
-            {d.important_info && <><h3>Important information</h3><p className="wghd-pre">{d.important_info}</p></>}
-            {!d.checkin_time && !(d.policies || []).length && !d.important_info && <p className="text-muted small">The hotel has not shared its rules. Please ask WOW GOA before booking.</p>}
+            <HotelRules hotel={d} />
           </section>
 
           {/* 7. Reviews */}
@@ -629,19 +619,7 @@ export default function HotelDetailsPage({
           {similar.length > 0 && (
             <section id="wghd-similar" className="wghd-sec">
               <h2>Similar Properties</h2>
-              <div className="wghd-sim">
-                {similar.map((h) => (
-                  <button key={h.id} type="button" className="wghd-sim-card" onClick={() => onOpenHotel(h)}>
-                    <span className="img"><Thumb src={h.photo} w={480} alt="" loading="lazy" onFail={(e) => { e.currentTarget.style.display = 'none'; }} />
-                      {Number(h.rating) > 0 && <em>{Number(h.rating).toFixed(1)}</em>}</span>
-                    <span className="body">
-                      <b>{h.name}</b>
-                      <small>{h.area || ''}{h.stars > 0 ? ` · ${'★'.repeat(Math.min(5, h.stars))}` : ''}</small>
-                      <span className="p">{money(Math.round(h.min_total / nights), 'INR')} <small>per night</small></span>
-                    </span>
-                  </button>
-                ))}
-              </div>
+              <SimilarCompare current={meCol} list={similar} nights={nights} onOpen={onOpenHotel} onSelectHere={() => goTo('rooms')} />
             </section>
           )}
         </>
