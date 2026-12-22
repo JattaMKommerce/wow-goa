@@ -1,5 +1,4 @@
 // frontend/src/utils/siteLanguage.js
-import { useSyncExternalStore } from 'react';
 // Whole-site machine translation (Google Translate website element) with our own picker.
 // English visitors load nothing extra; the script loads only after someone picks another language.
 
@@ -302,36 +301,14 @@ function writeCookie(value) {
   });
 }
 
-/** Switch the whole site to this language (reloads the page). The assistant follows it again. */
+/** Switch the whole site to this language (reloads the page); the voice assistant uses it too. */
 export function setSiteLanguage(code) {
   if (!code || code === getSiteLanguage()) return;
-  try { localStorage.removeItem(VOICE_KEY); } catch (e) { /* blocked */ }
+  try { localStorage.removeItem('wg_voice_lang'); } catch (e) { /* old setting, no longer used */ }
   writeCookie(null);
   if (code !== 'en') writeCookie(`/en/${code}`);
   location.reload();
 }
-
-// The voice assistant's language: the site language, unless the customer picked another one
-// in the Smart Search box (no page reload; only the assistant changes).
-const VOICE_KEY = 'wg_voice_lang';
-const voiceSubs = new Set();
-const known = (c) => LANGS.some(([x]) => x === c);
-
-export function getVoiceLanguage() {
-  try { const v = localStorage.getItem(VOICE_KEY); if (v && known(v)) return v; } catch (e) { /* blocked */ }
-  return getSiteLanguage();
-}
-
-export function setVoiceLanguage(code) {
-  try {
-    if (!code || code === getSiteLanguage()) localStorage.removeItem(VOICE_KEY);
-    else if (known(code)) localStorage.setItem(VOICE_KEY, code);
-  } catch (e) { /* blocked */ }
-  voiceSubs.forEach((f) => f());
-}
-
-export const useVoiceLanguage = () => useSyncExternalStore(
-  (f) => { voiceSubs.add(f); return () => voiceSubs.delete(f); }, getVoiceLanguage, () => 'en');
 
 // Google Translate swaps text nodes under React; without this React can crash with
 // "Failed to execute 'removeChild' on 'Node'". Known fix (facebook/react#11538).

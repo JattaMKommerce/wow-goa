@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { ChevronDown, Loader2, Mic, MicOff, PhoneOff, Sparkles, Square, Volume2, VolumeX, X } from 'lucide-react';
 import * as api from '../../../services/api';
 import { canRecord, sendVoiceCmd, voiceCtx } from './voiceBus';
-import { LANGS, getVoiceLanguage } from '../../../utils/siteLanguage';
+import { LANGS, getSiteLanguage } from '../../../utils/siteLanguage';
 
 const SPEAK_KEY = 'wg_voice_speak';
 const VOICE_LANG = 'en-IN';  // English voice (site in English, and the pages' own notes)
@@ -48,9 +48,9 @@ const TTS_CODE = { iw: 'he', jw: 'jv', gom: 'kok', 'mni-Mtei': 'mni', pt: 'pt-BR
 // Most browsers have no voice for these: a Hindi voice reads Devanagari well enough.
 const TTS_FALLBACK = { kok: 'hi', mr: 'hi', ne: 'hi', sa: 'hi', mai: 'hi', bho: 'hi', doi: 'hi', awa: 'hi' };
 
-/** The assistant's language (site language, or the one picked in the Smart Search box): { code, name }, or null for English. */
+/** The website's language (globe button at the top or in the Smart Search box): { code, name }, or null for English. */
 function replyLang() {
-  const code = getVoiceLanguage();
+  const code = getSiteLanguage();
   if (!code || code === 'en') return null;
   return { code, name: NAMES[code] || code };
 }

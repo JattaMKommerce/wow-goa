@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Globe, Search, X } from 'lucide-react';
-import { LANGS, SUGGESTED, getSiteLanguage, nativeName, setSiteLanguage, setVoiceLanguage, shortCode, useVoiceLanguage } from '../../utils/siteLanguage';
+import { LANGS, SUGGESTED, getSiteLanguage, nativeName, setSiteLanguage, shortCode } from '../../utils/siteLanguage';
 import { DISPLAY_CURRENCIES, setDisplayCurrency, useDisplayCurrency } from '../../utils/displayCurrency';
 import './langCurrency.css';
 
@@ -77,36 +77,21 @@ function LanguageModal({ onClose, current, onPick, title = 'Choose your language
   );
 }
 
-export function SiteLanguageButton() {
+/**
+ * Website language button. variant 'box' = the one inside the Smart Search box (same job: the whole site
+ * changes language, and the voice assistant listens and answers in it).
+ */
+export function SiteLanguageButton({ variant = 'bar' }) {
   const [open, setOpen] = useState(false);
   const code = getSiteLanguage();
+  const box = variant === 'box';
   return (
     <>
-      <button type="button" className="wglc-pill notranslate" translate="no" onClick={() => setOpen(true)}
-        aria-label={`Language: ${byCode[code] || 'English'}. Change language`} title="Change language">
-        <Globe size={15} aria-hidden="true" /> {shortCode(code)}
+      <button type="button" className={`${box ? 'wglc-vpill' : 'wglc-pill'} notranslate`} translate="no" onClick={() => setOpen(true)}
+        aria-label={`Language: ${byCode[code] || 'English'}. Change language`} title="Change language (website and assistant)">
+        <Globe size={15} aria-hidden="true" /> {shortCode(code)}{box && <ChevronDown size={13} aria-hidden="true" />}
       </button>
       {open && <LanguageModal current={code} onPick={setSiteLanguage} onClose={() => setOpen(false)} />}
-    </>
-  );
-}
-
-/** Smart Search box: the language the voice assistant listens and answers in (changes at once, no reload). */
-export function VoiceLanguageButton() {
-  const [open, setOpen] = useState(false);
-  const code = useVoiceLanguage();
-  const name = byCode[code] || 'English';
-  return (
-    <>
-      <button type="button" className="wglc-vpill notranslate" translate="no" onClick={() => setOpen(true)}
-        aria-label={`Assistant language: ${name}. Change it`} title={`Assistant speaks ${name}: tap to change`}>
-        <Globe size={15} aria-hidden="true" /> {shortCode(code)} <ChevronDown size={13} aria-hidden="true" />
-      </button>
-      {open && (
-        <LanguageModal current={code} title="Assistant language" onClose={() => setOpen(false)}
-          intro="The smart assistant will listen and answer in this language. The page stays as it is; change the whole website's language with the globe button at the top."
-          onPick={(c) => { setVoiceLanguage(c); setOpen(false); }} />
-      )}
     </>
   );
 }
