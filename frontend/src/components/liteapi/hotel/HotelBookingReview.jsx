@@ -4,6 +4,7 @@ import * as api from '../../../services/api';
 import { taxAtHotelAmount } from './hotelTax';
 import StaticQRPaymentCard from '../../common/StaticQRPaymentCard';
 import { CancellationList, money, nightsBetween, shortDate } from '../../hotelbeds/hotelbedsUi';
+import { setVoiceCtx, useVoiceCmd, voiceNote } from './voiceBus';
 
 const CASHBACK_PCT = 10;
 const dayName = (s) => {
@@ -32,6 +33,24 @@ export default function HotelBookingReview({ hotel, photo, query, pre, demo = fa
 
   useEffect(() => { if (!demo) api.liteapiPaymentInfo().then(setPayInfo); }, [demo]);
   useEffect(() => { window.scrollTo({ top: 0, behavior: 'auto' }); }, [booking]);
+
+  // Voice assistant: what is being booked, and "my name is … phone …" fills the form (it never books or pays).
+  useEffect(() => {
+    setVoiceCtx('review', {
+      hotel: hotel.name, room: pb.room_name || '', total_inr: pre.total_inr, checkin: pb.checkin || query.checkin, checkout: pb.checkout || query.checkout,
+      form_filled: { first_name: Boolean(guest.first_name), last_name: Boolean(guest.last_name), phone: Boolean(guest.phone), email: Boolean(guest.email) },
+      demo, booked: Boolean(booking),
+    });
+  }, [guest, booking]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => setVoiceCtx('review', null), []);
+  useVoiceCmd((a) => {
+    if (a.type !== 'guest' || booking) return;
+    const next = {};
+    ['first_name', 'last_name', 'phone', 'email'].forEach((k) => { if (a[k]) next[k] = a[k]; });
+    if (!Object.keys(next).length) return;
+    setGuest((g) => ({ ...g, ...next }));
+    voiceNote('Filled in the form. Please check it, then press the button to pay and book.');
+  });
 
   const run = async (label, fn) => {
     setBusy(label); setError('');

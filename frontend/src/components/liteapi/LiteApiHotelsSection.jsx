@@ -1,9 +1,12 @@
-import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { BedDouble, Check, ChevronRight, Coffee, Filter, Gift, House, Loader2, Map as MapIcon, MapPin, PawPrint, Sparkles, Star, Umbrella, X } from 'lucide-react';
 import HotelSearchLoader from './hotel/HotelSearchLoader';
 import { taxAtHotelText } from './hotel/hotelTax';
 import { WishHeart, WishlistButton, WishlistHost } from './hotel/Wishlist';
 import CardPhotos from './hotel/CardPhotos';
+import AiSmartSearch, { aiFromResult } from './hotel/AiSmartSearch';
+import { VoiceLine, VoiceMicButton, useVoiceAssistant } from './hotel/VoiceAssistant';
+import { setVoiceCtx, useVoiceCmd, voiceNote, voiceSay } from './hotel/voiceBus';
 import './hotel/hotel.css';
 import * as api from '../../services/api';
 import HotelDetailsPage from './hotel/HotelDetailsPage';
@@ -47,8 +50,18 @@ function beachText(b) {
   return `${formatDistance(b.km)} from ${b.name}`;
 }
 
+/** One stay in a few words for the voice assistant (n = its number in the list on screen). */
+function voiceStay(h, i, nights) {
+  return {
+    n: i + 1, name: h.name, stars: h.stars || 0, rating: Number(h.rating) || null, reviews: Number(h.review_count) || 0,
+    price_per_night_inr: h.show_total ? Math.round(h.show_total / nights) : null,
+    type: h.property_type || '', area: h.area || '', beach: h.beach ? `${formatDistance(h.beach.km)} from ${h.beach.name}` : '',
+  };
+}
+
 export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, area = '', rooms = 1, kids = [], pets = false }) {
   const [enabled, setEnabled] = useState(null);
+  const [voiceOn, setVoiceOn] = useState(false); // the server has the voice assistant (AI key set)
   const [canBook, setCanBook] = useState(false);
   const [staffBooking, setStaffBooking] = useState(''); // '' | 'staff' (real) | 'dummy' (simulated)
   const [state, setState] = useState({ loading: false, error: '', hotels: [], query: null, withRooms: 0, totalListed: 0 });
@@ -63,6 +76,11 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
   const [mobileFilters, setMobileFilters] = useState(false);
   const [mapOpen, setMapOpen] = useState(false); // full-screen map with filters
   const [priceView, setPriceView] = useState('night'); // prices per night or for the whole stay
+  const [ai, setAi] = useState(null); // AI Smart Search: { q, english, order: {id: rank}, info: {id: match}, total }
+  const [voiceBox, setVoiceBox] = useState(null); // { text, key }: what the customer said, in English, for the search box
+  const [sayTick, setSayTick] = useState(0);      // a voice search was applied: read out the results
+  const sayAfter = useRef(null);
+  const voice = useVoiceAssistant(voiceOn); // here, so it keeps going from the list to a hotel and its booking page
 
   const roomsN = Math.min(HOTEL_MAX_ROOMS, Math.max(1, Number(rooms) || 1));
   const adultsN = Math.min(HOTEL_MAX_ADULTS * roomsN, Math.max(roomsN, Number(adults) || 2));
@@ -81,6 +99,7 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
       if (cancelled) return;
       setEnabled(Boolean(s && s.success && s.configured));
       setCanBook(Boolean(s && s.success && s.booking_enabled));
+      setVoiceOn(Boolean(s && s.success && s.voice));
       setStaffBooking(s && s.success && s.booking_enabled && ['staff', 'dummy', 'demo'].includes(s.booking_mode) ? s.booking_mode : '');
     });
     check();
@@ -125,6 +144,7 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
     const pMax = f.priceMax ?? Infinity;
     const out = [];
     enriched.forEach((h) => {
+      if (ai && ai.order[h.id] === undefined) return;
       if (!hotelMatches(h, f)) return;
       const x = applyRoomFilters(h, f);
       if (!x) return;
@@ -137,6 +157,7 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
     const priced = (h) => (h.show_total ? 0 : 1); // sold-out hotels always last
     out.sort((a, b) => {
       if (priced(a) !== priced(b)) return priced(a) - priced(b);
+      if (sort === 'ai' && ai) return ai.order[a.id] - ai.order[b.id];
       if (sort === 'price_desc') return (b.show_total || 0) - (a.show_total || 0);
       if (sort === 'rating') return (Number(b.rating) || 0) - (Number(a.rating) || 0);
       if (sort === 'popular') return (Number(b.review_count) || 0) - (Number(a.review_count) || 0);
@@ -149,22 +170,70 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
       return (a.show_total || 0) - (b.show_total || 0);
     });
     return out;
-  }, [enriched, f, sort, nights]);
+  }, [enriched, f, sort, nights, ai]);
 
   // Hotels per stay tab, with every other filter applied.
   const groupCounts = useMemo(() => {
     const c = { all: 0 };
     const g = { ...f, group: 'all' };
     enriched.forEach((h) => {
+      if (ai && ai.order[h.id] === undefined) return;
       if (!hotelMatches(h, g) || !applyRoomFilters(h, g)) return;
       c.all += 1;
       const k = h.stay_group || 'hotel';
       c[k] = (c[k] || 0) + 1;
     });
     return c;
-  }, [enriched, f]);
+  }, [enriched, f, ai]);
 
-  useEffect(() => { setShown(PAGE); }, [f, sort]);
+  useEffect(() => { setShown(PAGE); }, [f, sort, ai]);
+  // A smart search shows its best matches first; clearing it goes back to the cheapest first.
+  const onAi = (res) => {
+    setAi(res);
+    if (res) setSort('ai');
+    else setSort((s) => (s === 'ai' ? 'price' : s));
+  };
+
+  // Voice assistant: what the list shows now, and the results read out after a voice search.
+  useEffect(() => {
+    setVoiceCtx('list', { count: filtered.length, stays: filtered.slice(0, 8).map((h, i) => voiceStay(h, i, nights)) });
+  }, [filtered, nights]);
+  useEffect(() => () => setVoiceCtx('list', null), []);
+  useEffect(() => {
+    const turn = sayAfter.current;
+    if (!turn) return;
+    sayAfter.current = null;
+    voiceSay('results', { found: filtered.length, place: f.address.trim() || 'Goa', top: filtered.slice(0, 3).map((h, i) => voiceStay(h, i, nights)) }, turn);
+  }, [sayTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  useVoiceCmd((a) => {
+    if (a.type === 'search') {
+      if (stayId) { setStayId(''); setStayPreview(null); }
+      setF({ ...EMPTY_FILTERS, address: a.area || '', stars: a.stars || [], amenities: a.amenities || [], meals: a.meals || [] });
+      setVoiceBox({ text: a.english || a.query || '', key: Date.now() });
+      const apply = (aiRes) => {
+        setAi(aiRes);
+        setSort(a.sort || (aiRes ? 'ai' : 'price'));
+        sayAfter.current = { lang: a.lang, english: a.english };
+        setSayTick((t) => t + 1);
+      };
+      if (a.query) api.liteapiAiSearch(a.query).then((res) => apply(res && res.success ? aiFromResult(res, a.query) : null));
+      else apply(null);
+      if (stayId) {
+        try {
+          window.history.pushState({ wgResults: true }, '', stayUrl('', { checkin: ci, checkout: co, ...occ }));
+          window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+        } catch (e) { /* ignore */ }
+      }
+    } else if (a.type === 'open') {
+      let h = a.n ? filtered[a.n - 1] : null;
+      const k = (a.name || '').toLowerCase().trim();
+      if (!h && k) h = filtered.find((x) => x.name.toLowerCase().includes(k)) || enriched.find((x) => x.name.toLowerCase().includes(k));
+      if (h) openStay(h);
+      else voiceNote('I could not find that stay in the list. Please say its number, like "open the first one".');
+    } else if (a.type === 'back' && stayId) {
+      closeStay();
+    }
+  });
 
   // Back / Forward between the list and a hotel page; a new search from the top bar shows the list.
   useEffect(() => {
@@ -230,7 +299,14 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
         <HotelDetailsPage key={stayId} hotelId={stayId} preview={stayPreview && stayPreview.id === stayId ? stayPreview : null}
           query={{ checkin: ci, checkout: co, ...occ }} bookingEnabled={canBook} demo={staffBooking === 'demo'}
           similarPool={enriched} onBack={closeStay} onOpenHotel={openStay} onChangeSearch={changeStaySearch} />
-        <WishlistHost onOpen={openStay} />
+        <WishlistHost onOpen={openStay} query={{ checkin: ci, checkout: co, ...occ }} />
+        {/* After a voice search, the assistant follows the customer onto the hotel page (slim bar at the bottom) */}
+        {voice.used && (
+          <div className="wgv-stay">
+            <VoiceMicButton v={voice} />
+            <VoiceLine v={voice} compact />
+          </div>
+        )}
         <style>{'.la-spin{animation:laspin 1s linear infinite}@keyframes laspin{to{transform:rotate(360deg)}}'}</style>
       </section>
     );
@@ -245,7 +321,7 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
 
   return (
     <section className="mt-3 wgh-results">
-      <WishlistHost onOpen={openStay} />
+      <WishlistHost onOpen={openStay} query={{ checkin: ci, checkout: co, ...occ }} />
       {/* Page head: where you are, how many stays, your search in one line; cashback + wishlist on the right */}
       <header className="wgh-head">
         <div className="wgh-crumb">Home <span>›</span> Hotels in Goa{place !== 'Goa' ? <><span>›</span> {place}</> : null}</div>
@@ -302,9 +378,14 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
           {!state.loading && state.hotels.length > 0 && filtered.length === 0 && (
             <div className="alert alert-light border small">
               No hotels match these filters. <button type="button" className="btn btn-link btn-sm p-0 align-baseline" onClick={clearFilters}>Clear filters</button>
+              {ai && <> or <button type="button" className="btn btn-link btn-sm p-0 align-baseline" onClick={() => onAi(null)}>clear the smart search</button></>}
             </div>
           )}
 
+
+          {!state.loading && state.hotels.length > 0 && (
+            <AiSmartSearch active={ai} shown={filtered.length} onResult={onAi} voiceText={voiceBox} voice={voice} />
+          )}
 
           {showFilters && (
             <div className="wgh-bar" id="wgh-top">
@@ -323,7 +404,7 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
               <div className="wgh-bar-row">
                 <div className="wgh-sorts" role="group" aria-label="Sort hotels">
                   <small>Sort by</small>
-                  {SORT_TABS.map(([v, l]) => {
+                  {(ai ? [['ai', 'Best match'], ...SORT_TABS] : SORT_TABS).map(([v, l]) => {
                     const isPrice = v === 'price';
                     const on = isPrice ? (sort === 'price' || sort === 'price_desc') : sort === v;
                     return (
@@ -411,6 +492,9 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
                       {h.beach && <div className="wgh-beach"><Umbrella size={13} /> {beachText(h.beach)}</div>}
                       {cardInfo[h.id] && cardInfo[h.id].liked.length > 0 && (
                         <div className="wgh-liked"><Sparkles size={14} /> <span><b>Guests liked:</b> {cardInfo[h.id].liked.join(', ')}</span></div>
+                      )}
+                      {ai && ai.info[h.id] && ai.info[h.id].tags.length > 0 && (
+                        <div className="wgh-aimatch"><Sparkles size={13} /> <span><b>Matches:</b> {ai.info[h.id].tags.slice(0, 4).join(' · ')}</span></div>
                       )}
                       {homestay && <div className="wgh-home-note">Stay with a local host · homely Goan stay</div>}
                       {(() => {

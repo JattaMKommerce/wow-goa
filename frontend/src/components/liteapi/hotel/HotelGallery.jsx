@@ -8,20 +8,24 @@ import Thumb from './Thumb';
 // ones that are the same picture as a room photo. Labelled photos go to these sections (in this order),
 // the rest to "Others". info = the hotel's own facilities (from Nuitee) for the section, shown as bullet points.
 // [key, label, caption rule, facility rule]. The first caption rule that matches wins.
+// Order as on MakeMyTrip: Room, Facade, Bathroom, Swimming Pool, Entrance, Parking, Views, Garden, Activities & Sports, then the rest.
 const PHOTO_GROUPS = [
   ['room', 'Room', /^(?!view)(?=.*(hotel room|bedroom|room & sleeping|sleeping area|living room|suite|^room|\bbed))/, /air.?condition|non-?smoking|family rooms|room service|tv\b|minibar|safe\b/i],
-  ['pool', 'Swimming Pool', /pool|swim/, /pool|sun ?(deck|lounger|umbrella)|water ?(park|slide)/i],
-  ['facade', 'Facade', /building|exterior|facade|fa\u00e7ade|entrance|roof|property|hotel front|parking/, /parking|garden|picnic|terrace/i],
-  ['spa', 'Spa', /spa|massage|sauna|wellness|steam|jacuzzi|hot tub/, /spa|massage|sauna|steam|hot tub|jacuzzi|wellness|beauty|salon/i],
+  ['facade', 'Facade', /building|exterior|facade|fa\u00e7ade|roof|property|hotel front/, null],
   ['bathroom', 'Bathroom', /bath|toilet|shower|wash/, null],
-  ['views', 'Views', /balcon|terrace|balance|view|beach|garden|patio|lawn|sea|ocean/, /beach|garden|terrace|balcony|patio|sun terrace/i],
+  ['pool', 'Swimming Pool', /pool|swim/, /pool|sun ?(deck|lounger|umbrella)|water ?(park|slide)/i],
+  ['entrance', 'Entrance', /entrance|gate|porch|driveway|signboard/, /wheelchair|accessible|24-hour front desk|security/i],
+  ['parking', 'Parking', /parking|car park|garage/, /parking|valet|ev charg|electric vehicle/i],
+  ['views', 'Views', /balcon|terrace|balance|view|beach|patio|sea|ocean|river/, /beach|terrace|balcony|patio|sun terrace/i],
+  ['garden', 'Garden', /garden|lawn|grounds|landscap/, /garden|picnic|lawn|outdoor furniture/i],
+  ['activities', 'Activities & Sports', /activit|amenit|game|sport|play/, /game|billiard|table tennis|cycling|bike|tours?\b|live music|entertainment|karaoke|darts|tennis|golf|water ?sport|evening/i],
+  ['spa', 'Spa', /spa|massage|sauna|wellness|steam|jacuzzi|hot tub/, /spa|massage|sauna|steam|hot tub|jacuzzi|wellness|beauty|salon/i],
   ['reception', 'Reception', /recep|lobby|front desk/, /front desk|reception|check-?in|check-?out|concierge|luggage|currency|tour desk|safety deposit|lift|elevator/i],
+  ['dining', 'Restaurant/Dining', /dining|restaurant|\bbar\b|breakfast|food|cafe|caf\u00e9|meal|buffet/, /restaurant|\bbar\b|breakfast|room service|snack|coffee|caf[eé]|buffet|kids?'? meals|special diet|wine|bbq|barbecue/i],
   ['common', 'Common Area', /lounge|common|hall|corridor|library/, /lounge|library|shared|common|tv area/i],
   ['gym', 'Gym', /gym|fitness/, /fitness|gym|yoga/i],
-  ['dining', 'Restaurant/Dining', /dining|restaurant|\bbar\b|breakfast|food|cafe|caf\u00e9|meal|buffet/, /restaurant|\bbar\b|breakfast|room service|snack|coffee|caf[eé]|buffet|kids?'? meals|special diet|wine|bbq|barbecue/i],
   ['kitchen', 'Kitchen', /kitchen/, /kitchen|microwave|refrigerator|cooking|dishwasher/i],
   ['kids', 'Kids Play Area', /child|kids/, /kid|child|playground|babysit/i],
-  ['activities', 'Activities', /activit|amenit|game|sport|play/, /game|billiard|table tennis|cycling|bike|tours?\b|live music|entertainment|karaoke|darts|tennis|golf|water ?sport|evening/i],
   ['meeting', 'Meeting & Events', /meeting|event|banquet|conference/, /meeting|banquet|business|conference/i],
 ];
 const SHOW = 6; // photos per section before "+N Photos"
@@ -131,22 +135,35 @@ export default function HotelGallery({ title, groups, roomTypes = [], facilities
     ].filter(Boolean),
     info: (t.amenities || []).slice(0, 6),
   })), [roomTypes]);
-  const propSecs = useMemo(() => groups.map((g) => ({
-    ...g,
-    info: g.infoRe ? facilities.filter((f) => g.infoRe.test(f)).slice(0, 8) : [],
-  })), [groups, facilities]);
+  // One list like MakeMyTrip: every room type's photos join the "Room" section (no separate Room Photos page).
+  // The same picture is often in both lists (Nuitee file number in the name), so it is shown once.
+  const secs = useMemo(() => {
+    const out = groups.map((g) => ({
+      ...g,
+      info: g.infoRe ? facilities.filter((f) => g.infoRe.test(f)).slice(0, 8) : [],
+    }));
+    const roomPhotos = roomSecs.flatMap((s) => s.photos);
+    if (!roomPhotos.length) return out;
+    const pic = (u) => (String(u).match(/(\d{6,})\.[a-z]+(?:\?|$)/i) || [])[1] || String(u);
+    let room = out.find((g) => g.key === 'room');
+    if (!room) {
+      const roomRe = (PHOTO_GROUPS.find(([k]) => k === 'room') || [])[3];
+      room = { key: 'room', label: 'Room', photos: [], info: roomRe ? facilities.filter((f) => roomRe.test(f)).slice(0, 8) : [] };
+      out.unshift(room);
+    }
+    const seen = new Set(room.photos.map(pic));
+    const extra = roomPhotos.filter((u) => { const k = pic(u); if (seen.has(k)) return false; seen.add(k); return true; });
+    return out.map((g) => (g === room ? { ...g, photos: [...g.photos, ...extra] } : g));
+  }, [groups, facilities, roomSecs]);
 
-  const hasRooms = roomSecs.length > 0;
-  const startRoom = startAt && String(startAt.group || '').startsWith('rt-');
-  const [mode, setMode] = useState(startRoom ? 'rooms' : 'property'); // 'property' | 'rooms'
-  const secs = mode === 'rooms' ? roomSecs : propSecs;
   const [active, setActive] = useState(secs[0] ? secs[0].key : '');
   const [view, setView] = useState(startAt); // { group, index } | null
   const body = useRef(null);
   const tabs = useRef(null);
   const viewOnly = Boolean(startAt); // opened straight on one photo: closing the viewer closes everything
 
-  const all = [...propSecs, ...roomSecs];
+  // Room cards on the hotel page open one room type's photos directly (group "rt-<id>").
+  const all = [...secs, ...roomSecs];
   const cur = view ? all.find((g) => g.key === view.group) : null;
 
   useEffect(() => {
@@ -171,7 +188,7 @@ export default function HotelGallery({ title, groups, roomTypes = [], facilities
     root.addEventListener('scroll', onScroll, { passive: true });
     onScroll();
     return () => root.removeEventListener('scroll', onScroll);
-  }, [mode, view]);
+  }, [view]);
   useEffect(() => {
     const b = tabs.current && tabs.current.querySelector(`[data-t="${active}"]`);
     if (b) b.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
@@ -181,7 +198,6 @@ export default function HotelGallery({ title, groups, roomTypes = [], facilities
     const el = body.current && body.current.querySelector(`[data-sec="${key}"]`);
     if (el) body.current.scrollTo({ top: el.offsetTop - 74, behavior: 'smooth' });
   };
-  const switchMode = (m) => { setMode(m); const s = m === 'rooms' ? roomSecs : propSecs; setActive(s[0] ? s[0].key : ''); if (body.current) body.current.scrollTo({ top: 0 }); };
   // Arrows: go to the previous / next photo section (the tab strip follows).
   const at = Math.max(0, secs.findIndex((g) => g.key === active));
   const step = (d) => {
@@ -207,14 +223,9 @@ export default function HotelGallery({ title, groups, roomTypes = [], facilities
               {onSelectRoom && <button type="button" className="wgg-select" onClick={onSelectRoom}>SELECT ROOM</button>}
             </div>
             <div className="wgg-modes" role="tablist" aria-label="Photo type">
-              <button type="button" role="tab" aria-selected={mode === 'property'} className={mode === 'property' ? 'on' : ''} onClick={() => switchMode('property')}>
-                <Images size={15} /> Property Photos <small>({total(propSecs)})</small>
+              <button type="button" role="tab" aria-selected="true" className="on">
+                <Images size={15} /> Property Photos <small>({total(secs)})</small>
               </button>
-              {hasRooms && (
-                <button type="button" role="tab" aria-selected={mode === 'rooms'} className={mode === 'rooms' ? 'on' : ''} onClick={() => switchMode('rooms')}>
-                  <BedDouble size={15} /> Room Photos <small>({total(roomSecs)})</small>
-                </button>
-              )}
             </div>
             {secs.length > 1 && (
               <div className="wgg-tabs-wrap">
@@ -236,9 +247,7 @@ export default function HotelGallery({ title, groups, roomTypes = [], facilities
                 <Section key={g.key} id={g.key} title={g.label} info={g.info} facts={g.facts} photos={g.photos}
                   onOpen={(i) => setView({ group: g.key, index: i })} />
               ))}
-              {mode === 'property' && (
-                <p className="wgg-note">Photos are supplied by the hotel through our booking partner. Traveller photos, videos and 360° tours are not available for this stay.</p>
-              )}
+              <p className="wgg-note">Photos are supplied by the hotel through our booking partner. Traveller photos, videos and 360° tours are not available for this stay.</p>
             </div>
           </div>
         </>

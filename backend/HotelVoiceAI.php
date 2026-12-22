@@ -1,0 +1,315 @@
+<?php
+/**
+ * HotelVoiceAI.php — voice assistant for the hotel pages (21 Dec 2026).
+ *
+ *   action=liteapi_voice      audio (base64) + mime, or text; ctx (what the page shows); history (last turns)
+ *                             -> { heard, english, lang, reply, action }
+ *                                speech is turned into text by Groq Whisper (any language), then a Groq chat model
+ *                                picks ONE page action (search / open / photos / rooms / room_info / book / guest / back / none)
+ *                                and writes a short spoken reply. Customers may speak any language; WOW GOA always answers in English.
+ *   action=liteapi_voice_say  english, kind (results | hotel), facts -> { reply } (English)
+ *                             the spoken summary of what the page now shows (results found, the hotel opened).
+ *
+ * The assistant only moves the page (search, open, show, fill the guest form). It can never pay or confirm a
+ * booking: the customer presses Pay. Hotel facts come only from what the page sends (never invented).
+ * Key: GROQ_API_KEY (or hannah-secrets.php), see LiteApiService::groqKey(). Daily cap VOICE_AI_DAILY_LIMIT (3000 calls).
+ * VOICE_AI=off in backend/.env switches the assistant off.
+ */
+require_once __DIR__ . '/LiteApiService.php';
+
+class HotelVoiceAI
+{
+    const MAX_AUDIO_BYTES = 3000000;   // about 1-2 minutes of compressed speech; the page stops at 30 s
+    const DEFAULT_DAILY = 3000;
+    const AUDIO_TYPES = ['webm' => 'audio/webm', 'ogg' => 'audio/ogg', 'mp4' => 'audio/mp4', 'm4a' => 'audio/m4a', 'mp3' => 'audio/mpeg', 'wav' => 'audio/wav'];
+    const ACTIONS = ['search', 'open', 'photos', 'rooms', 'room_info', 'book', 'guest', 'back', 'none'];
+    const AMENITIES = ['pool', 'spa', 'beach', 'free_wifi', 'free_parking', 'family', 'pets', 'bar', 'restaurant', 'airport_shuttle', 'lake_view', 'room_service', 'easy_checkin'];
+    const SORTS = ['rating', 'price', 'price_desc', 'beach', 'popular'];
+    // Whisper gives the language as a name; the page's voice needs a code.
+    const LANGS = [
+        'english' => 'en-IN', 'hindi' => 'hi-IN', 'marathi' => 'mr-IN', 'konkani' => 'kok-IN', 'gujarati' => 'gu-IN', 'bengali' => 'bn-IN',
+        'tamil' => 'ta-IN', 'telugu' => 'te-IN', 'kannada' => 'kn-IN', 'malayalam' => 'ml-IN', 'punjabi' => 'pa-IN', 'urdu' => 'ur-IN',
+        'russian' => 'ru-RU', 'german' => 'de-DE', 'french' => 'fr-FR', 'spanish' => 'es-ES', 'italian' => 'it-IT', 'portuguese' => 'pt-PT',
+        'hebrew' => 'he-IL', 'arabic' => 'ar-SA', 'ukrainian' => 'uk-UA', 'chinese' => 'zh-CN', 'japanese' => 'ja-JP', 'korean' => 'ko-KR',
+        'dutch' => 'nl-NL', 'polish' => 'pl-PL', 'turkish' => 'tr-TR', 'kazakh' => 'kk-KZ', 'nepali' => 'ne-NP', 'sinhala' => 'si-LK',
+    ];
+
+    private static function env(string $k): string
+    {
+        $v = $_ENV[$k] ?? getenv($k);
+        return is_string($v) ? trim($v) : '';
+    }
+
+    private static function err(string $msg, int $code): array
+    {
+        return ['success' => false, 'error' => $msg, 'http_code' => $code];
+    }
+
+    private static function ready(): ?array
+    {
+        if (strtolower(self::env('VOICE_AI')) === 'off') return self::err('The voice assistant is switched off.', 503);
+        if (LiteApiService::groqKey() === '' || !function_exists('curl_init')) {
+            return self::err('The voice assistant is not set up on this server (AI key missing).', 503);
+        }
+        $limit = (int)(self::env('VOICE_AI_DAILY_LIMIT') ?: self::DEFAULT_DAILY);
+        if (LiteApiService::dailyBudget(LiteApiService::cachePath('voice_budget'), $limit, 1) < 1) {
+            return self::err('The voice assistant is busy today. Please type or use the filters.', 429);
+        }
+        return null;
+    }
+
+    /** One spoken or typed turn: what was heard, the page action and the reply. */
+    public static function turn(array $p): array
+    {
+        if ($bad = self::ready()) return $bad;
+        $heard = '';
+        $lang = '';
+        $audio = (string)($p['audio'] ?? '');
+        if ($audio !== '') {
+            $stt = self::transcribe($audio, (string)($p['mime'] ?? ''));
+            if (empty($stt['success'])) return $stt;
+            $heard = $stt['text'];
+            $lang = $stt['lang'];
+        } else {
+            $heard = trim((string)preg_replace('/\s+/u', ' ', strip_tags((string)($p['text'] ?? ''))));
+        }
+        $heard = mb_substr($heard, 0, 500);
+        if (mb_strlen($heard) < 2) return self::err('Sorry, I did not catch that. Please try again.', 400);
+
+        $ctx = self::cleanCtx(is_array($p['ctx'] ?? null) ? $p['ctx'] : []);
+        $history = [];
+        foreach (array_slice((array)($p['history'] ?? []), -6) as $h) {
+            if (!is_array($h)) continue;
+            $who = ($h['role'] ?? '') === 'ai' ? 'assistant' : 'customer';
+            $t = mb_substr(trim((string)($h['text'] ?? '')), 0, 300);
+            if ($t !== '') $history[] = $who . ': ' . $t;
+        }
+        $user = "CUSTOMER SAID: " . $heard . "\n"
+            . ($lang !== '' ? "SPEECH LANGUAGE (detected): " . $lang . "\n" : '')
+            . ($history ? "EARLIER IN THIS CHAT:\n" . implode("\n", $history) . "\n" : '')
+            . "CONTEXT (what the page shows now):\n" . json_encode($ctx, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $out = self::chat(self::turnPrompt(), $user, 450);
+        if ($out === null) return self::err('The assistant could not answer just now. Please try again.', 502);
+
+        $action = self::cleanAction(is_array($out['action'] ?? null) ? $out['action'] : []);
+        $english = mb_substr(trim((string)($out['english'] ?? '')), 0, 200);
+        if ($english === '' && !preg_match('/[^\x00-\x7F]/u', $heard)) $english = $heard;
+        return [
+            'success' => true,
+            'heard' => $heard,
+            'english' => $english,
+            'lang' => self::langCode((string)($out['lang'] ?? ''), $lang),
+            'reply' => mb_substr(trim((string)($out['reply'] ?? '')), 0, 600),
+            'action' => $action,
+        ];
+    }
+
+    /** Short spoken summary of facts the page sends (results found, the hotel just opened). */
+    public static function say(array $p): array
+    {
+        if ($bad = self::ready()) return $bad;
+        $kind = in_array($p['kind'] ?? '', ['results', 'hotel'], true) ? $p['kind'] : 'results';
+        $lang = 'en-IN'; // WOW GOA answers in English
+        $facts = self::cleanCtx(is_array($p['facts'] ?? null) ? $p['facts'] : []);
+        $ask = mb_substr(trim((string)($p['english'] ?? '')), 0, 200);
+        $how = $kind === 'results'
+            ? 'Say how many stays were found, then name the top 2 or 3 with their price per night and guest rating, '
+              . 'and ask if they want to open one (for example "open the first one"). If none were found, say so and suggest changing the wish.'
+            : 'Describe this hotel in a friendly way: stars, guest rating, area and nearest beach, 3 or 4 main facilities, '
+              . 'then the cheapest room: its name, price per night, size, beds, view and meal plan if known. '
+              . 'End by asking if they want to hear about another room or book this one.';
+        $sys = 'You are the WOW GOA hotel voice assistant. Write what you will SAY out loud, in simple English '
+            . '(always English, whatever language the customer used). ' . $how . ' '
+            . 'Use only the FACTS given, never invent anything. Prices are Indian rupees: say "rupees". '
+            . 'At most 4 short sentences, no lists, no markdown, no emojis. Reply as JSON: {"reply": "..."}';
+        $out = self::chat($sys, "CUSTOMER ASKED: " . $ask . "\nFACTS: " . json_encode($facts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 350);
+        if ($out === null) return self::err('The assistant could not answer just now.', 502);
+        return ['success' => true, 'reply' => mb_substr(trim((string)($out['reply'] ?? '')), 0, 700), 'lang' => $lang];
+    }
+
+    private static function turnPrompt(): string
+    {
+        return <<<TXT
+You are the WOW GOA voice assistant on a website for booking hotels in Goa, India. Customers may speak any language; you always answer in simple English.
+Answer ONLY with one JSON object:
+{"english": "what the customer asked, in short plain English",
+ "lang": "language code of the language the customer spoke, e.g. hi-IN, mr-IN, en-IN, ru-RU",
+ "reply": "what you say back, ALWAYS in simple English (even when the customer spoke another language), 1-2 short friendly sentences, no markdown, no emojis",
+ "action": { ... one action ... }}
+
+Actions (pick exactly one):
+- {"type":"search","query":"","stars":[],"sort":"","amenities":[],"meals":[],"area":""}  find stays in Goa.
+    stars: wanted star ratings, numbers 2 to 5 ("best 5 star hotel" -> [5]).
+    sort: "rating" (best / top rated), "price" (cheapest), "price_desc" (most expensive), "beach" (nearest the beach), "popular", or "".
+    amenities: only from this list: pool, spa, beach, free_wifi, free_parking, family, pets, bar, restaurant, airport_shuttle, lake_view, room_service.
+    meals: ["breakfast"] if breakfast must be included, else [].
+    area: a Goa place if one is named (Calangute, Baga, Candolim, Anjuna, Vagator, Panaji, Colva, Benaulim, Palolem ...), else "".
+    query: any other wish in short English for an AI match (e.g. "romantic sea view stay for couples"), else "".
+    For search, the reply is only a short "looking for ..." line; the results are read out after.
+- {"type":"open","n":1} or {"type":"open","name":"hotel name"}  open a stay from the list shown (n = its number in CONTEXT.list).
+- {"type":"photos"}  show the photos of the open hotel.
+- {"type":"rooms"}  show the rooms of the open hotel.
+- {"type":"room_info","n":1}  tell about room n of the open hotel (CONTEXT.hotel.rooms); put the facts in reply.
+- {"type":"book","n":1}  start booking room n of the open hotel; n 0 = the cheapest room. Say they will check the details and pay themselves.
+- {"type":"guest","first_name":"","last_name":"","phone":"","email":""}  fill the booking form with what the customer said (only on the booking page).
+- {"type":"back"}  go back to the list of stays.
+- {"type":"none"}  just answer (questions about the open hotel, Goa, the booking) or ask what they want.
+
+Rules:
+- Hotel names, prices, rooms, facilities: use ONLY CONTEXT. Never invent. If a fact is missing, say you do not know.
+- "first / second / third" means n = 1 / 2 / 3 in the list shown.
+- Prices are Indian rupees (say "rupees").
+- You can not pay, confirm or cancel a booking. The customer always presses Pay themselves.
+- Keep the reply short, it is spoken aloud. Always reply in English.
+TXT;
+    }
+
+    /** Groq chat call that must answer JSON; tries the configured model, then smaller ones. */
+    private static function chat(string $system, string $user, int $maxTokens): ?array
+    {
+        // Groq's current models (Dec 2026: the Llama 3 models are gone). gpt-oss thinks first, so it gets
+        // a low thinking effort and extra tokens for that thinking.
+        $models = array_values(array_unique(array_filter([
+            self::env('GROQ_ASSIST_MODEL'), 'openai/gpt-oss-120b', self::env('GROQ_TEXT_MODEL'), 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b',
+        ])));
+        foreach ($models as $model) {
+            $req = [
+                'model' => $model,
+                'messages' => [['role' => 'system', 'content' => $system], ['role' => 'user', 'content' => $user]],
+                'temperature' => 0.2,
+                'max_completion_tokens' => $maxTokens,
+                'response_format' => ['type' => 'json_object'],
+            ];
+            if (strpos($model, 'gpt-oss') !== false) { $req['reasoning_effort'] = 'low'; $req['max_completion_tokens'] = $maxTokens + 600; }
+            [$code, $body] = self::groq('/chat/completions', json_encode($req, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'application/json', 25);
+            if ($code === 429) return null; // over Groq's limit: a smaller model will not help this minute
+            if ($code !== 200) { error_log('voice AI chat: ' . $model . ' HTTP ' . $code . ' ' . substr($body, 0, 160)); continue; }
+            $json = json_decode($body, true);
+            $text = (string)preg_replace('/<think>.*?<\/think>/s', '', (string)($json['choices'][0]['message']['content'] ?? ''));
+            if (preg_match('/\{.*\}/s', $text, $m)) {
+                $ans = json_decode($m[0], true);
+                if (is_array($ans)) return $ans;
+            }
+        }
+        return null;
+    }
+
+    /** Groq Whisper: speech in any language -> its text + language. */
+    private static function transcribe(string $b64, string $mime): array
+    {
+        $b64 = (string)preg_replace('#^data:[^,]*,#', '', $b64);
+        if (strlen($b64) > self::MAX_AUDIO_BYTES * 1.4) return self::err('That recording is too long. Please speak for less than 30 seconds.', 413);
+        $raw = base64_decode($b64, true);
+        if ($raw === false || strlen($raw) < 800) return self::err('Sorry, I did not catch that. Please try again.', 400);
+        $mime = strtolower(trim(explode(';', $mime)[0]));
+        $ext = array_search($mime, self::AUDIO_TYPES, true) ?: 'webm';
+        $tmp = tempnam(sys_get_temp_dir(), 'wgv');
+        $file = $tmp . '.' . $ext;
+        @rename($tmp, $file);
+        file_put_contents($file, $raw);
+        try {
+            [$code, $body] = self::groq('/audio/transcriptions', [
+                'file' => new CURLFile($file, self::AUDIO_TYPES[$ext], 'speech.' . $ext),
+                'model' => self::env('GROQ_STT_MODEL') ?: 'whisper-large-v3-turbo',
+                'response_format' => 'verbose_json',
+                'temperature' => '0',
+                // Helps Whisper spell Goa places and hotel words right.
+                'prompt' => 'Goa hotel booking. Calangute, Baga, Candolim, Anjuna, Vagator, Panaji, Colva, Benaulim, Palolem, Morjim, Arambol. 5 star resort, sea view, swimming pool, breakfast.',
+            ], '', 40);
+        } finally {
+            @unlink($file);
+        }
+        if ($code === 429) return self::err('Too many voice requests right now. Please wait a minute.', 429);
+        if ($code !== 200) {
+            error_log('voice AI speech: HTTP ' . $code . ' ' . substr($body, 0, 200));
+            return self::err('Could not understand the recording. Please try again.', 502);
+        }
+        $json = json_decode($body, true);
+        $text = trim((string)($json['text'] ?? ''));
+        return ['success' => true, 'text' => $text, 'lang' => strtolower(trim((string)($json['language'] ?? '')))];
+    }
+
+    /** POST to Groq; $body is JSON text or a multipart array. Returns [http code, body]. */
+    private static function groq(string $path, $body, string $type, int $timeout): array
+    {
+        $ch = curl_init(rtrim(self::env('GROQ_API_BASE') ?: 'https://api.groq.com/openai/v1', '/') . $path);
+        $headers = ['Authorization: Bearer ' . LiteApiService::groqKey()];
+        if ($type !== '') $headers[] = 'Content-Type: ' . $type;
+        $opts = [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => $body,
+            CURLOPT_HTTPHEADER => $headers,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 6,
+            CURLOPT_TIMEOUT => $timeout,
+        ];
+        if (PHP_OS_FAMILY === 'Windows' && !ini_get('curl.cainfo') && !ini_get('openssl.cafile') && defined('CURLSSLOPT_NATIVE_CA')) {
+            $opts[CURLOPT_SSL_OPTIONS] = CURLSSLOPT_NATIVE_CA;
+        }
+        curl_setopt_array($ch, $opts);
+        $res = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        unset($ch);
+        return [$res === false ? 0 : $code, (string)$res];
+    }
+
+    /** Keeps the page context small and plain: strings cut short, lists capped, depth limited. */
+    private static function cleanCtx($v, int $depth = 0)
+    {
+        if ($depth > 4) return null;
+        if (is_array($v)) {
+            $out = [];
+            $i = 0;
+            foreach ($v as $k => $x) {
+                if (++$i > 30) break;
+                $out[is_int($k) ? $k : mb_substr((string)$k, 0, 30)] = self::cleanCtx($x, $depth + 1);
+            }
+            return $out;
+        }
+        if (is_bool($v) || is_int($v) || is_float($v) || $v === null) return $v;
+        return mb_substr(trim((string)$v), 0, 240);
+    }
+
+    /** Only known action types and fields, with safe values, reach the page. */
+    private static function cleanAction(array $a): array
+    {
+        $type = in_array($a['type'] ?? '', self::ACTIONS, true) ? $a['type'] : 'none';
+        $s = function ($v, int $max) { return mb_substr(trim((string)(is_scalar($v) ? $v : '')), 0, $max); };
+        $out = ['type' => $type];
+        if ($type === 'search') {
+            $stars = [];
+            foreach ((array)($a['stars'] ?? []) as $x) if (is_numeric($x) && (int)$x >= 1 && (int)$x <= 5) $stars[] = (string)(int)$x;
+            $out['stars'] = array_values(array_unique($stars));
+            $out['sort'] = in_array($a['sort'] ?? '', self::SORTS, true) ? $a['sort'] : '';
+            $out['amenities'] = array_values(array_intersect(self::AMENITIES, (array)($a['amenities'] ?? [])));
+            $out['meals'] = in_array('breakfast', (array)($a['meals'] ?? []), true) ? ['breakfast'] : [];
+            $out['area'] = $s($a['area'] ?? '', 40);
+            $q = $s($a['query'] ?? '', 160);
+            $out['query'] = preg_match('/[^\x00-\x7F]/u', $q) ? '' : $q;
+        } elseif ($type === 'open') {
+            $out['n'] = max(0, min(50, (int)($a['n'] ?? 0)));
+            $out['name'] = $s($a['name'] ?? '', 80);
+        } elseif ($type === 'room_info' || $type === 'book') {
+            $out['n'] = max(0, min(30, (int)($a['n'] ?? 0)));
+        } elseif ($type === 'guest') {
+            $out['first_name'] = $s($a['first_name'] ?? '', 40);
+            $out['last_name'] = $s($a['last_name'] ?? '', 40);
+            $phone = preg_replace('/[^\d+]/', '', $s($a['phone'] ?? '', 20));
+            $out['phone'] = strlen((string)$phone) >= 8 ? $phone : '';
+            $email = $s($a['email'] ?? '', 80);
+            $out['email'] = filter_var($email, FILTER_VALIDATE_EMAIL) ? $email : '';
+        }
+        return $out;
+    }
+
+    /** Language code for the page's voice: the model's code if it looks right, else from Whisper's language name. */
+    private static function langCode(string $code, string $whisper): string
+    {
+        $code = trim($code);
+        if (preg_match('/^[a-z]{2,3}(-[A-Z]{2})?$/', $code)) return strlen($code) <= 3 ? $code . '-IN' : $code;
+        $w = strtolower(trim($whisper));
+        if (isset(self::LANGS[$w])) return self::LANGS[$w];
+        if (preg_match('/^[a-z]{2}$/', $w)) return $w . '-IN';
+        return 'en-IN';
+    }
+}

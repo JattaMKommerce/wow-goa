@@ -1,6 +1,6 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Coffee, Gift, ShieldCheck, Users, X } from 'lucide-react';
+import { BedDouble, Check, Coffee, Eye, Gift, Ruler, ShieldCheck, Users, X } from 'lucide-react';
 import { useScrollLock } from '../../../utils/scrollLock';
 import { money } from '../../hotelbeds/hotelbedsUi';
 import { taxAtHotelText } from './hotelTax';
@@ -29,13 +29,28 @@ export function feeSteps(rate) {
   return steps.filter((s) => s.pct == null || s.pct > 0).filter((s, i, all) => i === 0 || s.pct == null || s.pct !== all[i - 1].pct);
 }
 
-export default function RatePolicy({ rate, title, roomName, nights, roomsN, checkin, checkinTime, onClose }) {
+const AMEN_FIRST = 12; // amenities shown before "+N more"
+
+/** room = the room type (size, view, beds, amenities, description) when the price is matched to one, else null. */
+export default function RatePolicy({ rate, title, roomName, room = null, nights, roomsN, checkin, checkinTime, onClose }) {
   useScrollLock(true, 'hotel-rate');
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
+
+  const [allAmen, setAllAmen] = useState(false);
+  const [allDesc, setAllDesc] = useState(false);
+  // The room type's own facts (same as the room card), so the box shows the whole room in one place.
+  const adults = room ? room.max_adults || room.max_occupancy : 0;
+  const facts = room ? [
+    room.size && { k: 'Room size', v: room.size, icon: <Ruler size={16} /> },
+    room.view && { k: 'View', v: room.view, icon: <Eye size={16} /> },
+    room.beds && room.beds.length > 0 && { k: 'Beds', v: room.beds.join(', '), icon: <BedDouble size={16} /> },
+    adults && { k: 'Sleeps', v: `Max ${adults} adults`, icon: <Users size={16} /> },
+  ].filter(Boolean) : [];
+  const amen = room ? room.amenities || [] : [];
 
   const steps = feeSteps(rate);
   const freeUntil = rate.refundable ? (steps[0] ? steps[0].from : rate.free_cancel_until) : '';
@@ -79,6 +94,35 @@ export default function RatePolicy({ rate, title, roomName, nights, roomsN, chec
               {rate.tax_at_hotel > 0 && <small className="wghd-tax">{taxAtHotelText(rate.tax_at_hotel, rate.total, nights, '/night')}</small>}
             </div>
           </section>
+
+          {room && (facts.length > 0 || amen.length > 0 || room.description) && (
+            <section className="wgam-sec">
+              <h4><BedDouble size={16} /> Room Details</h4>
+              {facts.length > 0 && (
+                <ul className="wgrd-facts wgrp-facts">
+                  {facts.map((f) => <li key={f.k}>{f.icon}<span><small>{f.k}</small>{f.v}</span></li>)}
+                </ul>
+              )}
+              {amen.length > 0 && (
+                <>
+                  <div className="wgrp-sub">Room amenities</div>
+                  <ul className="wgrp-amen">{(allAmen ? amen : amen.slice(0, AMEN_FIRST)).map((a) => <li key={a}><Check size={13} /> {a}</li>)}</ul>
+                  {amen.length > AMEN_FIRST && (
+                    <button type="button" className="wghd-link" onClick={() => setAllAmen((v) => !v)}>{allAmen ? 'Show less' : `+${amen.length - AMEN_FIRST} more amenities`}</button>
+                  )}
+                </>
+              )}
+              {room.description && (
+                <>
+                  <div className="wgrp-sub">About this room</div>
+                  <p className={`wghd-pre wgrp-desc${allDesc ? ' all' : ''}`}>{room.description}</p>
+                  {room.description.length > 260 && (
+                    <button type="button" className="wghd-link" onClick={() => setAllDesc((v) => !v)}>{allDesc ? 'Show less' : 'Read more'}</button>
+                  )}
+                </>
+              )}
+            </section>
+          )}
 
           <section className="wgam-sec">
             <h4><ShieldCheck size={16} /> Cancellation Policy</h4>

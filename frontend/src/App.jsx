@@ -52,6 +52,8 @@ const VisaSection = lazyPage(() => import('./components/visa/VisaSection'));
 const ExplorePage = lazyPage(() => import('./pages/customer/ExplorePage'));
 const CustomerActivitiesTab = lazyPage(() => import('./components/customer/CustomerActivitiesTab'));
 const ActivityDetailsPage = lazyPage(() => import('./pages/customer/ActivityDetailsPage'));
+// Nuitee Experiences (Goa tours & activities): no loading spinner, it shows nothing until switched on.
+const LiteApiExperiencesSection = React.lazy(() => import('./components/liteapi/experience/LiteApiExperiencesSection'));
 const FlightDetailsPage = lazyPage(() => import('./pages/customer/FlightDetailsPage'));
 const FlightBookingFlow = lazyPage(() => import('./pages/customer/FlightBookingFlow'));
 const PackageCustomizationPage = lazyPage(() => import('./pages/customer/PackageCustomizationPage'));
@@ -299,6 +301,7 @@ export default function App() {
   const [isBookingSubmitting, setIsBookingSubmitting] = useState(false);
   const [enquiryPrefillPackage, setEnquiryPrefillPackage] = useState(null);
   const [pendingActivityBooking, setPendingActivityBooking] = useState(null);
+  const [expTourOpen, setExpTourOpen] = useState(false); // a Nuitee tour page is open on the Activities tab
 
   // Users & Role-Based Auth States
   const [currentUser, setCurrentUser] = useState(() => {
@@ -3381,6 +3384,10 @@ export default function App() {
 
           {activeTab === 'activities' && (
             <div>
+              <React.Suspense fallback={null}>
+                <LiteApiExperiencesSection onOpenChange={setExpTourOpen} />
+              </React.Suspense>
+              {!expTourOpen && (<>
               {/* ── Sightseeing & Activities Public Storefront ── */}
               <div className="d-flex align-items-center gap-3 mb-4">
                 <div className="rounded-3 p-2 text-white d-flex align-items-center justify-content-center fs-4" style={{ background: 'linear-gradient(135deg, #0D1B2E 0%, #1E3E62 100%)', width: 44, height: 44 }}>
@@ -3405,6 +3412,7 @@ export default function App() {
                 initialBookingItem={pendingActivityBooking}
                 onClearInitialBooking={() => setPendingActivityBooking(null)}
               />
+              </>)}
             </div>
           )}
 

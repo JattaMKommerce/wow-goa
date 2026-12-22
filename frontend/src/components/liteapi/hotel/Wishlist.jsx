@@ -1,8 +1,12 @@
-import React, { useEffect, useState, useSyncExternalStore } from 'react';
+import React, { Suspense, lazy, useEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { Heart, ImageOff, MapPin, Star, Trash2, X } from 'lucide-react';
+import { Columns3, Heart, ImageOff, MapPin, Star, Trash2, X } from 'lucide-react';
 import { useScrollLock } from '../../../utils/scrollLock';
 import Thumb from './Thumb';
+
+// The comparison table loads only when someone opens it.
+const WishCompare = lazy(() => import('./WishCompare'));
+const COMPARE_MAX = 4;
 
 // The hotel wishlist is kept in this browser (no login needed). Only facts about the stay are saved,
 // never a price: prices change every day, so the list always asks for today's price.
@@ -117,9 +121,13 @@ function Toast() {
   );
 }
 
-function Panel({ onOpen, onClose }) {
+function Panel({ onOpen, onClose, onCompare, canCompare }) {
   const list = useWishlist();
   useScrollLock(true, 'hotel-wishlist');
+  // Stays ticked for "Compare": the first few saved ones to start with, at most COMPARE_MAX.
+  const [picked, setPicked] = useState(() => list.slice(0, COMPARE_MAX).map((h) => h.id));
+  const ticked = picked.filter((id) => list.some((h) => h.id === id));
+  const flip = (id) => setPicked((v) => (v.includes(id) ? v.filter((x) => x !== id) : v.length >= COMPARE_MAX ? v : [...v, id]));
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -156,10 +164,26 @@ function Panel({ onOpen, onClose }) {
                   <button type="button" className="wgw-see" onClick={() => onOpen(h)}>VIEW PRICES</button>
                   <button type="button" className="wgw-del" onClick={() => toggleWishlist(h)} aria-label={`Remove ${h.name}`}><Trash2 size={14} /> Remove</button>
                 </div>
+                {canCompare && list.length > 1 && (
+                  <label className={`wgw-cmp${ticked.includes(h.id) ? ' on' : ''}`}>
+                    <input type="checkbox" className="form-check-input m-0" checked={ticked.includes(h.id)}
+                      disabled={!ticked.includes(h.id) && ticked.length >= COMPARE_MAX} onChange={() => flip(h.id)} />
+                    Compare
+                  </label>
+                )}
               </div>
             </article>
           ))}
         </div>
+        {canCompare && list.length > 1 && (
+          <div className="wgw-cmpbar">
+            <button type="button" className="wgw-cmpgo" disabled={ticked.length < 2}
+              onClick={() => onCompare(list.filter((h) => ticked.includes(h.id)))}>
+              <Columns3 size={16} /> Compare {ticked.length} stays
+            </button>
+            <small>{ticked.length < 2 ? 'Tick at least 2 stays to compare.' : `Price, rooms, facilities and rating side by side (up to ${COMPARE_MAX}).`}</small>
+          </div>
+        )}
         {list.length > 0 && <p className="wgw-foot">Prices change daily, so open a stay to see today&apos;s price for your dates.</p>}
       </aside>
     </div>,
@@ -167,9 +191,13 @@ function Panel({ onOpen, onClose }) {
   );
 }
 
-/** Mount once on the hotel pages: the toast, and the panel opened by openWishlist(). */
-export function WishlistHost({ onOpen }) {
+/**
+ * Mount once on the hotel pages: the toast, the panel opened by openWishlist(), and the side-by-side
+ * comparison of ticked stays (needs query = { checkin, checkout, adults, rooms, children } for prices).
+ */
+export function WishlistHost({ onOpen, query = null }) {
   const [open, setOpen] = useState(false);
+  const [compare, setCompare] = useState(null); // stays being compared, or null
   useEffect(() => {
     const on = () => setOpen(true);
     window.addEventListener('wowgoa:wishlist-open', on);
@@ -178,7 +206,16 @@ export function WishlistHost({ onOpen }) {
   return (
     <>
       <Toast />
-      {open && <Panel onClose={() => setOpen(false)} onOpen={(h) => { setOpen(false); onOpen(h); }} />}
+      {open && !compare && (
+        <Panel onClose={() => setOpen(false)} onOpen={(h) => { setOpen(false); onOpen(h); }}
+          canCompare={Boolean(query)} onCompare={(stays) => setCompare(stays)} />
+      )}
+      {compare && query && (
+        <Suspense fallback={null}>
+          <WishCompare stays={compare} query={query} onClose={() => setCompare(null)}
+            onOpen={(h) => { setCompare(null); setOpen(false); onOpen(h); }} />
+        </Suspense>
+      )}
     </>
   );
 }

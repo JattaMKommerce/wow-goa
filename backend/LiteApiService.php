@@ -60,6 +60,8 @@ final class LiteApiService
             'booking_enabled' => self::isConfigured() && self::bookingAllowed(),
             // 'staff' = only admins can book (real bookings, for testing); the page shows a warning.
             'booking_mode' => self::environment() === 'test' ? 'test' : self::liveBookingMode(),
+            // Voice assistant (mic on the hotels page): needs the AI key and is not switched off (VOICE_AI=off).
+            'voice' => self::groqKey() !== '' && strtolower(self::env('VOICE_AI')) !== 'off',
         ]);
     }
 
@@ -1299,7 +1301,7 @@ final class LiteApiService
     // Nuitee leaves about half of the hotel photos without a caption. A vision model (Groq, the same
     // account as Hannah and Luzia) looks at those once per hotel and files each under one category.
     // Results are kept for 180 days in a folder the web server never serves. A daily cap limits cost.
-    const PHOTO_CAT_KEYS = ['room', 'pool', 'facade', 'spa', 'bathroom', 'views', 'reception', 'common', 'gym', 'dining', 'kitchen', 'kids', 'activities', 'meeting', 'other'];
+    const PHOTO_CAT_KEYS = ['room', 'pool', 'facade', 'entrance', 'parking', 'garden', 'spa', 'bathroom', 'views', 'reception', 'common', 'gym', 'dining', 'kitchen', 'kids', 'activities', 'meeting', 'other'];
     const PHOTO_AI_PER_IMAGE = 3;      // photos in one request (model limit)
     const PHOTO_AI_PER_CALL = 8;       // requests per page call (24 photos); the page calls again for the rest
     const PHOTO_AI_DEFAULT_DAILY = 1500;
@@ -1329,7 +1331,7 @@ final class LiteApiService
     }
 
     /** Groq key: GROQ_API_KEY from the environment, else hannah-secrets.php outside the web folder (as Hannah). */
-    private static function groqKey(): string
+    public static function groqKey(): string
     {
         $k = self::env('GROQ_API_KEY');
         if ($k !== '') return $k;
@@ -1354,7 +1356,13 @@ final class LiteApiService
     private static function photoAiBudget(int $want): int
     {
         $limit = (int)(self::env('PHOTO_AI_DAILY_LIMIT') ?: self::PHOTO_AI_DEFAULT_DAILY);
-        $fh = @fopen(self::photoCatDir() . '/_budget.json', 'c+');
+        return self::dailyBudget(self::photoCatDir() . '/_budget.json', $limit, $want);
+    }
+
+    /** Daily counter in $file: takes up to $want of today's $limit; returns how many may be used. */
+    public static function dailyBudget(string $file, int $limit, int $want): int
+    {
+        $fh = @fopen($file, 'c+');
         if (!$fh) return 0;
         flock($fh, LOCK_EX);
         $b = json_decode((string)stream_get_contents($fh), true);
@@ -1409,8 +1417,11 @@ final class LiteApiService
         $model = self::env('GROQ_VISION_MODEL') ?: 'qwen/qwen3.8-27b';
         $sys = 'You sort hotel photos for a travel website. For each photo pick exactly one category key: '
             . 'room (bedroom, hotel room or suite interior), bathroom, pool (swimming pool), '
-            . 'facade (building exterior, entrance, aerial view of the property), '
-            . 'views (balcony, terrace, garden, sea, beach or scenery), reception (lobby, front desk), '
+            . 'facade (building exterior, aerial view of the property), '
+            . 'entrance (gate, main door, porch, driveway, signboard at the entrance), '
+            . 'parking (car park, parking area, garage), '
+            . 'garden (lawn, garden, plants, trees, landscaped grounds), '
+            . 'views (balcony, terrace, sea, beach, river or scenery seen from the property), reception (lobby, front desk), '
             . 'common (lounge, corridor, shared seating area), gym, spa (spa, massage, sauna, jacuzzi), '
             . 'dining (restaurant, bar, breakfast, food, drinks), kitchen, kids (children\'s play area), '
             . 'activities (games, sports, entertainment), meeting (conference room, banquet hall), '
@@ -1467,7 +1478,131 @@ final class LiteApiService
         return $out;
     }
 
-    private static function cachePath(string $name): string
+    // ── AI Smart Search (Nuitee semantic search, beta) ─────────────────────
+    const AI_SEARCH_SECONDS = 86400;        // same words searched again within a day: no new Nuitee call
+    const AI_SEARCH_DEFAULT_DAILY = 2000;   // new (uncached) searches a day, env AI_SEARCH_DAILY_LIMIT
+    const AI_SEARCH_MIN_GOA = 3;            // fewer Goa stays than this: try again with the words in English
+
+    /**
+     * Hotels that match a description in the customer's own words, e.g. "beach ke paas family resort with pool".
+     * Nuitee's search understands English and Hinglish only, so text in another script or language is first
+     * put into English by the AI (Groq), when its key is set. Only Goa stays from our catalog are returned,
+     * best match first: ['matches' => [{id, score, tags, persona, style, story}], 'english' => text used or '', ...].
+     */
+    public static function aiSearch(string $q): array
+    {
+        $q = trim((string)preg_replace('/\s+/u', ' ', strip_tags($q)));
+        if (mb_strlen($q) < 3) return self::err('Please type a few words about the stay you want.', 400);
+        $q = mb_substr($q, 0, 200);
+        $list = self::hotelList();
+        if (empty($list['success'])) return $list;
+        $goa = [];
+        foreach ((array)$list['hotels'] as $h) $goa[(string)$h['id']] = true;
+
+        $english = '';
+        // Not plain English letters (Devanagari, Cyrillic, accents …): translate first.
+        if (preg_match('/[^\x00-\x7F]/u', $q)) $english = self::aiEnglish($q);
+        $res = self::semanticGoa($english !== '' ? $english : $q, $goa);
+        if (empty($res['success'])) return $res;
+        // Few Goa stays (e.g. Spanish or French typed without accents): one more try in English.
+        if ($english === '' && count($res['matches']) < self::AI_SEARCH_MIN_GOA) {
+            $t = self::aiEnglish($q);
+            if ($t !== '' && strcasecmp($t, $q) !== 0) {
+                $again = self::semanticGoa($t, $goa);
+                if (!empty($again['success']) && count($again['matches']) > count($res['matches'])) { $res = $again; $english = $t; }
+            }
+        }
+        return self::ok(['query' => $q, 'english' => $english, 'matches' => $res['matches'], 'translate' => self::groqKey() !== '']);
+    }
+
+    /** Nuitee semantic search for $text in Goa; keeps only our Goa catalog stays, best score first. */
+    private static function semanticGoa(string $text, array $goa): array
+    {
+        $ask = preg_match('/\bgoa\b/i', $text) ? $text : $text . ' in Goa, India';
+        $file = self::cachePath('ai_search_' . md5(mb_strtolower($ask)));
+        $rows = self::cached($file, self::AI_SEARCH_SECONDS);
+        if ($rows === null) {
+            $limit = (int)(self::env('AI_SEARCH_DAILY_LIMIT') ?: self::AI_SEARCH_DEFAULT_DAILY);
+            if (self::dailyBudget(self::cachePath('ai_search_budget'), $limit, 1) < 1) {
+                return self::err('Smart search is busy today. Please use the filters, or try again tomorrow.', 429);
+            }
+            $r = self::request('GET', '/data/hotels/semantic-search?' . http_build_query(['query' => $ask, 'limit' => 50]), null, self::BASE, 30);
+            if (empty($r['success'])) {
+                if (in_array((int)($r['api_status'] ?? 0), [401, 403], true)) return self::err('Smart search is not available right now. Please use the filters.', 503);
+                return $r;
+            }
+            $rows = [];
+            foreach ((array)($r['json']['data'] ?? []) as $h) {
+                if (!is_array($h) || empty($h['id'])) continue;
+                $rows[] = [
+                    'id' => (string)$h['id'],
+                    'score' => round((float)($h['score'] ?? 0), 3),
+                    'tags' => array_values(array_slice(array_filter(array_map([self::class, 'text'], (array)($h['tags'] ?? []))), 0, 8)),
+                    'persona' => self::text($h['persona'] ?? ''),
+                    'style' => self::text($h['style'] ?? ''),
+                    'story' => mb_substr(self::text($h['story'] ?? ''), 0, 300),
+                ];
+            }
+            self::store($file, $rows);
+        }
+        $out = [];
+        foreach ($rows as $h) if (isset($goa[$h['id']])) $out[] = $h;
+        usort($out, function ($a, $b) { return $b['score'] <=> $a['score']; });
+        return ['success' => true, 'matches' => $out];
+    }
+
+    /** The customer's search put into short English by the AI (Groq); '' when there is no key or no answer. */
+    private static function aiEnglish(string $q): string
+    {
+        $key = self::groqKey();
+        if ($key === '' || !function_exists('curl_init')) return '';
+        $file = self::cachePath('ai_en_' . md5($q));
+        $c = self::cached($file, 30 * 86400);
+        if ($c !== null) return (string)($c['en'] ?? '');
+        $limit = (int)(self::env('AI_SEARCH_DAILY_LIMIT') ?: self::AI_SEARCH_DEFAULT_DAILY);
+        if (self::dailyBudget(self::cachePath('ai_en_budget'), $limit, 1) < 1) return '';
+        $model = self::env('GROQ_TEXT_MODEL') ?: 'openai/gpt-oss-20b';
+        $payload = [
+            'model' => $model,
+            'messages' => [
+                ['role' => 'system', 'content' => 'You translate a traveller\'s hotel search, written in any language, into short plain English '
+                    . 'for a hotel search engine. Keep place names (beaches, villages) as they are. Do not add anything. '
+                    . 'Reply with the English search text only, no quotes, no notes.'],
+                ['role' => 'user', 'content' => $q],
+            ],
+            'temperature' => 0,
+            'max_completion_tokens' => 80,
+        ];
+        // gpt-oss thinks before answering: keep the thinking short and leave tokens for it.
+        if (strpos($model, 'gpt-oss') !== false) { $payload['reasoning_effort'] = 'low'; $payload['max_completion_tokens'] = 500; }
+        $ch = curl_init(rtrim(self::env('GROQ_API_BASE') ?: 'https://api.groq.com/openai/v1', '/') . '/chat/completions');
+        $opts = [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $key, 'Content-Type: application/json'],
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT => 15,
+        ];
+        if (PHP_OS_FAMILY === 'Windows' && !ini_get('curl.cainfo') && !ini_get('openssl.cafile') && defined('CURLSSLOPT_NATIVE_CA')) {
+            $opts[CURLOPT_SSL_OPTIONS] = CURLSSLOPT_NATIVE_CA;
+        }
+        curl_setopt_array($ch, $opts);
+        $body = (string)curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        unset($ch);
+        if ($code !== 200) { error_log('AI search translate: HTTP ' . $code); return ''; }
+        $json = json_decode($body, true);
+        $en = (string)($json['choices'][0]['message']['content'] ?? '');
+        $en = trim((string)preg_replace('/<think>.*?<\/think>/s', '', $en), " \t\n\r\"'");
+        $en = mb_substr((string)preg_replace('/\s+/u', ' ', $en), 0, 200);
+        // Only English letters are useful to Nuitee; anything else means the model did not translate.
+        if ($en === '' || preg_match('/[^\x00-\x7F]/u', $en)) $en = '';
+        self::store($file, ['en' => $en]);
+        return $en;
+    }
+
+    public static function cachePath(string $name): string
     {
         // Test (sand_) and live (prod_) results are cached apart, so switching keys never shows old data.
         return rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'wg_liteapi_' . self::environment() . '_' . preg_replace('/[^a-z0-9_]/i', '', $name) . '.json';

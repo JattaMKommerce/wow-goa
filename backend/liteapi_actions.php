@@ -6,6 +6,14 @@
  *   action=liteapi_status                                        -> { configured }
  *   action=liteapi_search  checkin, checkout, adults             -> Goa hotels with cheapest price
  *   action=liteapi_hotel   hotel_id, [checkin, checkout, adults] -> details (+ rooms and prices)
+ *   action=liteapi_ai_search q                                   -> Goa stays matching a description in any language (AI)
+ *
+ * Experiences = Goa tours & activities (LiteApiExperiences.php), prices in INR with the "activity" markup:
+ *   action=liteapi_exp_status                                    -> { enabled } (switched on for our Nuitee key)
+ *   action=liteapi_exp_tours   q, category, price_min, price_max, rating_min, duration, free_cancel, pickup, sort, offset, limit
+ *   action=liteapi_exp_tour    tour_id                           -> tour page + reviews + open dates + ticket types
+ *   action=liteapi_exp_reviews tour_id, offset
+ *   action=liteapi_exp_options tour_id, date, people {adult: 2, child: 1} -> options with time slots and group totals
  *   action=liteapi_payment_info                                  -> WOW GOA UPI ID for the static QR
  *   action=liteapi_prebook offer_id                              -> confirmed price for one room
  *   action=liteapi_book    prebook_id, first_name, last_name, phone, email, remark, utr
@@ -188,6 +196,26 @@ function liteapiHandleAction(PDO $pdo, string $action, array $p): void
     }
     if ($action === 'liteapi_hotel_photo_cats') {
         liteapiRespond(LiteApiService::photoCats((string)($p['hotel_id'] ?? '')));
+    }
+    if (strpos($action, 'liteapi_exp_') === 0) {
+        require_once __DIR__ . '/LiteApiExperiences.php';
+        $sell = function (float $amount, string $currency) use ($pdo) { return liteapiSell($pdo, 'activity', hotelbedsToInr($amount, $currency)); };
+        if ($action === 'liteapi_exp_status') liteapiRespond(LiteApiExperiences::status());
+        if ($action === 'liteapi_exp_tours') liteapiRespond(LiteApiExperiences::tours($p, $sell));
+        if ($action === 'liteapi_exp_tour') liteapiRespond(LiteApiExperiences::tour((string)($p['tour_id'] ?? ''), $sell));
+        if ($action === 'liteapi_exp_reviews') liteapiRespond(LiteApiExperiences::reviews((string)($p['tour_id'] ?? ''), (int)($p['offset'] ?? 0)));
+        if ($action === 'liteapi_exp_options') {
+            $people = $p['people'] ?? [];
+            if (is_string($people)) $people = json_decode($people, true) ?: [];
+            liteapiRespond(LiteApiExperiences::options((string)($p['tour_id'] ?? ''), (string)($p['date'] ?? ''), is_array($people) ? $people : [], $sell));
+        }
+    }
+    if ($action === 'liteapi_ai_search') {
+        liteapiRespond(LiteApiService::aiSearch((string)($p['q'] ?? '')));
+    }
+    if ($action === 'liteapi_voice' || $action === 'liteapi_voice_say') {
+        require_once __DIR__ . '/HotelVoiceAI.php';
+        liteapiRespond($action === 'liteapi_voice' ? HotelVoiceAI::turn($p) : HotelVoiceAI::say($p));
     }
     if ($action === 'liteapi_hotel_reviews') {
         liteapiRespond(LiteApiService::reviews((string)($p['hotel_id'] ?? '')));

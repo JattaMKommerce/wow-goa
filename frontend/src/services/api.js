@@ -4914,6 +4914,15 @@ export const liteapiHotelReviews = (hotelId) => hotelbedsCall('liteapi_hotel_rev
 export const liteapiHotelPhotoCats = (hotelId) => hotelbedsCall('liteapi_hotel_photo_cats', { hotel_id: hotelId });
 export const liteapiHotelCard = (hotelId) => hotelbedsCall('liteapi_hotel_card', { hotel_id: hotelId });
 export const liteapiHotelFlex = (params) => hotelbedsCall('liteapi_hotel_flex', params);
+export const liteapiAiSearch = (q) => hotelbedsCall('liteapi_ai_search', { q });
+export const liteapiVoice = (params) => hotelbedsCall('liteapi_voice', params);
+export const liteapiVoiceSay = (params) => hotelbedsCall('liteapi_voice_say', params);
+// Nuitee Experiences: Goa tours & activities (prices in INR with WOW GOA markup)
+export const liteapiExpStatus = () => hotelbedsCall('liteapi_exp_status');
+export const liteapiExpTours = (params) => hotelbedsCall('liteapi_exp_tours', params);
+export const liteapiExpTour = (tourId) => hotelbedsCall('liteapi_exp_tour', { tour_id: tourId });
+export const liteapiExpReviews = (tourId, offset) => hotelbedsCall('liteapi_exp_reviews', { tour_id: tourId, offset });
+export const liteapiExpOptions = (tourId, date, people) => hotelbedsCall('liteapi_exp_options', { tour_id: tourId, date, people });
 export const liteapiPaymentInfo = () => hotelbedsCall('liteapi_payment_info');
 export const liteapiPrebook = (offerId) => hotelbedsCall('liteapi_prebook', { offer_id: offerId });
 export const liteapiBook = (params) => hotelbedsCall('liteapi_book', params);

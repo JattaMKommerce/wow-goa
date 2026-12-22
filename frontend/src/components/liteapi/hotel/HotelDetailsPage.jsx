@@ -21,6 +21,7 @@ import SimilarCompare from './SimilarCompare';
 import HotelBookingReview from './HotelBookingReview';
 import HotelGuestsPicker from './HotelGuestsPicker';
 import { guestsText } from './hotelQuery';
+import { setVoiceCtx, useVoiceCmd, voiceNote } from './voiceBus';
 import { taxAtHotelText } from './hotelTax';
 import './hotelDetails.css';
 import Thumb from './Thumb';
@@ -160,8 +161,15 @@ export default function HotelDetailsPage({
   }, [aiFor]);
   const photoGroups = useMemo(() => groupHotelPhotos(d ? d.images : [], aiCats), [d, aiCats]);
   const allPhotos = (d && d.images ? d.images.map((x) => x.url) : []);
-  const roomPhotoCount = (d ? d.room_types || [] : []).reduce((n, t) => n + (t.photos ? t.photos.length : 0), 0);
-  const photoCount = photoGroups.reduce((n, g) => n + g.photos.length, 0) + roomPhotoCount;
+  // Same count as the photo page: room-type photos join "Room", a picture already there is not counted twice.
+  const photoCount = useMemo(() => {
+    const pic = (u) => (String(u).match(/(\d{6,})\.[a-z]+(?:\?|$)/i) || [])[1] || String(u);
+    const roomGroup = photoGroups.find((g) => g.key === 'room');
+    const seen = new Set((roomGroup ? roomGroup.photos : []).map(pic));
+    let extra = 0;
+    (d ? d.room_types || [] : []).forEach((t) => (t.photos || []).forEach((u) => { const k = pic(u); if (!seen.has(k)) { seen.add(k); extra += 1; } }));
+    return photoGroups.reduce((n, g) => n + g.photos.length, 0) + extra;
+  }, [photoGroups, d]);
 
   // Prices grouped under their room type; prices with no matching room type go to "Other room options".
   const groups = useMemo(() => {
@@ -288,6 +296,49 @@ export default function HotelDetailsPage({
     photosOpened.current = true;
     if (photoGroups.length) setGallery({ title: name, groups: photoGroups, startAt: null });
   }, [d]);
+
+  // Voice assistant (hooks: above the early return). The hotel in a few words, and its commands.
+  const roomGroups = groups.filter((g) => g.id !== '_other');
+  useEffect(() => {
+    if (!d) return;
+    setVoiceCtx('hotel', {
+      id: d.id, name, stars: Number(d.stars) || 0, rating: Number(d.rating) || null, reviews: Number(d.review_count) || 0,
+      area: (preview && preview.area) || d.city || '', address: d.address || '',
+      beach: geo && geo.beach ? `${formatDistance(geo.beach.km)} from ${geo.beach.name}` : '',
+      checkin_time: d.checkin_time || '', checkout_time: d.checkout_time || '',
+      facilities: (d.facilities || []).slice(0, 25), guests_liked: (d.pros || []).slice(0, 4),
+      nights, rooms_available: roomGroups.length,
+      rooms: roomGroups.slice(0, 8).map((g, i) => {
+        const t = g.type || {};
+        return {
+          n: i + 1, name: g.name, price_per_night_inr: Math.round(g.from / nights), meal: boardTitle(g.rates[0].board),
+          free_cancellation: g.rates.some((r) => r.refundable), breakfast_option: g.rates.some((r) => isBreakfast(r.board)),
+          size: t.size || '', view: t.view || '', beds: (t.beds || []).join(', '), sleeps: t.max_occupancy || null,
+          amenities: (t.amenities || []).slice(0, 10),
+        };
+      }),
+    });
+  }, [d, groups, nights, geo]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => setVoiceCtx('hotel', null), []);
+  useVoiceCmd((a) => {
+    if (!d) return;
+    if (a.type === 'photos') {
+      if (photoGroups.length) setGallery({ title: name, groups: photoGroups, startAt: null });
+    } else if (a.type === 'rooms' && !pre) {
+      setGallery(null); goTo('rooms');
+    } else if (a.type === 'room_info' && !pre) {
+      const g = roomGroups[(a.n || 1) - 1];
+      const el = g && document.getElementById(`wghd-rt-${g.id}`);
+      setGallery(null);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); else goTo('rooms');
+    } else if (a.type === 'book' && !pre) {
+      if (!bookingEnabled) { voiceNote('Online booking is not open on this site yet. Please call or WhatsApp WOW GOA to book.'); return; }
+      const g = a.n ? roomGroups[a.n - 1] : null;
+      const r = g ? g.rates[0] : best && best.rate;
+      setGallery(null);
+      if (r) book(r); else voiceNote('No room is free on these dates. Please try other dates.');
+    }
+  });
 
   if (pre && d) {
     return (
@@ -632,7 +683,7 @@ export default function HotelDetailsPage({
       )}
 
       {rateInfo && (
-        <RatePolicy rate={rateInfo.rate} title={boardTitle(rateInfo.rate.board)} roomName={rateInfo.group.name} nights={nights} roomsN={roomsN}
+        <RatePolicy rate={rateInfo.rate} title={boardTitle(rateInfo.rate.board)} roomName={rateInfo.group.name} room={rateInfo.group.type} nights={nights} roomsN={roomsN}
           checkin={query.checkin} checkinTime={d ? d.checkin_time : ''} onClose={() => setRateInfo(null)} />
       )}
       {foodOpen !== false && d && (

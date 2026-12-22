@@ -646,3 +646,11 @@ button.wgfx-card:hover { border-color: #FDBA74; transform: translateY(-2px); box
 .wgsc-col .row.no { color: #94A3B8; text-decoration: line-through; }
 .wgsc-note { margin: 6px 0 0; font-size: 11.5px; color: #94A3B8; }
 @media (prefers-reduced-motion: reduce) { .wgsc-top .img:hover img { transform: none; } }
+
+/* Price "More Details": Room Details section (RatePolicy.jsx) */
+.wgrp-facts { margin: 0 0 12px; }
+.wgrp-amen { list-style: none; padding: 0; margin: 0 0 6px; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 14px; font-size: 13.5px; color: #334155; }
+.wgrp-amen li { display: flex; align-items: flex-start; gap: 6px; }
+.wgrp-amen svg { color: #059669; flex-shrink: 0; margin-top: 3px; }
+.wgrp-desc { margin: 0 0 4px; font-size: 13.5px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.wgrp-desc.all { display: block; -webkit-line-clamp: unset; }

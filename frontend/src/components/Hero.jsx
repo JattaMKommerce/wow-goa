@@ -1919,6 +1919,38 @@ export default function Hero({
         .hero-trip-pill.on .dot { background: #EA580C; border-color: #EA580C; color: #ffffff; }
         .hero-trip-pill:focus-visible { box-shadow: 0 0 0 2px #EA580C; }
 
+        /* ── HOME SEARCH CARD: bright warm cream card and tab bar, brown text, deep orange highlights (chosen 21 Dec). The results-page bar (.hero-compact) keeps its own look. ── */
+        .wow-luxury-hero-container:not(.hero-compact) .hero-search-glass-card {
+          background: radial-gradient(120% 90% at 50% 0%, #FFFFFF 0%, #FFFCF5 45%, #FFF4DC 100%);
+          border: 1px solid rgba(255, 255, 255, 0.9);
+          box-shadow: 0 24px 60px rgba(40, 20, 0, 0.45), 0 0 0 1px rgba(245, 197, 24, 0.25), inset 0 1px 0 #ffffff;
+        }
+        .wow-luxury-hero-container:not(.hero-compact) .hero-search-tabs {
+          background: linear-gradient(180deg, #FFFFFF 0%, #FFFAEE 100%);
+          border-color: #F6E3BF;
+          box-shadow: 0 10px 26px rgba(120, 70, 0, 0.18);
+        }
+        .wow-luxury-hero-container:not(.hero-compact) .hero-tab-btn { color: #6B4F2A; }
+        .wow-luxury-hero-container:not(.hero-compact) .hero-tab-btn svg { color: #7C5A2E; }
+        .wow-luxury-hero-container:not(.hero-compact) .hero-tab-btn.active { color: #C2410C; border-bottom-color: #EA580C; }
+        .wow-luxury-hero-container:not(.hero-compact) .hero-tab-btn.active svg { color: #C2410C; }
+        .wow-luxury-hero-container:not(.hero-compact) .hero-tagline, .wow-luxury-hero-container:not(.hero-compact) .hero-trip-tag { color: #6B4F2A; }
+        .wow-luxury-hero-container:not(.hero-compact) .hero-search-fields-grid { border-color: #F1DDB8; background: #FFFFFF; box-shadow: 0 2px 10px rgba(180, 120, 20, 0.08); }
+        .wow-luxury-hero-container:not(.hero-compact) .search-field-box { border-right-color: #F1DDB8; }
+        .wow-luxury-hero-container:not(.hero-compact) .search-field-box:hover, .wow-luxury-hero-container:not(.hero-compact) .search-field-box:focus-within { background: #FFF7E6; }
+        .wow-luxury-hero-container:not(.hero-compact) .search-field-label { color: #8A6A3F; }
+        .wow-luxury-hero-container:not(.hero-compact) .search-field-input, .wow-luxury-hero-container:not(.hero-compact) .hero-big-val, .wow-luxury-hero-container:not(.hero-compact) .hero-mix-val { color: #3B2A14; }
+        .wow-luxury-hero-container:not(.hero-compact) .hero-sub-val { color: #8A6A3F; }
+        .wow-luxury-hero-container:not(.hero-compact) .hero-trip-pill { color: #6B4F2A; }
+        .wow-luxury-hero-container:not(.hero-compact) .hero-trip-pill.on { background: #FFEBC2; color: #3B2A14; }
+        .wow-luxury-hero-container:not(.hero-compact) .hero-recent-chip { background: #FFFFFF; border-color: #F1DDB8; color: #3B2A14; }
+        .wow-luxury-hero-container:not(.hero-compact) .hero-swap-btn { background: #FFFFFF; border-color: #F1DDB8; }
+        .wow-luxury-hero-container:not(.hero-compact) .hero-tagline {
+          width: max-content; max-width: 100%; margin: 10px auto 8px; padding: 4px 14px; border-radius: 999px;
+          background: #FFF1D6; border: 1px solid #F6DDAA; color: #8A4B08;
+        }
+        @media (max-width: 991px) { .wow-luxury-hero-container:not(.hero-compact) .hero-search-fields-grid .search-field-box { border-color: #EFD9B6 !important; } }
+
         /* ── RESULTS PAGE (after a search): slim navy header, small service icons, one-line search ── */
         .wow-luxury-hero-container.hero-compact {
           height: auto;
