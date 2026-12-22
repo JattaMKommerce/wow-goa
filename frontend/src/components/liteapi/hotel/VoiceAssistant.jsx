@@ -11,7 +11,8 @@ const QUIET_MS = 1500;       // a question ends after 1.5 s of quiet once the cu
 const NO_SPEECH_MS = 8000;   // nothing said for 8 s: start a fresh listen (the mic stays on)
 const IDLE_OFF_MS = 300000;  // safety: nobody spoke for 5 minutes -> mic off (a forgotten tab, a noisy room)
 const NEXT_MS = 450;         // pause between the reply and listening again
-const SPEECH_RMS = 0.035;    // loudness that counts as speaking
+const SPEECH_RMS = 0.045;    // loudness that counts as speaking
+const SPEECH_MIN_MS = 400;   // at least this much loud sound before it counts as a question (not a cough, a fan, a click)
 
 /** What the page shows now, small enough for the AI (sent with every question). */
 function pageContext() {
@@ -288,6 +289,8 @@ export function useVoiceAssistant(ready = true) {
       const buf = new Uint8Array(an.fftSize);
       const t0 = Date.now();
       let quietFrom = t0;
+      let last = t0;
+      let loudMs = 0; // how long it has been loud: speech, not a single bang
       const loop = () => {
         if (rec.current !== r || mr.state !== 'recording') return;
         an.getByteTimeDomainData(buf);
@@ -296,7 +299,12 @@ export function useVoiceAssistant(ready = true) {
         const rms = Math.sqrt(sum / buf.length);
         setLevel(Math.min(1, rms * 6));
         const now = Date.now();
-        if (rms > SPEECH_RMS) { r.spoke = true; quietFrom = now; lastVoice.current = now; }
+        if (rms > SPEECH_RMS) {
+          loudMs += Math.min(100, now - last);
+          quietFrom = now;
+          if (loudMs >= SPEECH_MIN_MS) { r.spoke = true; lastVoice.current = now; }
+        }
+        last = now;
         if (r.spoke && now - quietFrom > QUIET_MS) { finishListen(); return; }
         if (!r.spoke && now - t0 > NO_SPEECH_MS) { abortListen(); return; } // silence: start a fresh listen
         requestAnimationFrame(loop);
@@ -440,33 +448,33 @@ export function VoiceCall({ v }) {
   const caption = v.err || (v.lastAi && v.lastAi.text) || (v.lastMe && `“${v.lastMe.text}”`) || 'Speak in any language, e.g. “best 5 star hotels near the beach”';
 
   const ui = small ? (
-    <button type="button" className={`wgc-pill ${state}`} onClick={() => setSmall(false)} aria-label="Open the voice call">
+    <button type="button" className={`wgvc-pill ${state}`} onClick={() => setSmall(false)} aria-label="Open the voice call">
       <i /> On call · {time} <span>{label}</span>
     </button>
   ) : (
-    <div className={`wgc ${state}`} role="region" aria-label="Voice call with the WOW GOA assistant">
-      <div className="wgc-head">
-        <div className="wgc-av" style={{ '--lv': state === 'listening' ? v.level : 0 }}>
-          <span className="wgc-r r1" /><span className="wgc-r r2" />
-          <div className="wgc-face"><Sparkles size={20} /></div>
+    <div className={`wgvc ${state}`} role="region" aria-label="Voice call with the WOW GOA assistant">
+      <div className="wgvc-head">
+        <div className="wgvc-av" style={{ '--lv': state === 'listening' ? v.level : 0 }}>
+          <span className="wgvc-r r1" /><span className="wgvc-r r2" />
+          <div className="wgvc-face"><Sparkles size={20} /></div>
         </div>
-        <div className="wgc-who">
+        <div className="wgvc-who">
           <b>WOW GOA Assistant</b>
-          <span className="wgc-st">{label} · <em>{time}</em></span>
+          <span className="wgvc-st">{label} · <em>{time}</em></span>
         </div>
-        <button type="button" className="wgc-min" onClick={() => setSmall(true)} aria-label="Make the call small" title="Minimise"><ChevronDown size={16} /></button>
+        <button type="button" className="wgvc-min" onClick={() => setSmall(true)} aria-label="Make the call small" title="Minimise"><ChevronDown size={16} /></button>
       </div>
-      <p className={`wgc-cap${v.err ? ' err' : ''}${!v.lastAi && !v.lastMe && !v.err ? ' hint' : ''}`} aria-live="polite">{caption}</p>
-      <div className="wgc-btns">
-        <button type="button" className={`wgc-b${v.speakOn ? ' on' : ''}`} onClick={v.toggleSpeak} aria-pressed={v.speakOn}
+      <p className={`wgvc-cap${v.err ? ' err' : ''}${!v.lastAi && !v.lastMe && !v.err ? ' hint' : ''}`} aria-live="polite">{caption}</p>
+      <div className="wgvc-btns">
+        <button type="button" className={`wgvc-b${v.speakOn ? ' on' : ''}`} onClick={v.toggleSpeak} aria-pressed={v.speakOn}
           title={v.speakOn ? 'Speaker on' : 'Speaker off'} aria-label={v.speakOn ? 'Speaker on: tap to mute the assistant' : 'Speaker off: tap to hear the assistant'}>
           {v.speakOn ? <Volume2 size={17} /> : <VolumeX size={17} />}
         </button>
-        <button type="button" className={`wgc-b${v.muted ? ' on' : ''}`} onClick={v.toggleMute} aria-pressed={v.muted}
+        <button type="button" className={`wgvc-b${v.muted ? ' on' : ''}`} onClick={v.toggleMute} aria-pressed={v.muted}
           title={v.muted ? 'Unmute' : 'Mute'} aria-label={v.muted ? 'Microphone muted: tap to talk again' : 'Mute the microphone'}>
           {v.muted ? <MicOff size={17} /> : <Mic size={17} />}
         </button>
-        <button type="button" className="wgc-b end" onClick={v.end} title="End call" aria-label="End the voice call">
+        <button type="button" className="wgvc-b end" onClick={v.end} title="End call" aria-label="End the voice call">
           <PhoneOff size={17} />
         </button>
       </div>

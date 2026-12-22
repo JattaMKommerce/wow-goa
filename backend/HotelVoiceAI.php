@@ -220,8 +220,8 @@ TXT;
                 'response_format' => ['type' => 'json_object'],
             ];
             if (strpos($model, 'gpt-oss') !== false) { $req['reasoning_effort'] = 'low'; $req['max_completion_tokens'] = $maxTokens + 600; }
-            [$code, $body] = self::groq('/chat/completions', json_encode($req, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'application/json', 25);
-            if ($code === 429) return null; // over Groq's limit: a smaller model will not help this minute
+            [$code, $body] = self::groq('/chat/completions', json_encode($req, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'application/json', 12);
+            // Any failure (also 429 "too many requests": each Groq model has its own per-minute limit): try the next model.
             if ($code !== 200) { error_log('voice AI chat: ' . $model . ' HTTP ' . $code . ' ' . substr($body, 0, 160)); continue; }
             $json = json_decode($body, true);
             $text = (string)preg_replace('/<think>.*?<\/think>/s', '', (string)($json['choices'][0]['message']['content'] ?? ''));
@@ -246,23 +246,27 @@ TXT;
         $file = $tmp . '.' . $ext;
         @rename($tmp, $file);
         file_put_contents($file, $raw);
+        // Each Whisper model has its own daily limit (free plan: 100 a day): when one is used up or fails, try the other.
+        $models = array_values(array_unique(array_filter([self::env('GROQ_STT_MODEL'), 'whisper-large-v3-turbo', 'whisper-large-v3'])));
+        $code = 0; $body = '';
         try {
-            [$code, $body] = self::groq('/audio/transcriptions', [
-                'file' => new CURLFile($file, self::AUDIO_TYPES[$ext], 'speech.' . $ext),
-                'model' => self::env('GROQ_STT_MODEL') ?: 'whisper-large-v3-turbo',
-                'response_format' => 'verbose_json',
-                'temperature' => '0',
-                // Helps Whisper spell Goa places and hotel words right.
-                'prompt' => 'Goa hotel booking. Calangute, Baga, Candolim, Anjuna, Vagator, Panaji, Colva, Benaulim, Palolem, Morjim, Arambol. 5 star resort, sea view, swimming pool, breakfast.',
-            ], '', 40);
+            foreach ($models as $model) {
+                [$code, $body] = self::groq('/audio/transcriptions', [
+                    'file' => new CURLFile($file, self::AUDIO_TYPES[$ext], 'speech.' . $ext),
+                    'model' => $model,
+                    'response_format' => 'verbose_json',
+                    'temperature' => '0',
+                    // Helps Whisper spell Goa places and hotel words right.
+                    'prompt' => 'Goa hotel booking. Calangute, Baga, Candolim, Anjuna, Vagator, Panaji, Colva, Benaulim, Palolem, Morjim, Arambol. 5 star resort, sea view, swimming pool, breakfast.',
+                ], '', 20);
+                if ($code === 200) break;
+                error_log('voice AI speech: ' . $model . ' HTTP ' . $code . ' ' . substr($body, 0, 160));
+            }
         } finally {
             @unlink($file);
         }
-        if ($code === 429) return self::err('Too many voice requests right now. Please wait a minute.', 429);
-        if ($code !== 200) {
-            error_log('voice AI speech: HTTP ' . $code . ' ' . substr($body, 0, 200));
-            return self::err('Could not understand the recording. Please try again.', 502);
-        }
+        if ($code === 429) return self::err('Voice search has reached today\'s limit. Please type your search, or try again later.', 429);
+        if ($code !== 200) return self::err('Could not understand the recording. Please try again.', 502);
         $json = json_decode($body, true);
         $text = trim((string)($json['text'] ?? ''));
         return ['success' => true, 'text' => $text, 'lang' => strtolower(trim((string)($json['language'] ?? '')))];
