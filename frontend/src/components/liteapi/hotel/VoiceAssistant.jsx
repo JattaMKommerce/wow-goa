@@ -3,9 +3,10 @@ import { createPortal } from 'react-dom';
 import { ChevronDown, Loader2, Mic, MicOff, PhoneOff, Sparkles, Square, Volume2, VolumeX, X } from 'lucide-react';
 import * as api from '../../../services/api';
 import { canRecord, sendVoiceCmd, voiceCtx } from './voiceBus';
+import { LANGS, getSiteLanguage } from '../../../utils/siteLanguage';
 
 const SPEAK_KEY = 'wg_voice_speak';
-const VOICE_LANG = 'en-IN';  // the assistant always answers in English (customers may speak any language)
+const VOICE_LANG = 'en-IN';  // English voice (site in English, and the pages' own notes)
 const MAX_MS = 30000;        // one question is at most 30 seconds
 const QUIET_MS = 1500;       // a question ends after 1.5 s of quiet once the customer has spoken
 const NO_SPEECH_MS = 8000;   // nothing said for 8 s: start a fresh listen (the mic stays on)
@@ -41,15 +42,52 @@ function scrollPage(dir) {
   else window.scrollBy({ top: dir === 'up' ? -step : step, behavior: 'smooth' });
 }
 
-/** Speaks English text with the browser's own voice. */
-function speakOut(text, onEnd) {
+const NAMES = Object.fromEntries(LANGS);
+// Google's language codes -> the codes browser voices use.
+const TTS_CODE = { iw: 'he', jw: 'jv', gom: 'kok', 'mni-Mtei': 'mni', pt: 'pt-BR' };
+// Most browsers have no voice for these: a Hindi voice reads Devanagari well enough.
+const TTS_FALLBACK = { kok: 'hi', mr: 'hi', ne: 'hi', sa: 'hi', mai: 'hi', bho: 'hi', doi: 'hi', awa: 'hi' };
+
+/** The language picked in the website's language menu, for the AI: { code, name }, or null for English. */
+function replyLang() {
+  const code = getSiteLanguage();
+  if (!code || code === 'en') return null;
+  return { code, name: NAMES[code] || code };
+}
+
+/** A voice for a language tag ("hi", "ru", "zh-CN"): exact, then the Indian one, then any of that language. */
+function findVoice(voices, tag) {
+  const norm = (t) => (t || '').toLowerCase().replace('_', '-');
+  const want = norm(tag);
+  const base = want.split('-')[0];
+  return voices.find((x) => norm(x.lang) === want)
+    || (want.includes('-') ? null : voices.find((x) => norm(x.lang) === base + '-in'))
+    || voices.find((x) => norm(x.lang).split('-')[0] === base) || null;
+}
+
+/**
+ * Speaks text with the browser's own voice. english = the pages' own notes (always English); other replies are
+ * in the site's language and get a voice for it. If the browser has no voice for that language nothing is
+ * spoken (the reply still shows on screen), so it is never read out in the wrong language.
+ */
+function speakOut(text, onEnd, english = false) {
   const ss = window.speechSynthesis;
   if (!ss || !text) { onEnd(); return; }
   // No cancel here: a results summary waits for the line before it to finish (a new question stops both).
   const u = new SpeechSynthesisUtterance(text);
-  u.lang = VOICE_LANG;
   const voices = ss.getVoices() || [];
-  const v = voices.find((x) => x.lang === VOICE_LANG) || voices.find((x) => (x.lang || '').toLowerCase().startsWith('en'));
+  const site = english ? null : replyLang();
+  let v = null;
+  if (site) {
+    const tag = TTS_CODE[site.code] || site.code;
+    const fb = TTS_FALLBACK[tag.split('-')[0]];
+    v = findVoice(voices, tag) || (fb ? findVoice(voices, fb) : null);
+    if (!v && voices.length) { onEnd(); return; }
+    u.lang = v ? v.lang : tag;
+  } else {
+    u.lang = VOICE_LANG;
+    v = voices.find((x) => x.lang === VOICE_LANG) || voices.find((x) => (x.lang || '').toLowerCase().startsWith('en'));
+  }
   if (v) u.voice = v;
   u.onend = onEnd;
   u.onerror = onEnd;
@@ -59,7 +97,7 @@ function speakOut(text, onEnd) {
 /**
  * WOW GOA voice assistant (lives in the hotels section, so it keeps going from the list to a hotel and its
  * booking page). Conversation mode: one tap turns the mic ON and it stays on. The customer speaks in any
- * language, the AI answers in English (spoken, unless voice is switched off) and moves the page, then the
+ * language, the AI answers in English, or in the language picked in the website's language menu (spoken, unless voice is switched off) and moves the page, then the
  * mic listens again by itself. A second tap turns it OFF. It never listens while it is talking, so it does
  * not hear itself. It never pays: the customer presses Pay.
  */
@@ -144,9 +182,9 @@ export function useVoiceAssistant(ready = true) {
     if (note) add({ role: 'note', text: note });
   };
 
-  const say = (text) => {
+  const say = (text, act = '') => {
     if (!text) { setStatus('idle'); return; }
-    add({ role: 'ai', text });
+    add({ role: 'ai', text, act }); // act: the server checks "confirm" against the read-back turn by it
     if (!speakRef.current || !window.speechSynthesis) { setStatus('idle'); return; }
     setStatus('speaking');
     speakOut(text, () => {
@@ -160,7 +198,7 @@ export function useVoiceAssistant(ready = true) {
   const summarise = (kind, facts, turn) => {
     if (rec.current && !rec.current.spoke) abortListen();
     setStatus('thinking');
-    api.liteapiVoiceSay({ kind, facts, english: (turn && turn.english) || '' }).then((res) => {
+    api.liteapiVoiceSay({ kind, facts, english: (turn && turn.english) || '', reply_lang: replyLang() }).then((res) => {
       if (res && res.success && res.reply) say(res.reply);
       else setStatus('idle');
     });
@@ -177,7 +215,7 @@ export function useVoiceAssistant(ready = true) {
       if (rec.current && !rec.current.spoke) abortListen();
       else if (rec.current) return; // the customer is talking: show it only
       setStatus('speaking');
-      speakOut(text, () => { if (statusRef.current === 'speaking' && !talking()) setStatus('idle'); });
+      speakOut(text, () => { if (statusRef.current === 'speaking' && !talking()) setStatus('idle'); }, true);
     };
     const onCtx = (e) => {
       const w = waitHotel.current;
@@ -214,8 +252,8 @@ export function useVoiceAssistant(ready = true) {
 
   const ask = (payload) => {
     setStatus('thinking'); setErr('');
-    const history = msgsRef.current.filter((m) => m.role !== 'note').slice(-6).map((m) => ({ role: m.role === 'ai' ? 'ai' : 'customer', text: m.text }));
-    api.liteapiVoice({ ...payload, ctx: pageContext(), history }).then((res) => {
+    const history = msgsRef.current.filter((m) => m.role !== 'note').slice(-6).map((m) => ({ role: m.role === 'ai' ? 'ai' : 'customer', text: m.text, act: m.act || '' }));
+    api.liteapiVoice({ ...payload, ctx: pageContext(), history, reply_lang: replyLang() }).then((res) => {
       if (!res || !res.success) {
         const code = res && res.http_code;
         const msg = (res && res.error) || 'The assistant did not answer. Please try again.';
@@ -233,7 +271,7 @@ export function useVoiceAssistant(ready = true) {
       const turn = { english: res.english };
       if (a.type === 'scroll') { scrollPage(a.dir); setStatus('idle'); return; } // move the page, no talking
       if (a.type === 'open') waitHotel.current = turn;
-      say(res.reply);
+      say(res.reply, a.type);
       if (a.type !== 'none') sendVoiceCmd({ ...a, ...turn });
     });
   };
@@ -410,7 +448,7 @@ export function VoiceLine({ v, compact = false }) {
         {!listening && v.lastMe && <div className="wgv-me"><Mic size={13} /> <span>{v.lastMe.text}</span></div>}
         {busy && <div className="wgv-st"><Loader2 size={13} className="la-spin" /> Thinking…</div>}
         {!busy && !listening && v.lastAi && (
-          <div className={`wgv-ai${v.lastAi.role === 'note' ? ' note' : ''}`}><Sparkles size={13} /> <span>{v.lastAi.text}</span></div>
+          <div className={`wgv-ai${v.lastAi.role === 'note' ? ' note' : ''}`}><Sparkles size={13} /> <span className={v.lastAi.role === 'ai' ? 'notranslate' : undefined}>{v.lastAi.text}</span></div>
         )}
         {v.err && <div className="wgv-err">{v.err}</div>}
       </div>
@@ -464,7 +502,7 @@ export function VoiceCall({ v }) {
         </div>
         <button type="button" className="wgvc-min" onClick={() => setSmall(true)} aria-label="Make the call small" title="Minimise"><ChevronDown size={16} /></button>
       </div>
-      <p className={`wgvc-cap${v.err ? ' err' : ''}${!v.lastAi && !v.lastMe && !v.err ? ' hint' : ''}`} aria-live="polite">{caption}</p>
+      <p className={`wgvc-cap${v.err ? ' err' : ''}${!v.lastAi && !v.lastMe && !v.err ? ' hint' : ''}${!v.err && v.lastAi && v.lastAi.role === 'ai' ? ' notranslate' : ''}`} aria-live="polite">{caption}</p>
       <div className="wgvc-btns">
         <button type="button" className={`wgvc-b${v.speakOn ? ' on' : ''}`} onClick={v.toggleSpeak} aria-pressed={v.speakOn}
           title={v.speakOn ? 'Speaker on' : 'Speaker off'} aria-label={v.speakOn ? 'Speaker on: tap to mute the assistant' : 'Speaker off: tap to hear the assistant'}>

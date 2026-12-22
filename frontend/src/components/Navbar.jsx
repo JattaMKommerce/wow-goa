@@ -3,6 +3,7 @@ import { Compass, LogOut, User, ChevronDown, Wallet, Ticket, LifeBuoy, ChevronRi
 import { useSiteConfig } from '../context/SiteConfigContext';
 import { fetchCustomerWallet } from '../services/api';
 import './navbarAccount.css';
+import { SiteCurrencyButton, SiteLanguageButton } from './common/LangCurrencyPicker';
 
 // "Raj Dalabanjan" -> "RD"; an email or phone gives its first letter/digit.
 const initialsOf = (u) => {
@@ -503,6 +504,12 @@ export default function Navbar({ activeTab, setActiveTab, currentUser: appUser, 
               >
                 Enquire Package
               </button>
+            </li>
+
+            {/* Language + currency pickers */}
+            <li className="nav-item ms-lg-1 d-flex align-items-center gap-2 wg-keep">
+              <SiteLanguageButton />
+              <SiteCurrencyButton />
             </li>
 
             {/* Conditional Authentication Display */}

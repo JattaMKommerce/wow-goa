@@ -3,7 +3,8 @@ import { AlertTriangle, ArrowLeft, CalendarDays, CheckCircle2, Gift, Info, Loade
 import * as api from '../../../services/api';
 import { taxAtHotelAmount } from './hotelTax';
 import StaticQRPaymentCard from '../../common/StaticQRPaymentCard';
-import { CancellationList, money, nightsBetween, shortDate } from '../../hotelbeds/hotelbedsUi';
+import { CancellationList, money, moneyInr, nightsBetween, shortDate } from '../../hotelbeds/hotelbedsUi';
+import { showPay } from '../../../utils/displayCurrency';
 import { setVoiceCtx, useVoiceCmd, voiceNote } from './voiceBus';
 
 const CASHBACK_PCT = 10;
@@ -242,7 +243,7 @@ export default function HotelBookingReview({ hotel, photo, query, pre, demo = fa
                 </div>
               )}
               <button type="submit" className="wgh-cta wghd-pay" disabled={!!busy || (!demo && (!(payInfo && payInfo.success) || utr.trim().length < 6))}>
-                {busy === 'book' ? <><Loader2 size={16} className="la-spin" /> Booking…</> : demo ? `CONFIRM DEMO BOOKING (NO PAYMENT) · ${money(total, 'INR')}` : `I HAVE PAID · CONFIRM BOOKING · ${money(total, 'INR')}`}
+                {busy === 'book' ? <><Loader2 size={16} className="la-spin" /> Booking…</> : demo ? `CONFIRM DEMO BOOKING (NO PAYMENT) · ${moneyInr(total)}` : `I HAVE PAID · CONFIRM BOOKING · ${moneyInr(total)}`}
               </button>
             </section>
           </form>
@@ -254,7 +255,7 @@ export default function HotelBookingReview({ hotel, photo, query, pre, demo = fa
             <div className="r"><span>{guestRooms} room{guestRooms === 1 ? '' : 's'} × {nights} night{nights === 1 ? '' : 's'}</span><b>{money(total, 'INR')}</b></div>
             <div className="r sm"><span>Per night</span><span>{money(Math.round(total / nights), 'INR')}</span></div>
             {pb.currency && pb.currency !== 'INR' && <div className="r sm"><span>Hotel price</span><span>{money(pb.price, pb.currency)}</span></div>}
-            <div className="r tot"><span>Total amount to pay</span><b>{money(total, 'INR')}</b></div>
+            <div className="r tot"><span>Total amount to pay</span><b>{showPay(total)}</b></div>
             {Number(pb.tax_at_hotel) > 0 && (
               <div className="r sm wghd-sum-tax">
                 <span>Taxes (GST) paid at the hotel, not included above</span>

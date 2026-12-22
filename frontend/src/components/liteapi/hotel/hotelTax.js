@@ -1,10 +1,11 @@
+import { showInr } from '../../../utils/displayCurrency';
 // Taxes Nuitee says are NOT in our price (mostly GST): the guest pays them at the hotel.
 // tax = amount for the whole stay (all rooms), total = our price for the whole stay.
 // Hotel GST in India is at most 18%. Nuitee's amount is often far above that (seen 20-70%), so an
 // amount over 18% of the price is not shown: only the words. Shown amounts are marked approximate.
 const TRUST_SHARE = 0.18;
 
-const inr = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+const inr = (n) => showInr(n);
 
 /** "+ ₹1,240 taxes paid at hotel" (per night or for the stay), or '' when there is none. */
 export function taxAtHotelText(tax, total, divisor = 1, suffix = '') {

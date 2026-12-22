@@ -1,3 +1,4 @@
+import { showInr } from '../../utils/displayCurrency';
 import React, { useState } from 'react';
 import { Filter, Map as MapIcon, MapPin, Search, Star } from 'lucide-react';
 import { GOA_ATTRACTIONS, GOA_BEACHES, distanceKm } from '../../data/goaPlaces';
@@ -78,7 +79,7 @@ export function filterChips(f) {
   if (f.group !== 'all') out.push({ key: 'group', label: (STAY_GROUPS.find((g) => g[0] === f.group) || [, f.group])[1], remove: (o) => ({ ...o, group: 'all' }) });
   f.stars.forEach(arr('stars', (v) => (v === 'lt2' ? 'Under 2 star' : `${v} star`)));
   if (f.priceMin != null || f.priceMax != null) {
-    const r = (n) => `₹${Number(n).toLocaleString('en-IN')}`;
+    const r = (n) => showInr(n, { approx: false });
     out.push({ key: 'price', label: f.priceMax == null ? `${r(f.priceMin)}+ / night` : `${r(f.priceMin || 0)} – ${r(f.priceMax)} / night`, remove: (o) => ({ ...o, priceMin: null, priceMax: null }) });
   }
   f.meals.forEach(arr('meals', (v) => MEAL_LABELS[v] || v));
@@ -291,7 +292,7 @@ function PriceRange({ bounds, f, set, histogram }) {
 /** The sidebar. hotels = enriched hotels (all of them, for the counts). */
 // Price per night ranges (₹), shown with how many stays fall in each.
 const PRICE_BANDS = [[0, 2000], [2000, 4000], [4000, 7000], [7000, 12000], [12000, null]];
-const rupee = (n) => `₹${Number(n).toLocaleString('en-IN')}`;
+const rupee = (n) => showInr(n, { approx: false });
 
 export default function LiteApiHotelFilters({ hotels, f, setF, priceBounds, histogram, nights = 1, onExploreMap, onClear }) {
   const set = (patch) => setF((old) => ({ ...old, ...patch }));

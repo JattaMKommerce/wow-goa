@@ -1,9 +1,10 @@
+import { showInr } from '../../../utils/displayCurrency';
 import React, { useState } from 'react';
 import { Send, Sparkles } from 'lucide-react';
 
 const SLOT_NAMES = { early: 'Early morning', morning: 'Morning', afternoon: 'Afternoon', night: 'Evening / night' };
 const SORT_NAMES = { price: 'Cheapest first', duration: 'Fastest first', departure: 'Earliest first', latest: 'Latest first' };
-const money = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+const money = (n) => showInr(n, { approx: false });
 
 /**
  * Reads a typed wish ("non stop morning flights under 5000 with baggage") and turns it into the

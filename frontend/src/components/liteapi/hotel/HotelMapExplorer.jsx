@@ -1,3 +1,4 @@
+import { showInr } from '../../../utils/displayCurrency';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, Building2, List, MapPin, Search, SlidersHorizontal, X } from 'lucide-react';
@@ -6,7 +7,7 @@ import LiteApiHotelFilters, { EMPTY_FILTERS, filterChips, hotelMatches } from '.
 import { MAP_AREAS } from './mapAreas';
 import './hotelMapExplorer.css';
 
-const inr = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+const inr = (n) => showInr(n, { approx: false });
 
 /**
  * Full-screen hotel map: the map on the left, the same filters on the right (or the main areas),

@@ -3,6 +3,7 @@ import React, { useState, useEffect, useRef, useLayoutEffect, useCallback } from
 import './App.css';
 import { useSiteConfig } from './context/SiteConfigContext';
 import { useCustomerCurrency } from './context/CustomerCurrencyContext';
+import { useDisplayCurrency } from './utils/displayCurrency';
 import { unlockAudio } from './utils/notificationSound';
 
 // Import Components
@@ -221,6 +222,7 @@ export default function App() {
   const [currentPath, setCurrentPath] = useState(() => (typeof window !== 'undefined' ? window.location.pathname.toLowerCase() : '/'));
   const path = currentPath;
   const customerCurrency = useCustomerCurrency();
+  useDisplayCurrency(); // redraw prices when the customer changes currency in the top bar
   const resetCountry = customerCurrency?.resetCountry;
 
   // Search Widget form fields

@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Armchair, ArrowLeft, Building2, CheckCircle2, ChevronRight, Clock, CreditCard, Info, Loader2, Lock, Plane, ShieldCheck, User } from 'lucide-react';
 import * as api from '../../../services/api';
-import { money } from '../../hotelbeds/hotelbedsUi';
+import { money, moneyInr } from '../../hotelbeds/hotelbedsUi';
+import { showPay } from '../../../utils/displayCurrency';
 import { paxText } from '../flightUi';
 import { TripSummary } from './FareSelectPanel';
 import { payWithRazorpay } from './razorpay';
@@ -381,7 +382,7 @@ export default function FlightCheckout({ ver, query, demo = false, onBack, onBoo
                     </div>
                   )}
                   <button type="button" className="wg-btn wg-btn-gold w-100 py-3 mt-3" style={{ fontSize: 16 }} disabled={!!busy || expired} onClick={pay}>
-                    {busy === 'pay' ? <><Loader2 size={17} className="wgf-spin" /> Please wait…</> : demo ? `Confirm demo booking · ${money(totalInr, 'INR')}` : <><Lock size={16} /> Pay {money(totalInr, 'INR')} & book</>}
+                    {busy === 'pay' ? <><Loader2 size={17} className="wgf-spin" /> Please wait…</> : demo ? `Confirm demo booking · ${moneyInr(totalInr)}` : <><Lock size={16} /> Pay {moneyInr(totalInr)} & book</>}
                   </button>
                   <div className="text-muted text-center mt-2" style={{ fontSize: 11.5 }}>By paying you accept the airline's fare rules shown with your fare.</div>
                 </div>
@@ -405,7 +406,7 @@ export default function FlightCheckout({ ver, query, demo = false, onBack, onBoo
               <div className="text-muted small mb-1">{paxText(query)}</div>
               {priceRows.map(([l, a]) => <div key={l} className="wfx-row"><span>{l}</span><span>{money(a, 'INR')}</span></div>)}
               {extrasInr > 0 && <div className="wfx-row"><span>Extras (bags / seats)</span><span>{money(extrasInr, 'INR')}</span></div>}
-              <div className="wfx-row total"><span>Total to pay</span><b>{money(totalInr, 'INR')}</b></div>
+              <div className="wfx-row total"><span>Total to pay</span><b>{showPay(totalInr)}</b></div>
               <div className="text-muted" style={{ fontSize: 11.5 }}><Info size={12} /> Includes WOW GOA service fee. No hidden charges.</div>
             </div>
             <div className="text-muted small d-flex gap-2 px-1"><CheckCircle2 size={15} color="#0F7B54" style={{ flexShrink: 0 }} /> Live fare confirmed with the airline system.</div>

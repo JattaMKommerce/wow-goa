@@ -1,6 +1,7 @@
+import { showInr } from '../../../utils/displayCurrency';
 // Small helpers for the Experiences pages.
 
-export const inr = (n) => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
+export const inr = (n) => showInr(Math.round(Number(n) || 0));
 
 export const WHATSAPP = '917676573476';
 

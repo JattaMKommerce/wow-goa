@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, Loader2, Plane } from 'lucide-react';
 import * as api from '../../services/api';
-import { money } from '../hotelbeds/hotelbedsUi';
+import { moneyInr as money } from '../hotelbeds/hotelbedsUi';
 import { hhmm } from '../liteapi/flightUi';
 import FlightBookingDetail, { niceDate, statusInfo } from '../liteapi/flight/FlightBookingDetail';
 import '../liteapi/flight/flight.css';

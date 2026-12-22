@@ -1,10 +1,11 @@
+import { showInr } from '../../../utils/displayCurrency';
 import React, { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import './hotel.css';
 
 const GOA_CENTER = [15.4, 73.95];
-const inr = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+const inr = (n) => showInr(n, { approx: false });
 
 // Popup card, built from DOM nodes (hotel names and addresses come from the API: never put in as HTML).
 function popupCard(h, price, priceLabel, onOpen) {

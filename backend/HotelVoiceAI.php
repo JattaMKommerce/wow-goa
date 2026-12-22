@@ -6,8 +6,9 @@
  *                             -> { heard, english, lang, reply, action }
  *                                speech is turned into text by Groq Whisper (any language), then a Groq chat model
  *                                picks ONE page action (search / open / photos / rooms / room_info / book / guest / back / none)
- *                                and writes a short spoken reply. Customers may speak any language; WOW GOA always answers in English.
- *   action=liteapi_voice_say  english, kind (results | hotel), facts -> { reply } (English)
+ *                                and writes a short spoken reply. Customers may speak any language; WOW GOA answers in English,
+ *                                or in the language picked in the website's language menu (reply_lang = {code, name}).
+ *   action=liteapi_voice_say  english, kind (results | hotel), facts -> { reply } (English, or reply_lang)
  *                             the spoken summary of what the page now shows (results found, the hotel opened).
  *
  * The assistant only moves the page (search, open, show, fill the guest form). It can never pay or confirm a
@@ -77,6 +78,7 @@ class HotelVoiceAI
         $heard = mb_substr($heard, 0, 500);
         if (mb_strlen($heard) < 2) return self::err('Sorry, I did not catch that. Please try again.', 400);
 
+        $replyLang = self::replyLang($p);
         $ctx = self::cleanCtx(is_array($p['ctx'] ?? null) ? $p['ctx'] : []);
         $history = [];
         foreach (array_slice((array)($p['history'] ?? []), -6) as $h) {
@@ -89,7 +91,7 @@ class HotelVoiceAI
             . ($lang !== '' ? "SPEECH LANGUAGE (detected): " . $lang . "\n" : '')
             . ($history ? "EARLIER IN THIS CHAT:\n" . implode("\n", $history) . "\n" : '')
             . "CONTEXT (what the page shows now):\n" . json_encode($ctx, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        $out = self::chat(self::turnPrompt(), $user, 450);
+        $out = self::chat(self::turnPrompt($replyLang), $user, 450);
         if ($out === null) return self::err('The assistant could not answer just now. Please try again.', 502);
 
         $action = self::cleanAction(is_array($out['action'] ?? null) ? $out['action'] : []);
@@ -106,10 +108,11 @@ class HotelVoiceAI
             $missing = array_keys(array_filter(['first name' => $filled['first_name'] ?? false, 'last name' => $filled['last_name'] ?? false,
                 'mobile number' => $filled['phone'] ?? false, 'email' => $filled['email'] ?? false], function ($v) { return !$v; }));
             $lastAi = '';
+            $lastAct = '';
             foreach (array_reverse((array)($p['history'] ?? [])) as $h) {
-                if (is_array($h) && ($h['role'] ?? '') === 'ai') { $lastAi = (string)($h['text'] ?? ''); break; }
+                if (is_array($h) && ($h['role'] ?? '') === 'ai') { $lastAi = (string)($h['text'] ?? ''); $lastAct = (string)($h['act'] ?? ''); break; }
             }
-            $readBack = stripos($lastAi, 'confirm the booking?') !== false;
+            $readBack = stripos($lastAi, 'confirm the booking?') !== false || $lastAct === 'confirm_ask';
             if (!$bk || !empty($bk['booked'])) {
                 $action = ['type' => 'none'];
             } elseif ($missing) {
@@ -124,6 +127,7 @@ class HotelVoiceAI
                 $action = ['type' => 'confirm_ask'];
                 $reply = self::readBack($bk);
             }
+            if ($replyLang !== '' && $reply !== '') $reply = self::inLang($reply, $replyLang);
         }
         return [
             'success' => true,
@@ -140,7 +144,8 @@ class HotelVoiceAI
     {
         if ($bad = self::ready()) return $bad;
         $kind = in_array($p['kind'] ?? '', ['results', 'hotel'], true) ? $p['kind'] : 'results';
-        $lang = 'en-IN'; // WOW GOA answers in English
+        $lang = 'en-IN';
+        $replyLang = self::replyLang($p);
         $facts = self::cleanCtx(is_array($p['facts'] ?? null) ? $p['facts'] : []);
         $ask = mb_substr(trim((string)($p['english'] ?? '')), 0, 200);
         $how = $kind === 'results'
@@ -148,18 +153,20 @@ class HotelVoiceAI
               . 'If none were found, say so in one sentence and suggest changing the wish.'
             : 'In ONE sentence say the stars, guest rating and area. In a second short sentence give the cheapest room name and its price per night, '
               . 'and ask "Want to hear the rooms or book it?".';
-        $sys = 'You are the WOW GOA hotel voice assistant. Write what you will SAY out loud, in simple English '
-            . '(always English, whatever language the customer used). ' . $how . ' '
-            . 'Use only the FACTS given, never invent anything. Prices are Indian rupees: say "rupees". '
+        $sys = 'You are the WOW GOA hotel voice assistant. Write what you will SAY out loud, '
+            . ($replyLang !== ''
+                ? 'in simple ' . $replyLang . ' (the language the customer picked on the website; keep hotel names, place names and numbers as they are). '
+                : 'in simple English (always English, whatever language the customer used). ') . $how . ' '
+            . 'Use only the FACTS given, never invent anything. Prices are Indian rupees: say "rupees" (in the reply language). '
             . 'STRICT: at most 2 short sentences and 35 words in total. No lists, no markdown, no emojis. Reply as JSON: {"reply": "..."}';
         $out = self::chat($sys, "CUSTOMER ASKED: " . $ask . "\nFACTS: " . json_encode($facts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 200);
         if ($out === null) return self::err('The assistant could not answer just now.', 502);
         return ['success' => true, 'reply' => self::shortReply((string)($out['reply'] ?? ''), 40), 'lang' => $lang];
     }
 
-    private static function turnPrompt(): string
+    private static function turnPrompt(string $replyLang = ''): string
     {
-        return <<<TXT
+        $t = <<<TXT
 You are the WOW GOA voice assistant on a website for booking hotels in Goa, India. Customers may speak any language; you always answer in simple English.
 Answer ONLY with one JSON object:
 {"english": "what the customer asked, in short plain English",
@@ -201,6 +208,16 @@ Rules:
 - Booking flow: book -> guest details -> confirm_ask (read back) -> customer says yes -> confirm.
 - Be brief: it is spoken aloud. One short sentence. Always reply in English.
 TXT;
+        if ($replyLang === '') return $t;
+        // The customer picked another language for the website: reply in it ("english" stays English for the search).
+        return str_replace(
+            ['you always answer in simple English.', 'ALWAYS in simple English (even when the customer spoke another language)', 'Always reply in English.', 'Prices are Indian rupees (say "rupees").'],
+            ['you always answer in simple ' . $replyLang . ', the language the customer picked on the website.',
+             'ALWAYS in simple ' . $replyLang . ' (even when the customer spoke another language); keep hotel names, place names and numbers as they are',
+             'Always reply in ' . $replyLang . '.',
+             'Prices are Indian rupees (say "rupees" in ' . $replyLang . ').'],
+            $t
+        );
     }
 
     /** Groq chat call that must answer JSON; tries the configured model, then smaller ones. */
@@ -345,6 +362,30 @@ TXT;
             $out['email'] = filter_var($email, FILTER_VALIDATE_EMAIL) ? $email : '';
         }
         return $out;
+    }
+
+    /**
+     * The language the customer picked in the website's language menu ("Marathi", "Russian"), or '' for English.
+     * The page sends reply_lang = {code, name}; only the code is used, and the name comes from our own list
+     * (site_languages.php), so nothing the page sends goes into the prompt.
+     */
+    private static function replyLang(array $p): string
+    {
+        static $names = null;
+        $r = is_array($p['reply_lang'] ?? null) ? $p['reply_lang'] : [];
+        $code = trim((string)($r['code'] ?? ''));
+        if ($code === '' || $code === 'en') return '';
+        if ($names === null) $names = (array)(@include __DIR__ . '/site_languages.php');
+        return isset($names[$code]) ? (string)$names[$code] : '';
+    }
+
+    /** A fixed English line (read-back, "please tell me your email") said in the picked language. */
+    private static function inLang(string $text, string $langName): string
+    {
+        $out = self::chat('Translate the text into simple ' . $langName . ' for speaking aloud. Keep hotel names, room names, dates and numbers as they are. '
+            . 'Reply as JSON: {"text": "..."}', $text, 250);
+        $t = trim((string)($out['text'] ?? ''));
+        return $t !== '' ? $t : $text;
     }
 
     /** "Resort X, Deluxe Room, 22 to 24 December, total 3,866 rupees. Shall I confirm the booking?" */

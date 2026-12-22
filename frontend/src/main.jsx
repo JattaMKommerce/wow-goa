@@ -10,6 +10,7 @@ import SetPasswordPromptHost from './components/security/SetPasswordPrompt.jsx'
 import { SiteConfigProvider } from './context/SiteConfigContext.jsx'
 import { CustomerCurrencyProvider } from './context/CustomerCurrencyContext.jsx'
 import { captureUtmFromUrl } from './utils/utmTracking.js'
+import { startSiteTranslation } from './utils/siteLanguage.js'
 
 // Online Sales: keep the ad / post source (utm_*) of this visit before any page changes the URL.
 captureUtmFromUrl()
@@ -72,6 +73,8 @@ class GlobalErrorBoundary extends Component {
     return this.props.children;
   }
 }
+
+startSiteTranslation()
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>

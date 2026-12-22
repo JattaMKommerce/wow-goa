@@ -1,3 +1,4 @@
+import { showInr } from '../../../utils/displayCurrency';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import * as api from '../../../services/api';
@@ -15,7 +16,6 @@ const isIso = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
 const parse = (v) => (isIso(v) ? new Date(`${v}T00:00:00`) : null);
 const todayIso = () => { const d = new Date(); return iso(d.getFullYear(), d.getMonth(), d.getDate()); };
 const plusDays = (v, n) => { const d = parse(v) || new Date(); d.setDate(d.getDate() + n); return iso(d.getFullYear(), d.getMonth(), d.getDate()); };
-const shortMoney = (n) => Math.round(n).toLocaleString('en-IN');
 // Live airline prices come one week at a time (Sun–Sat, asked around its Wednesday), up to ~10 months ahead.
 const LIVE_DAYS_AHEAD = 300;
 const weekMid = (k) => { const d = parse(k); d.setDate(d.getDate() - d.getDay() + 3); return iso(d.getFullYear(), d.getMonth(), d.getDate()); };
@@ -35,10 +35,10 @@ function Month({ y, m, value, min, max, rangeStart, fares, cheap, onPick }) {
     const cls = ['wgcal-day', off && 'off', sel && 'sel', start && 'start', inRange && 'range', k === todayIso() && 'today'].filter(Boolean).join(' ');
     cells.push(
       <button type="button" key={k} className={cls} disabled={off} aria-pressed={sel}
-        aria-label={`${d} ${MONTHS_LONG[m]} ${y}${fare ? `, lowest fare ₹${shortMoney(fare)}` : ''}`}
+        aria-label={`${d} ${MONTHS_LONG[m]} ${y}${fare ? `, lowest fare ${showInr(fare, { approx: false })}` : ''}`}
         onClick={() => onPick(k)}>
         <b>{d}</b>
-        <small className={fare && fare <= cheap ? 'cheap' : ''}>{fare && !off ? `₹${shortMoney(fare)}` : '\u00a0'}</small>
+        <small className={fare && fare <= cheap ? 'cheap' : ''}>{fare && !off ? showInr(fare, { approx: false }) : '\u00a0'}</small>
       </button>,
     );
   }

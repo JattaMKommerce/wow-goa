@@ -1,8 +1,16 @@
 import React from 'react';
+import { getDisplayCurrency, showInr } from '../../utils/displayCurrency';
 
 // Small shared helpers for the Hotelbeds screens (test page, Hotels page section, booking modal).
 
+// INR prices follow the currency picked in the top bar ("≈ $45.20"); use moneyInr for amounts that must stay in ₹.
 export const money = (amount, currency) => {
+  if (amount === null || amount === undefined || isNaN(amount)) return '—';
+  if (currency === 'INR' && getDisplayCurrency() !== 'INR') return showInr(amount);
+  return moneyInr(amount, currency);
+};
+
+export const moneyInr = (amount, currency = 'INR') => {
   if (amount === null || amount === undefined || isNaN(amount)) return '—';
   try {
     return new Intl.NumberFormat('en-IN', {

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Loader2, Plane, RefreshCw, Search } from 'lucide-react';
 import * as api from '../../services/api';
-import { money } from '../hotelbeds/hotelbedsUi';
+import { moneyInr as money } from '../hotelbeds/hotelbedsUi';
 import FlightBookingDetail, { niceDate, statusInfo } from '../liteapi/flight/FlightBookingDetail';
 import '../liteapi/flight/flight.css';
 
