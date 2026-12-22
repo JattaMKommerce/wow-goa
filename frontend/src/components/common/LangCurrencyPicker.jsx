@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Globe, Search, X } from 'lucide-react';
-import { LANGS, SUGGESTED, getSiteLanguage, nativeName, setSiteLanguage, shortCode } from '../../utils/siteLanguage';
+import { LANGS, SUGGESTED, getSiteLanguage, nativeName, setSiteLanguage, setVoiceLanguage, shortCode, useVoiceLanguage } from '../../utils/siteLanguage';
 import { DISPLAY_CURRENCIES, setDisplayCurrency, useDisplayCurrency } from '../../utils/displayCurrency';
 import './langCurrency.css';
 
@@ -22,8 +22,7 @@ function LangCell({ code, current, onPick }) {
   );
 }
 
-function LanguageModal({ onClose }) {
-  const current = getSiteLanguage();
+function LanguageModal({ onClose, current, onPick, title = 'Choose your language', intro = null }) {
   const [q, setQ] = useState('');
   const input = useRef(null);
 
@@ -42,15 +41,15 @@ function LanguageModal({ onClose }) {
     ? all.filter(([c, n]) => n.toLowerCase().includes(term) || c.toLowerCase() === term || nativeName(c, n).toLowerCase().includes(term))
     : null;
 
-  const pick = (code) => { if (code === current) onClose(); else setSiteLanguage(code); };
+  const pick = (code) => { if (code === current) onClose(); else onPick(code); };
 
   return createPortal(
     <div className="wglc-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="wglc-modal" role="dialog" aria-modal="true" aria-labelledby="wglc-title">
         <div className="wglc-head">
           <div>
-            <h2 id="wglc-title">Choose your language</h2>
-            <p>WOW GOA is available in {LANGS.length} languages. Pages are translated by machine; prices, booking and payment stay the same.</p>
+            <h2 id="wglc-title">{title}</h2>
+            <p>{intro || `WOW GOA is available in ${LANGS.length} languages. Pages are translated by machine; prices, booking and payment stay the same.`}</p>
           </div>
           <button type="button" className="wglc-x" onClick={onClose} aria-label="Close"><X size={18} /></button>
         </div>
@@ -87,7 +86,27 @@ export function SiteLanguageButton() {
         aria-label={`Language: ${byCode[code] || 'English'}. Change language`} title="Change language">
         <Globe size={15} aria-hidden="true" /> {shortCode(code)}
       </button>
-      {open && <LanguageModal onClose={() => setOpen(false)} />}
+      {open && <LanguageModal current={code} onPick={setSiteLanguage} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+/** Smart Search box: the language the voice assistant listens and answers in (changes at once, no reload). */
+export function VoiceLanguageButton() {
+  const [open, setOpen] = useState(false);
+  const code = useVoiceLanguage();
+  const name = byCode[code] || 'English';
+  return (
+    <>
+      <button type="button" className="wglc-vpill notranslate" translate="no" onClick={() => setOpen(true)}
+        aria-label={`Assistant language: ${name}. Change it`} title={`Assistant speaks ${name}: tap to change`}>
+        <Globe size={15} aria-hidden="true" /> {shortCode(code)} <ChevronDown size={13} aria-hidden="true" />
+      </button>
+      {open && (
+        <LanguageModal current={code} title="Assistant language" onClose={() => setOpen(false)}
+          intro="The smart assistant will listen and answer in this language. The page stays as it is; change the whole website's language with the globe button at the top."
+          onPick={(c) => { setVoiceLanguage(c); setOpen(false); }} />
+      )}
     </>
   );
 }

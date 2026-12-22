@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, Search, Sparkles, X } from 'lucide-react';
 import * as api from '../../../services/api';
 import { VoiceLine, VoiceMicButton } from './VoiceAssistant';
+import { VoiceLanguageButton } from '../../common/LangCurrencyPicker';
 
 // Examples under the box.
 const EXAMPLES = [
@@ -54,6 +55,7 @@ export default function AiSmartSearch({ active, shown, onResult, voiceText = nul
         {q && !busy && (
           <button type="button" className="wgai-x" onClick={clear} aria-label="Clear smart search"><X size={16} /></button>
         )}
+        {mic && <VoiceLanguageButton />}
         {mic && <VoiceMicButton v={voice} />}
         <button type="submit" className="wgai-go" disabled={busy}>
           {busy ? <Loader2 size={16} className="la-spin" /> : <Search size={16} />}

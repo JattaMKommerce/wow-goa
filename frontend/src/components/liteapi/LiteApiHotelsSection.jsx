@@ -3,6 +3,7 @@ import { BedDouble, Check, ChevronRight, Coffee, Filter, Gift, House, Loader2, M
 import HotelSearchLoader from './hotel/HotelSearchLoader';
 import { taxAtHotelText } from './hotel/hotelTax';
 import { WishHeart, WishlistButton, WishlistHost } from './hotel/Wishlist';
+import { CompareBar, CompareBox, CompareTick } from './hotel/CompareBox';
 import CardPhotos from './hotel/CardPhotos';
 import AiSmartSearch, { aiFromResult } from './hotel/AiSmartSearch';
 import { VoiceCall, VoiceLine, VoiceMicButton, useVoiceAssistant } from './hotel/VoiceAssistant';
@@ -30,6 +31,8 @@ const GROUP_SHORT = { hotel: 'Hotels', villa: 'Villas & Apts' };
 const SORT_TABS = [['price', 'Price'], ['popular', 'Popularity'], ['rating', 'Top Rated'], ['value', 'Best Value'], ['beach', 'Nearest Beach']];
 // The map (and its library) loads only when someone opens it.
 const HotelMapExplorer = lazy(() => import('./hotel/HotelMapExplorer'));
+// The side-by-side comparison table loads only when someone opens it.
+const WishCompare = lazy(() => import('./hotel/WishCompare'));
 const CARD_AMENITIES = ['lake_view', 'pool', 'free_wifi', 'restaurant', 'bar', 'spa', 'beach', 'airport_shuttle'];
 // Guest rating (out of 10) in words, for the rating box on each card.
 const rateWord = (r) => (r >= 9 ? 'Exceptional' : r >= 8 ? 'Excellent' : r >= 7 ? 'Very good' : r >= 6 ? 'Good' : 'Rated');
@@ -75,6 +78,7 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
   const [sort, setSort] = useState('price'); // cheapest first by default
   const [mobileFilters, setMobileFilters] = useState(false);
   const [mapOpen, setMapOpen] = useState(false); // full-screen map with filters
+  const [comparing, setComparing] = useState(null); // stays shown side by side, or null
   const [priceView, setPriceView] = useState('night'); // prices per night or for the whole stay
   const [ai, setAi] = useState(null); // AI Smart Search: { q, english, order: {id: rank}, info: {id: match}, total }
   const [voiceBox, setVoiceBox] = useState(null); // { text, key }: what the customer said, in English, for the search box
@@ -299,7 +303,7 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
         <HotelDetailsPage key={stayId} hotelId={stayId} preview={stayPreview && stayPreview.id === stayId ? stayPreview : null}
           query={{ checkin: ci, checkout: co, ...occ }} bookingEnabled={canBook} demo={staffBooking === 'demo'}
           similarPool={enriched} onBack={closeStay} onOpenHotel={openStay} onChangeSearch={changeStaySearch} />
-        <WishlistHost onOpen={openStay} query={{ checkin: ci, checkout: co, ...occ }} />
+        <WishlistHost onOpen={openStay} />
         {/* After a voice search, the assistant follows the customer onto the hotel page (slim bar at the bottom) */}
         <VoiceCall v={voice} />
         {voice.used && !voice.live && (
@@ -322,7 +326,7 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
 
   return (
     <section className="mt-3 wgh-results">
-      <WishlistHost onOpen={openStay} query={{ checkin: ci, checkout: co, ...occ }} />
+      <WishlistHost onOpen={openStay} />
       <VoiceCall v={voice} />
       {/* Page head: where you are, how many stays, your search in one line; cashback + wishlist on the right */}
       <header className="wgh-head">
@@ -366,7 +370,7 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
         {showFilters && (
           <aside className={`col-12 col-lg-3 ${mobileFilters ? '' : 'd-none d-lg-block'}`}>
             <LiteApiHotelFilters hotels={enriched} f={f} setF={setF} onClear={clearFilters} priceBounds={priceBounds} histogram={histogram} nights={nights}
-              onExploreMap={() => setMapOpen(true)} />
+              onExploreMap={() => setMapOpen(true)} compareBox={<CompareBox onCompare={setComparing} />} />
           </aside>
         )}
         <div className={showFilters ? 'col-12 col-lg-9' : 'col-12'}>
@@ -440,6 +444,14 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
               )}
               <button type="button" className="btn btn-sm btn-light border rounded-pill" onClick={clearFilters}><X size={13} /> Clear all</button>
             </div>
+          )}
+
+          <CompareBar onCompare={setComparing} />
+          {comparing && (
+            <Suspense fallback={null}>
+              <WishCompare stays={comparing} query={{ checkin: ci, checkout: co, ...occ }} onClose={() => setComparing(null)}
+                onOpen={(h) => { setComparing(null); openStay(h); }} />
+            </Suspense>
           )}
 
           {mapOpen && !state.loading && state.hotels.length > 0 && (
@@ -545,6 +557,7 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
                         <button type="button" className="wgh-cta" onClick={() => openStay(h)}>
                           {canBook ? 'View & Book' : 'View rooms'} <ChevronRight size={16} />
                         </button>
+                        <CompareTick hotel={h} />
                       </div>
                     </div>
                   </article>
@@ -582,6 +595,17 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
         .la-hist{height:56px;padding:0 9px}
         .la-hist div{background:#cfe0f5;border-radius:2px 2px 0 0;min-width:2px}
         .la-hist div.on{background:#8bb8ea}
+        .la-hist-rt div.o{background:#fde2c4}.la-hist-rt div.o.on{background:#f59e0b}
+        .la-hist-rt div.b{background:#cfe0f5}.la-hist-rt div.b.on{background:#3b82f6}
+        .la-hist-rt div.g{background:#c8ebd5}.la-hist-rt div.g.on{background:#16a34a}
+        .la-rq-btn{border:1.5px solid #d6dde6;background:#fff;border-radius:999px;padding:4px 10px;font-size:12.5px;color:#334155;line-height:1.3}
+        .la-rq-btn b{color:#15803d}
+        .la-rq-btn:hover{border-color:#16a34a}
+        .la-rq-btn.on{background:#16a34a;border-color:#16a34a;color:#fff}.la-rq-btn.on b{color:#fff}
+        .la-rt-now{display:flex;align-items:center;gap:8px;margin-top:8px}
+        .la-rt-now .sc{min-width:46px;text-align:center;padding:5px 8px;border-radius:8px;background:#0B1E3F;color:#fff;font-weight:800;font-size:14px}
+        .la-rt-now .to{color:#64748b;font-size:12.5px}
+        .la-rt-now small{margin-left:auto;color:#64748b;font-size:12px}
         .la-range{position:relative;height:24px}
         .la-track,.la-track-fill{position:absolute;top:10px;height:4px;border-radius:2px}
         .la-track{left:0;right:0;background:#d6d9de}

@@ -37,7 +37,11 @@ export const STAY_GROUPS = [
 /** Room names that mean a bed in a shared dormitory. */
 export const DORM_RE = /dorm|bunk|bed in|shared room|mixed room|female room|male room|capsule|pod\b/i;
 export const isDormRoom = (r) => DORM_RE.test(String(r && r.name ? r.name : ''));
-const STAR_BOXES = [['5', '5'], ['4', '4'], ['3', '3'], ['2', '2'], ['lt2', '<2']];
+// Guest rating slider: 1 to 10 in steps of 0.5; quick buttons use the same words as the hotel cards.
+const RATING_LO = 1;
+const RATING_HI = 10;
+const RATING_STEP = 0.5;
+const RATING_QUICK = [[9, 'Exceptional'], [8, 'Excellent'], [7, 'Very Good'], [6, 'Good']];
 const RATING_BANDS = [['excellent', 'Excellent', 9, 99, 'success'], ['very_good', 'Very Good', 8, 9, 'success'], ['good', 'Good', 7, 8, 'primary']];
 const BEACH_OPTIONS = [['any', 'Any distance', Infinity], ['0.5', 'Within 500 m', 0.5], ['1', 'Within 1 km', 1], ['3', 'Within 3 km', 3], ['5', 'Within 5 km', 5]];
 export const LOCATION_KM = 2;   // "Near X" = within 2 km
@@ -45,7 +49,7 @@ export const ATTRACTION_KM = 3; // "Attractions nearby" = within 3 km
 
 export const EMPTY_FILTERS = {
   name: '', address: '', room: '', stars: [], meals: [], cancel: [], ratings: [], amenities: [], types: [],
-  beach: 'any', locations: [], attractions: [], priceMin: null, priceMax: null,
+  beach: 'any', locations: [], attractions: [], priceMin: null, priceMax: null, ratingMin: null, ratingMax: null,
   group: 'all', areas: [], dorm: false, brands: [], reviews100: false,
 };
 
@@ -85,6 +89,10 @@ export function filterChips(f) {
   f.meals.forEach(arr('meals', (v) => MEAL_LABELS[v] || v));
   f.cancel.forEach(arr('cancel', (v) => ({ free: 'Free cancellation', late: 'Free cancellation till 1 day before', nonref: 'Non-refundable' }[v] || v)));
   f.ratings.forEach(arr('ratings', (v) => (RATING_BANDS.find((b) => b[0] === v) || [, v])[1]));
+  if (f.ratingMin != null || f.ratingMax != null) {
+    const lo = f.ratingMin ?? RATING_LO;
+    out.push({ key: 'rating', label: f.ratingMax == null ? `Rating ${lo}+` : `Rating ${lo} – ${f.ratingMax}`, remove: (o) => ({ ...o, ratingMin: null, ratingMax: null }) });
+  }
   if (f.reviews100) out.push({ key: 'reviews100', label: '100+ reviews', remove: (o) => ({ ...o, reviews100: false }) });
   f.amenities.forEach(arr('amenities', (v) => AMENITY_LABELS[v] || v));
   f.types.forEach(arr('types', (v) => v));
@@ -106,6 +114,7 @@ export function activeFilterCount(f) {
   if (f.dorm) n += 1;
   if (f.beach !== 'any') n += 1;
   if (f.priceMin != null || f.priceMax != null) n += 1;
+  if (f.ratingMin != null || f.ratingMax != null) n += 1;
   return n;
 }
 
@@ -190,6 +199,8 @@ export function hotelMatches(h, f) {
   if (f.areas.length && !f.areas.includes(h.area)) return false;
   if (f.stars.length && !f.stars.includes(starKey(h))) return false;
   if (f.ratings.length && !f.ratings.includes(ratingKey(h))) return false;
+  if (f.ratingMin != null && !(Number(h.rating) >= f.ratingMin)) return false;
+  if (f.ratingMax != null && !(Number(h.rating) <= f.ratingMax)) return false;
   if (f.amenities.length && !f.amenities.every((a) => (h.amenities || []).includes(a))) return false;
   if (f.types.length && !f.types.includes(h.property_type || 'Other')) return false;
   if (f.brands.length && !f.brands.includes(h.brand || '')) return false;
@@ -250,6 +261,64 @@ function CheckList({ options, selected, onToggle, limit = 0, name }) {
 
 const inr = (n) => Math.round(n).toLocaleString('en-IN');
 
+/** Guest rating, like the budget: how many stays at each score (bars), a two-handle slider and quick buttons. */
+function RatingRange({ hotels, f, set }) {
+  const lo = RATING_LO;
+  const hi = RATING_HI;
+  const bins = Math.round((hi - lo) / RATING_STEP);
+  const bars = new Array(bins).fill(0);
+  let rated = 0;
+  hotels.forEach((h) => {
+    const r = Number(h.rating);
+    if (!(r > 0)) return;
+    rated += 1;
+    bars[Math.min(bins - 1, Math.max(0, Math.floor((r - lo) / RATING_STEP)))] += 1;
+  });
+  if (!rated) return <div className="small text-muted">No guest ratings for these stays yet.</div>;
+  const min = f.ratingMin ?? lo;
+  const max = f.ratingMax ?? hi;
+  const pct = (v) => ((v - lo) / (hi - lo)) * 100;
+  const peak = Math.max(1, ...bars);
+  const setMin = (v) => { const x = Math.min(Math.max(lo, Number(v) || lo), max); set({ ratingMin: x <= lo ? null : x }); };
+  const setMax = (v) => { const x = Math.max(Math.min(hi, Number(v) || hi), min); set({ ratingMax: x >= hi ? null : x }); };
+  const shown = hotels.filter((h) => { const r = Number(h.rating); return r > 0 && r >= min && r <= max; }).length;
+  return (
+    <>
+      <div className="d-flex flex-wrap gap-1 mb-2 la-rq">
+        {RATING_QUICK.map(([v, word]) => {
+          const on = f.ratingMin === v && f.ratingMax == null;
+          return (
+            <button key={v} type="button" className={`la-rq-btn${on ? ' on' : ''}`} aria-pressed={on}
+              onClick={() => set(on ? { ratingMin: null, ratingMax: null } : { ratingMin: v, ratingMax: null })}>
+              <b>{v}+</b> {word}
+            </button>
+          );
+        })}
+      </div>
+      <div className="d-flex align-items-end gap-1 la-hist la-hist-rt">
+        {bars.map((c, i) => {
+          const from = lo + i * RATING_STEP;
+          const inside = from + RATING_STEP > min && from < max;
+          const tone = from >= 8 ? 'g' : from >= 6 ? 'b' : 'o';
+          return <div key={i} className={`flex-grow-1 ${tone}${inside ? ' on' : ''}`} style={{ height: c ? `${18 + (c / peak) * 82}%` : 0 }} title={`${from}–${from + RATING_STEP}: ${c} stays`} />;
+        })}
+      </div>
+      <div className="la-range">
+        <div className="la-track" />
+        <div className="la-track-fill" style={{ left: `${pct(min)}%`, width: `${pct(max) - pct(min)}%` }} />
+        <input type="range" min={lo} max={hi} step={RATING_STEP} value={min} onChange={(e) => setMin(e.target.value)} aria-label="Lowest guest rating" />
+        <input type="range" min={lo} max={hi} step={RATING_STEP} value={max} onChange={(e) => setMax(e.target.value)} aria-label="Highest guest rating" />
+      </div>
+      <div className="d-flex justify-content-between small text-muted mt-1"><span>{lo}</span><span>5</span><span>{hi}</span></div>
+      <div className="la-rt-now">
+        <span className="sc">{min.toFixed(1)}</span><span className="to">to</span><span className="sc">{max.toFixed(1)}</span>
+        <small>{min > lo || max < hi ? `${shown} stays` : `${rated} rated stays`}</small>
+      </div>
+      {(min > lo || max < hi) && <div className="small text-muted mt-1">Stays with no guest rating yet are hidden.</div>}
+    </>
+  );
+}
+
 function PriceRange({ bounds, f, set, histogram }) {
   const [lo, hi] = bounds;
   if (!(hi > lo)) return <div className="small text-muted">No prices for these dates.</div>;
@@ -294,7 +363,7 @@ function PriceRange({ bounds, f, set, histogram }) {
 const PRICE_BANDS = [[0, 2000], [2000, 4000], [4000, 7000], [7000, 12000], [12000, null]];
 const rupee = (n) => showInr(n, { approx: false });
 
-export default function LiteApiHotelFilters({ hotels, f, setF, priceBounds, histogram, nights = 1, onExploreMap, onClear }) {
+export default function LiteApiHotelFilters({ hotels, f, setF, priceBounds, histogram, nights = 1, onExploreMap, onClear, compareBox = null }) {
   const set = (patch) => setF((old) => ({ ...old, ...patch }));
   const toggle = (key, value) => setF((old) => ({
     ...old, [key]: old[key].includes(value) ? old[key].filter((x) => x !== value) : [...old[key], value],
@@ -342,8 +411,23 @@ export default function LiteApiHotelFilters({ hotels, f, setF, priceBounds, hist
         </button>
       )}
 
+      {compareBox}
+
       <Section title="Search for hotel">
         <SearchBox value={f.name} onChange={(v) => set({ name: v })} placeholder="eg. Taj, ITC, Marriott" />
+      </Section>
+
+      <Section title="Your budget (per night)">
+        <PriceRange bounds={priceBounds} f={f} set={set} histogram={histogram} />
+      </Section>
+
+      <Section title="Guest rating">
+        <RatingRange hotels={hotels} f={f} set={set} />
+        <label className="d-flex align-items-center gap-2 la-f-check mt-2">
+          <input type="checkbox" className="form-check-input mt-0" checked={f.reviews100} onChange={() => set({ reviews100: !f.reviews100 })} />
+          <span className="flex-grow-1">100+ guest reviews</span>
+          <span className="ms-auto small text-muted">{count((h) => Number(h.review_count) >= 100)}</span>
+        </label>
       </Section>
 
       {(() => {
@@ -352,7 +436,7 @@ export default function LiteApiHotelFilters({ hotels, f, setF, priceBounds, hist
         const opts = [
           { key: 'free', label: 'Free cancellation', on: f.cancel.includes('free'), click: () => toggle('cancel', 'free'), count: count((h) => (h.rooms || []).some((r) => r.refundable)) },
           { key: 'bf', label: 'Breakfast included', on: f.meals.includes('breakfast'), click: () => toggle('meals', 'breakfast'), count: count((h) => (h.rooms || []).some((r) => r.meal === 'breakfast')) },
-          { key: 'exc', label: 'Rated Excellent (9+)', on: f.ratings.includes('excellent'), click: () => toggle('ratings', 'excellent'), count: count((h) => ratingKey(h) === 'excellent') },
+          { key: 'exc', label: 'Guest rating 9+ (Exceptional)', on: f.ratingMin === 9 && f.ratingMax == null, click: () => set(f.ratingMin === 9 && f.ratingMax == null ? { ratingMin: null, ratingMax: null } : { ratingMin: 9, ratingMax: null }), count: count((h) => Number(h.rating) >= 9) },
           { key: 'beach', label: 'Within 1 km of a beach', on: f.beach === '1', click: () => set({ beach: f.beach === '1' ? 'any' : '1' }), count: count((h) => h.beach && h.beach.km <= 1) },
           { key: 'lake', label: 'Lake view', on: f.amenities.includes('lake_view'), click: () => toggle('amenities', 'lake_view'), count: count(hasAmenity('lake_view')) },
           { key: 'pool', label: 'Swimming pool', on: f.amenities.includes('pool'), click: () => toggle('amenities', 'pool'), count: count((h) => (h.amenities || []).includes('pool')) },
@@ -399,17 +483,6 @@ export default function LiteApiHotelFilters({ hotels, f, setF, priceBounds, hist
         );
       })()}
 
-      <Section title="Star Rating">
-        <div className="d-flex gap-2">
-          {STAR_BOXES.map(([v, label]) => (
-            <button key={v} type="button" onClick={() => toggle('stars', v)} title={`${count((h) => starKey(h) === v)} hotels`}
-              className={`la-star-box flex-fill ${f.stars.includes(v) ? 'on' : ''}`}>
-              {label} <Star size={15} fill="#f4b400" color="#f4b400" />
-            </button>
-          ))}
-        </div>
-      </Section>
-
       <Section title="Search for locality">
         <SearchBox value={f.address} onChange={(v) => set({ address: v })} placeholder="eg. Candolim, Calangute" icon={<MapPin size={16} />} />
       </Section>
@@ -432,10 +505,6 @@ export default function LiteApiHotelFilters({ hotels, f, setF, priceBounds, hist
         <SearchBox value={f.room} onChange={(v) => set({ room: v })} placeholder="eg. Junior suite, Sea view" />
       </Section>
 
-      <Section title="Your budget (per night)">
-        <PriceRange bounds={priceBounds} f={f} set={set} histogram={histogram} />
-      </Section>
-
       {mealsPresent.length > 0 && (
         <Section title="Meal Preferences">
           <CheckList options={mealsPresent.map((m) => ({ value: m, label: MEAL_LABELS[m], count: count((h) => (h.rooms || []).some((r) => r.meal === m)) }))}
@@ -449,22 +518,6 @@ export default function LiteApiHotelFilters({ hotels, f, setF, priceBounds, hist
           { value: 'late', label: 'Free cancellation till 1 day before check-in', count: count((h) => (h.rooms || []).some((r) => r.late_free)) },
           { value: 'nonref', label: 'Non-Refundable', count: count((h) => (h.rooms || []).some((r) => !r.refundable)) },
         ]} selected={f.cancel} onToggle={(v) => toggle('cancel', v)} />
-      </Section>
-
-      <Section title="Guest Rating">
-        {RATING_BANDS.map(([v, label, min, , tone]) => (
-          <label key={v} className="d-flex align-items-center gap-2 la-f-check">
-            <input type="checkbox" className="form-check-input mt-0" checked={f.ratings.includes(v)} onChange={() => toggle('ratings', v)} />
-            <span className={`la-rating-tag border-${tone} text-${tone}-emphasis`}>{label}</span>
-            <span className="small text-muted">{min}+</span>
-            <span className="ms-auto small text-muted">{count((h) => ratingKey(h) === v)}</span>
-          </label>
-        ))}
-        <label className="d-flex align-items-center gap-2 la-f-check mt-1">
-          <input type="checkbox" className="form-check-input mt-0" checked={f.reviews100} onChange={() => set({ reviews100: !f.reviews100 })} />
-          <span className="flex-grow-1">100+ guest reviews</span>
-          <span className="ms-auto small text-muted">{count((h) => Number(h.review_count) >= 100)}</span>
-        </label>
       </Section>
 
       {amenityKeys.length > 0 && (

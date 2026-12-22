@@ -81,3 +81,14 @@ iframe.skiptranslate, .goog-te-banner-frame, #goog-gt-tt, .goog-te-balloon-frame
 .VIpgJd-ZVi9od-ORHb-OEVmcd, .VIpgJd-ZVi9od-aZ2wEe-wOHMyf, .VIpgJd-yAWNEb-L7lbkb { display: none !important; }
 .goog-text-highlight { background: none !important; box-shadow: none !important; }
 font[style*="vertical-align: inherit"] { vertical-align: baseline !important; }
+
+/* Smart Search box: assistant language button (sits next to the mic) */
+.wglc-vpill {
+  flex: none; display: inline-flex; align-items: center; gap: 5px; height: 38px; padding: 0 10px 0 11px;
+  border-radius: 999px; border: 1.5px solid #F6C99A; background: #FFF4E5; color: #C2410C;
+  font: 800 12.5px/1 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif; letter-spacing: .02em; white-space: nowrap;
+  transition: background .15s, color .15s, border-color .15s;
+}
+.wglc-vpill:hover { background: #F97316; border-color: #F97316; color: #fff; }
+.wglc-vpill:focus-visible { outline: 3px solid #F5B82E; outline-offset: 2px; }
+@media (max-width: 576px) { .wglc-vpill { padding: 0 8px; gap: 3px; } .wglc-vpill svg:last-child { display: none; } }
