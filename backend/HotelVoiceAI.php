@@ -22,7 +22,8 @@ class HotelVoiceAI
     const MAX_AUDIO_BYTES = 3000000;   // about 1-2 minutes of compressed speech; the page stops at 30 s
     const DEFAULT_DAILY = 3000;
     const AUDIO_TYPES = ['webm' => 'audio/webm', 'ogg' => 'audio/ogg', 'mp4' => 'audio/mp4', 'm4a' => 'audio/m4a', 'mp3' => 'audio/mpeg', 'wav' => 'audio/wav'];
-    const ACTIONS = ['search', 'open', 'photos', 'rooms', 'room_info', 'book', 'guest', 'back', 'none'];
+    const ACTIONS = ['search', 'open', 'photos', 'rooms', 'room_info', 'book', 'guest', 'confirm_ask', 'confirm', 'scroll', 'back', 'none'];
+    const REPLY_WORDS = 30;      // spoken replies are cut to this many words (whole sentences)
     const AMENITIES = ['pool', 'spa', 'beach', 'free_wifi', 'free_parking', 'family', 'pets', 'bar', 'restaurant', 'airport_shuttle', 'lake_view', 'room_service', 'easy_checkin'];
     const SORTS = ['rating', 'price', 'price_desc', 'beach', 'popular'];
     // Whisper gives the language as a name; the page's voice needs a code.
@@ -94,12 +95,42 @@ class HotelVoiceAI
         $action = self::cleanAction(is_array($out['action'] ?? null) ? $out['action'] : []);
         $english = mb_substr(trim((string)($out['english'] ?? '')), 0, 200);
         if ($english === '' && !preg_match('/[^\x00-\x7F]/u', $heard)) $english = $heard;
+        $reply = self::shortReply((string)($out['reply'] ?? ''), $action['type'] === 'room_info' ? 40 : self::REPLY_WORDS);
+        if ($action['type'] === 'scroll') $reply = ''; // just move the page, no talking
+
+        // Booking is confirmed only after the booking was read back and the customer said yes: enforced here,
+        // not left to the model. "confirm" without the read-back just before becomes the read-back.
+        if ($action['type'] === 'confirm' || $action['type'] === 'confirm_ask') {
+            $bk = is_array($ctx['booking'] ?? null) ? $ctx['booking'] : [];
+            $filled = is_array($bk['form_filled'] ?? null) ? $bk['form_filled'] : [];
+            $missing = array_keys(array_filter(['first name' => $filled['first_name'] ?? false, 'last name' => $filled['last_name'] ?? false,
+                'mobile number' => $filled['phone'] ?? false, 'email' => $filled['email'] ?? false], function ($v) { return !$v; }));
+            $lastAi = '';
+            foreach (array_reverse((array)($p['history'] ?? [])) as $h) {
+                if (is_array($h) && ($h['role'] ?? '') === 'ai') { $lastAi = (string)($h['text'] ?? ''); break; }
+            }
+            $readBack = stripos($lastAi, 'confirm the booking?') !== false;
+            if (!$bk || !empty($bk['booked'])) {
+                $action = ['type' => 'none'];
+            } elseif ($missing) {
+                $action = ['type' => 'none'];
+                $reply = 'Please tell me your ' . implode(', ', $missing) . ' first.';
+            } elseif (!empty($bk['payment_needed']) && empty($bk['utr_filled'])) {
+                $action = ['type' => 'none'];
+                $reply = 'Please pay with the UPI QR and type the UTR number, then say confirm.';
+            } elseif ($action['type'] === 'confirm' && $readBack) {
+                $reply = 'Booking it now.';
+            } else {
+                $action = ['type' => 'confirm_ask'];
+                $reply = self::readBack($bk);
+            }
+        }
         return [
             'success' => true,
             'heard' => $heard,
             'english' => $english,
             'lang' => self::langCode((string)($out['lang'] ?? ''), $lang),
-            'reply' => mb_substr(trim((string)($out['reply'] ?? '')), 0, 600),
+            'reply' => $reply,
             'action' => $action,
         ];
     }
@@ -113,18 +144,17 @@ class HotelVoiceAI
         $facts = self::cleanCtx(is_array($p['facts'] ?? null) ? $p['facts'] : []);
         $ask = mb_substr(trim((string)($p['english'] ?? '')), 0, 200);
         $how = $kind === 'results'
-            ? 'Say how many stays were found, then name the top 2 or 3 with their price per night and guest rating, '
-              . 'and ask if they want to open one (for example "open the first one"). If none were found, say so and suggest changing the wish.'
-            : 'Describe this hotel in a friendly way: stars, guest rating, area and nearest beach, 3 or 4 main facilities, '
-              . 'then the cheapest room: its name, price per night, size, beds, view and meal plan if known. '
-              . 'End by asking if they want to hear about another room or book this one.';
+            ? 'Say how many stays were found and name only the top 2 with their price per night, then ask "Shall I open the first one?". '
+              . 'If none were found, say so in one sentence and suggest changing the wish.'
+            : 'In ONE sentence say the stars, guest rating and area. In a second short sentence give the cheapest room name and its price per night, '
+              . 'and ask "Want to hear the rooms or book it?".';
         $sys = 'You are the WOW GOA hotel voice assistant. Write what you will SAY out loud, in simple English '
             . '(always English, whatever language the customer used). ' . $how . ' '
             . 'Use only the FACTS given, never invent anything. Prices are Indian rupees: say "rupees". '
-            . 'At most 4 short sentences, no lists, no markdown, no emojis. Reply as JSON: {"reply": "..."}';
-        $out = self::chat($sys, "CUSTOMER ASKED: " . $ask . "\nFACTS: " . json_encode($facts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 350);
+            . 'STRICT: at most 2 short sentences and 35 words in total. No lists, no markdown, no emojis. Reply as JSON: {"reply": "..."}';
+        $out = self::chat($sys, "CUSTOMER ASKED: " . $ask . "\nFACTS: " . json_encode($facts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 200);
         if ($out === null) return self::err('The assistant could not answer just now.', 502);
-        return ['success' => true, 'reply' => mb_substr(trim((string)($out['reply'] ?? '')), 0, 700), 'lang' => $lang];
+        return ['success' => true, 'reply' => self::shortReply((string)($out['reply'] ?? ''), 40), 'lang' => $lang];
     }
 
     private static function turnPrompt(): string
@@ -134,7 +164,7 @@ You are the WOW GOA voice assistant on a website for booking hotels in Goa, Indi
 Answer ONLY with one JSON object:
 {"english": "what the customer asked, in short plain English",
  "lang": "language code of the language the customer spoke, e.g. hi-IN, mr-IN, en-IN, ru-RU",
- "reply": "what you say back, ALWAYS in simple English (even when the customer spoke another language), 1-2 short friendly sentences, no markdown, no emojis",
+ "reply": "what you say back, ALWAYS in simple English (even when the customer spoke another language). ONE short sentence, at most 20 words (room_info: at most 2 short sentences). No lists, no markdown, no emojis",
  "action": { ... one action ... }}
 
 Actions (pick exactly one):
@@ -150,8 +180,15 @@ Actions (pick exactly one):
 - {"type":"photos"}  show the photos of the open hotel.
 - {"type":"rooms"}  show the rooms of the open hotel.
 - {"type":"room_info","n":1}  tell about room n of the open hotel (CONTEXT.hotel.rooms); put the facts in reply.
-- {"type":"book","n":1}  start booking room n of the open hotel; n 0 = the cheapest room. Say they will check the details and pay themselves.
+- {"type":"book","n":1}  start booking room n of the open hotel; n 0 = the cheapest room. Then ask for their name, mobile number and email.
 - {"type":"guest","first_name":"","last_name":"","phone":"","email":""}  fill the booking form with what the customer said (only on the booking page).
+    After filling, if something is still missing (CONTEXT.booking.form_filled), ask only for that.
+- {"type":"confirm_ask"}  on the booking page, when the customer wants to book / confirm and all of form_filled is true:
+    reply with ONE sentence reading back hotel, room, dates and total rupees, ending "Shall I confirm the booking?".
+- {"type":"confirm"}  ONLY when your previous reply asked "Shall I confirm the booking?" and the customer now clearly says yes
+    (yes / haan / confirm / book it / ok). Reply "Booking it now." Never use confirm in any other case.
+- {"type":"scroll","dir":"down"}  move the page: dir "down" / "up" (one screen), "top" or "bottom".
+    "scroll down", "neeche", "नीचे करो", "aur dikhao" -> down; "scroll up", "upar", "ऊपर" -> up. Reply "" (empty) for scroll.
 - {"type":"back"}  go back to the list of stays.
 - {"type":"none"}  just answer (questions about the open hotel, Goa, the booking) or ask what they want.
 
@@ -159,8 +196,10 @@ Rules:
 - Hotel names, prices, rooms, facilities: use ONLY CONTEXT. Never invent. If a fact is missing, say you do not know.
 - "first / second / third" means n = 1 / 2 / 3 in the list shown.
 - Prices are Indian rupees (say "rupees").
-- You can not pay, confirm or cancel a booking. The customer always presses Pay themselves.
-- Keep the reply short, it is spoken aloud. Always reply in English.
+- You never pay and never cancel. If CONTEXT.booking.payment_needed is true and utr_filled is false, the customer must first
+  pay with the UPI QR and type the UTR number themselves: tell them that instead of confirming.
+- Booking flow: book -> guest details -> confirm_ask (read back) -> customer says yes -> confirm.
+- Be brief: it is spoken aloud. One short sentence. Always reply in English.
 TXT;
     }
 
@@ -291,6 +330,8 @@ TXT;
             $out['name'] = $s($a['name'] ?? '', 80);
         } elseif ($type === 'room_info' || $type === 'book') {
             $out['n'] = max(0, min(30, (int)($a['n'] ?? 0)));
+        } elseif ($type === 'scroll') {
+            $out['dir'] = in_array($a['dir'] ?? '', ['up', 'down', 'top', 'bottom'], true) ? $a['dir'] : 'down';
         } elseif ($type === 'guest') {
             $out['first_name'] = $s($a['first_name'] ?? '', 40);
             $out['last_name'] = $s($a['last_name'] ?? '', 40);
@@ -300,6 +341,41 @@ TXT;
             $out['email'] = filter_var($email, FILTER_VALIDATE_EMAIL) ? $email : '';
         }
         return $out;
+    }
+
+    /** "Resort X, Deluxe Room, 22 to 24 December, total 3,866 rupees. Shall I confirm the booking?" */
+    private static function readBack(array $bk): string
+    {
+        $day = function ($d) { $t = strtotime((string)$d); return $t ? date('j F', $t) : ''; };
+        $in = $day($bk['checkin'] ?? ''); $out = $day($bk['checkout'] ?? '');
+        $parts = array_filter([
+            trim((string)($bk['hotel'] ?? '')),
+            trim((string)($bk['room'] ?? '')),
+            $in && $out ? $in . ' to ' . $out : '',
+            !empty($bk['total_inr']) ? 'total ' . number_format((float)$bk['total_inr']) . ' rupees' : '',
+        ]);
+        return ($parts ? implode(', ', $parts) . '. ' : '') . 'Shall I confirm the booking?';
+    }
+
+    /** A spoken reply cut to whole sentences within $maxWords words (the model sometimes talks too long). */
+    private static function shortReply(string $text, int $maxWords): string
+    {
+        $text = trim((string)preg_replace('/\s+/u', ' ', strip_tags($text)));
+        if ($text === '') return '';
+        $parts = preg_split('/(?<=[.!?])\s+/u', $text) ?: [$text];
+        $out = ''; $words = 0;
+        foreach ($parts as $i => $p) {
+            $n = count(preg_split('/\s+/u', trim($p)) ?: []);
+            if ($i > 0 && $words + $n > $maxWords) break;
+            $out .= ($out === '' ? '' : ' ') . $p;
+            $words += $n;
+        }
+        // A question at the end ("Shall I confirm?") matters: keep the last sentence if it was a question and was cut.
+        $last = end($parts);
+        if ($last !== false && substr(rtrim($last), -1) === '?' && strpos($out, $last) === false && $words + count(preg_split('/\s+/u', $last)) <= $maxWords + 12) {
+            $out .= ' ' . $last;
+        }
+        return mb_substr($out, 0, 400);
     }
 
     /** Language code for the page's voice: the model's code if it looks right, else from Whisper's language name. */

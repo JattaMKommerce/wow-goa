@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, CalendarDays, CheckCircle2, Gift, Info, Loader2, MapPin, ShieldCheck, Star, Users, XCircle } from 'lucide-react';
 import * as api from '../../../services/api';
 import { taxAtHotelAmount } from './hotelTax';
@@ -34,22 +34,35 @@ export default function HotelBookingReview({ hotel, photo, query, pre, demo = fa
   useEffect(() => { if (!demo) api.liteapiPaymentInfo().then(setPayInfo); }, [demo]);
   useEffect(() => { window.scrollTo({ top: 0, behavior: 'auto' }); }, [booking]);
 
-  // Voice assistant: what is being booked, and "my name is … phone …" fills the form (it never books or pays).
+  // Voice assistant: what is being booked; "my name is … phone …" fills the form; it confirms only after reading
+  // the booking back and hearing "yes" (confirm_ask, then confirm within 2 minutes). It never pays: in UPI mode the
+  // customer must have typed the UTR, exactly as with the button.
+  const confirmAskedAt = useRef(0);
   useEffect(() => {
     setVoiceCtx('review', {
       hotel: hotel.name, room: pb.room_name || '', total_inr: pre.total_inr, checkin: pb.checkin || query.checkin, checkout: pb.checkout || query.checkout,
       form_filled: { first_name: Boolean(guest.first_name), last_name: Boolean(guest.last_name), phone: Boolean(guest.phone), email: Boolean(guest.email) },
-      demo, booked: Boolean(booking),
+      demo, payment_needed: !demo, utr_filled: utr.trim().length >= 6, booked: Boolean(booking),
     });
-  }, [guest, booking]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [guest, booking, utr]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => setVoiceCtx('review', null), []);
   useVoiceCmd((a) => {
-    if (a.type !== 'guest' || booking) return;
-    const next = {};
-    ['first_name', 'last_name', 'phone', 'email'].forEach((k) => { if (a[k]) next[k] = a[k]; });
-    if (!Object.keys(next).length) return;
-    setGuest((g) => ({ ...g, ...next }));
-    voiceNote('Filled in the form. Please check it, then press the button to pay and book.');
+    if (booking) return;
+    if (a.type === 'guest') {
+      const next = {};
+      ['first_name', 'last_name', 'phone', 'email'].forEach((k) => { if (a[k]) next[k] = a[k]; });
+      if (Object.keys(next).length) setGuest((g) => ({ ...g, ...next }));
+      return;
+    }
+    if (a.type === 'confirm_ask') { confirmAskedAt.current = Date.now(); return; }
+    if (a.type === 'confirm') {
+      const asked = Date.now() - confirmAskedAt.current < 120000;
+      confirmAskedAt.current = 0;
+      const missing = ['first_name', 'last_name', 'phone', 'email'].filter((k) => !String(guest[k] || '').trim());
+      if (missing.length) { voiceNote('Please give your ' + missing.map((k) => k.replace('_', ' ')).join(', ') + ' first.'); return; }
+      if (!asked) { voiceNote('Say "book it" and I will read the booking back to you first.'); return; }
+      doBook(null, true);
+    }
   });
 
   const run = async (label, fn) => {
@@ -58,16 +71,19 @@ export default function HotelBookingReview({ hotel, photo, query, pre, demo = fa
   };
   const setG = (k) => (e) => setGuest((g) => ({ ...g, [k]: e.target.value }));
 
-  const doBook = (e) => {
-    e.preventDefault();
+  const doBook = (e, byVoice = false) => {
+    if (e) e.preventDefault();
+    if (busy) return;
     if (!demo && !/^[A-Za-z0-9]{6,22}$/.test(utr.replace(/\s+/g, ''))) {
       setError('Please pay with the UPI QR first, then enter the 12-digit UTR / transaction reference.');
+      if (byVoice) voiceNote('Please pay with the UPI QR and type the UTR number first, then say confirm.');
       return;
     }
     run('book', async () => {
       const res = await api.liteapiBook({ prebook_id: pb.prebook_id, adults: query.adults, ...guest, utr: demo ? 'DEMOBOOKING' : utr });
-      if (!res.success) { setError(res.error || 'Booking failed.'); return; }
+      if (!res.success) { setError(res.error || 'Booking failed.'); if (byVoice) voiceNote(res.error || 'The booking did not go through.'); return; }
       setBooking(res);
+      if (byVoice) voiceNote(demo ? 'Done! Your demo booking is confirmed. The voucher is on its way to your email.' : 'Done! Your booking is sent. The voucher comes by email once we check your payment.');
       if (onFinished) onFinished();
     });
   };

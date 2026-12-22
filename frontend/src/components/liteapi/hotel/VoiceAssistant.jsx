@@ -31,6 +31,14 @@ const talking = () => {
   return Boolean(ss && (ss.speaking || ss.pending));
 };
 
+/** "scroll down / up / top / bottom" by voice: about 80% of a screen per step, smooth. */
+function scrollPage(dir) {
+  const step = Math.round(window.innerHeight * 0.8);
+  if (dir === 'top') window.scrollTo({ top: 0, behavior: 'smooth' });
+  else if (dir === 'bottom') window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+  else window.scrollBy({ top: dir === 'up' ? -step : step, behavior: 'smooth' });
+}
+
 /** Speaks English text with the browser's own voice. */
 function speakOut(text, onEnd) {
   const ss = window.speechSynthesis;
@@ -153,7 +161,17 @@ export function useVoiceAssistant(ready = true) {
 
   useEffect(() => {
     const onSay = (e) => { const d = e.detail || {}; summarise(d.kind, d.facts, d.turn); };
-    const onNote = (e) => { if (e.detail && e.detail.text) add({ role: 'note', text: e.detail.text }); };
+    // Notes from the pages ("Booking done", "Please give your email first") are also spoken when voice is on.
+    const onNote = (e) => {
+      const text = e.detail && e.detail.text;
+      if (!text) return;
+      add({ role: 'note', text });
+      if (!speakRef.current || !window.speechSynthesis || statusRef.current === 'thinking') return;
+      if (rec.current && !rec.current.spoke) abortListen();
+      else if (rec.current) return; // the customer is talking: show it only
+      setStatus('speaking');
+      speakOut(text, () => { if (statusRef.current === 'speaking' && !talking()) setStatus('idle'); });
+    };
     const onCtx = (e) => {
       const w = waitHotel.current;
       if (!w || !e.detail || e.detail.key !== 'hotel') return;
@@ -206,6 +224,7 @@ export function useVoiceAssistant(ready = true) {
       add({ role: 'me', text: res.english || res.heard });
       const a = res.action || { type: 'none' };
       const turn = { english: res.english };
+      if (a.type === 'scroll') { scrollPage(a.dir); setStatus('idle'); return; } // move the page, no talking
       if (a.type === 'open') waitHotel.current = turn;
       say(res.reply);
       if (a.type !== 'none') sendVoiceCmd({ ...a, ...turn });
