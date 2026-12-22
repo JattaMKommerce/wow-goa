@@ -5,9 +5,12 @@ import { canRecord, sendVoiceCmd, voiceCtx } from './voiceBus';
 
 const SPEAK_KEY = 'wg_voice_speak';
 const VOICE_LANG = 'en-IN';  // the assistant always answers in English (customers may speak any language)
-const MAX_MS = 30000;        // a question is at most 30 seconds
-const QUIET_MS = 1500;       // stop by itself after 1.5 s of quiet once the customer has spoken
-const NO_SPEECH_MS = 8000;   // nothing said for 8 s: stop
+const MAX_MS = 30000;        // one question is at most 30 seconds
+const QUIET_MS = 1500;       // a question ends after 1.5 s of quiet once the customer has spoken
+const NO_SPEECH_MS = 8000;   // nothing said for 8 s: start a fresh listen (the mic stays on)
+const IDLE_OFF_MS = 300000;  // safety: nobody spoke for 5 minutes -> mic off (a forgotten tab, a noisy room)
+const NEXT_MS = 450;         // pause between the reply and listening again
+const SPEECH_RMS = 0.035;    // loudness that counts as speaking
 
 /** What the page shows now, small enough for the AI (sent with every question). */
 function pageContext() {
@@ -22,6 +25,11 @@ function pageContext() {
     booking: c.review || null,
   };
 }
+
+const talking = () => {
+  const ss = window.speechSynthesis;
+  return Boolean(ss && (ss.speaking || ss.pending));
+};
 
 /** Speaks English text with the browser's own voice. */
 function speakOut(text, onEnd) {
@@ -40,15 +48,17 @@ function speakOut(text, onEnd) {
 
 /**
  * WOW GOA voice assistant (lives in the hotels section, so it keeps going from the list to a hotel and its
- * booking page). The customer taps the mic and speaks in any language; the AI answers in English (spoken,
- * unless voice is switched off) and moves the page: finds stays, opens one, reads its rooms, starts the
- * booking and fills the guest form. It never pays: the customer presses Pay.
+ * booking page). Conversation mode: one tap turns the mic ON and it stays on. The customer speaks in any
+ * language, the AI answers in English (spoken, unless voice is switched off) and moves the page, then the
+ * mic listens again by itself. A second tap turns it OFF. It never listens while it is talking, so it does
+ * not hear itself. It never pays: the customer presses Pay.
  */
 export function useVoiceAssistant(ready = true) {
   const readyRef = useRef(ready);
   readyRef.current = ready;
   const [msgs, setMsgs] = useState([]); // { role: 'me' | 'ai' | 'note', text }
-  const [status, setStatus] = useState('idle'); // idle | listening | thinking | speaking
+  const [status, setStatusState] = useState('idle'); // idle | listening | thinking | speaking
+  const [live, setLive] = useState(false); // conversation mode: mic stays on until tapped again
   const [level, setLevel] = useState(0);
   const [err, setErr] = useState('');
   const [speakOn, setSpeakOn] = useState(() => {
@@ -56,23 +66,84 @@ export function useVoiceAssistant(ready = true) {
   });
   const speakRef = useRef(speakOn);
   speakRef.current = speakOn;
-  const rec = useRef(null);       // { mr, stream, ac, timer }
+  const rec = useRef(null);        // this listen: { mr, ac, timer, spoke, discard }
+  const stream = useRef(null);     // the microphone, kept open while the mic is on
+  const liveRef = useRef(false);
+  const statusRef = useRef('idle');
+  const nextT = useRef(null);
+  const lastVoice = useRef(0);     // when the customer last spoke (for the 5-minute safety)
   const msgsRef = useRef(msgs);
   msgsRef.current = msgs;
-  const waitHotel = useRef(null); // after "open": describe the hotel once its page has loaded
+  const waitHotel = useRef(null);  // after "open": describe the hotel once its page has loaded
+  const listenRef = useRef(null);
 
   const add = (m) => setMsgs((old) => [...old.slice(-30), m]);
   const stopSpeaking = () => { try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { /* ignore */ } };
+
+  const releaseMic = () => {
+    if (stream.current) stream.current.getTracks().forEach((t) => t.stop());
+    stream.current = null;
+  };
+
+  // Mic on: after every answer, listen again (once the assistant has finished talking).
+  const scheduleNext = () => {
+    clearTimeout(nextT.current);
+    if (!liveRef.current) return;
+    nextT.current = setTimeout(() => {
+      if (!liveRef.current || rec.current || statusRef.current !== 'idle') return;
+      if (talking()) { scheduleNext(); return; }
+      if (listenRef.current) listenRef.current();
+    }, NEXT_MS);
+  };
+
+  const setStatus = (s) => {
+    statusRef.current = s;
+    setStatusState(s);
+    if (s === 'idle') scheduleNext();
+  };
+
+  /** Ends this listen without sending it (the assistant is about to talk, or the mic is turned off). */
+  const abortListen = () => {
+    const r = rec.current;
+    if (!r) return;
+    r.discard = true;
+    clearTimeout(r.timer);
+    try { if (r.mr.state !== 'inactive') r.mr.stop(); } catch (e) { /* ignore */ }
+  };
+
+  /** Ends this listen and sends what was said. */
+  const finishListen = () => {
+    const r = rec.current;
+    if (!r) return;
+    clearTimeout(r.timer);
+    try { if (r.mr.state !== 'inactive') r.mr.stop(); } catch (e) { /* ignore */ }
+  };
+
+  const micOff = (note) => {
+    liveRef.current = false;
+    setLive(false);
+    clearTimeout(nextT.current);
+    const r = rec.current;
+    if (r) { if (r.spoke) finishListen(); else abortListen(); } // something was said: still answer it
+    else releaseMic();
+    if (note) add({ role: 'note', text: note });
+  };
+
   const say = (text) => {
     if (!text) { setStatus('idle'); return; }
     add({ role: 'ai', text });
     if (!speakRef.current || !window.speechSynthesis) { setStatus('idle'); return; }
     setStatus('speaking');
-    speakOut(text, () => setStatus((s) => (s === 'speaking' ? 'idle' : s)));
+    speakOut(text, () => {
+      if (statusRef.current !== 'speaking') return;
+      if (talking()) return; // another line is still queued: its own end will continue
+      setStatus('idle');
+    });
   };
 
   // Summaries the pages ask for (results found, the hotel now open).
   const summarise = (kind, facts, turn) => {
+    if (rec.current && !rec.current.spoke) abortListen();
     setStatus('thinking');
     api.liteapiVoiceSay({ kind, facts, english: (turn && turn.english) || '' }).then((res) => {
       if (res && res.success && res.reply) say(res.reply);
@@ -103,14 +174,16 @@ export function useVoiceAssistant(ready = true) {
 
   // Leaving the hotels pages: microphone off, voice quiet.
   useEffect(() => () => {
+    liveRef.current = false;
+    clearTimeout(nextT.current);
     const r = rec.current;
     rec.current = null;
     if (r) {
       clearTimeout(r.timer);
       try { if (r.mr.state !== 'inactive') { r.mr.onstop = null; r.mr.stop(); } } catch (e) { /* ignore */ }
-      r.stream.getTracks().forEach((t) => t.stop());
       if (r.ac) r.ac.close().catch(() => {});
     }
+    releaseMic();
     stopSpeaking();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -118,7 +191,17 @@ export function useVoiceAssistant(ready = true) {
     setStatus('thinking'); setErr('');
     const history = msgsRef.current.filter((m) => m.role !== 'note').slice(-6).map((m) => ({ role: m.role === 'ai' ? 'ai' : 'customer', text: m.text }));
     api.liteapiVoice({ ...payload, ctx: pageContext(), history }).then((res) => {
-      if (!res || !res.success) { setStatus('idle'); setErr((res && res.error) || 'The assistant did not answer. Please try again.'); return; }
+      if (!res || !res.success) {
+        const code = res && res.http_code;
+        const msg = (res && res.error) || 'The assistant did not answer. Please try again.';
+        // Mic on and it only heard noise: just listen again, quietly.
+        if (liveRef.current && /did not catch|didn't catch|too short/i.test(msg)) { setStatus('idle'); return; }
+        setErr(msg);
+        // Busy / switched off on the server: stop, so it does not keep failing.
+        if (liveRef.current && (code === 429 || code === 503 || /limit|not available|too many/i.test(msg))) micOff();
+        setStatus('idle');
+        return;
+      }
       // What the customer said is shown in English only.
       add({ role: 'me', text: res.english || res.heard });
       const a = res.action || { type: 'none' };
@@ -130,64 +213,55 @@ export function useVoiceAssistant(ready = true) {
   };
 
   const send = (blob, mime) => {
-    if (!blob || blob.size < 800) { setStatus('idle'); setErr('I did not hear anything. Tap the mic and speak.'); return; }
+    if (!blob || blob.size < 800) {
+      if (!liveRef.current) setErr('I did not hear anything. Tap the mic and speak.');
+      setStatus('idle');
+      return;
+    }
     const fr = new FileReader();
     fr.onload = () => ask({ audio: String(fr.result || ''), mime });
     fr.onerror = () => { setStatus('idle'); setErr('Could not read the recording.'); };
     fr.readAsDataURL(blob);
   };
 
-  const stop = () => {
-    const r = rec.current;
-    if (!r) return;
-    clearTimeout(r.timer);
-    try { if (r.mr.state !== 'inactive') r.mr.stop(); } catch (e) { /* ignore */ }
-  };
-
-  /** Mic button: start listening, or (while listening) stop and send. */
-  const mic = async () => {
-    if (rec.current) { stop(); return; }
-    if (status === 'thinking') return;
-    stopSpeaking(); setErr('');
-    // The server has no AI key yet (e.g. a test computer): say so instead of recording for nothing.
-    if (!readyRef.current) { setErr('Voice search will work once the AI key is added on this server. You can type your search.'); return; }
-    if (!canRecord()) { setErr('This browser cannot use the microphone. Please type your search.'); return; }
-    let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); } catch (e) {
-      setErr('Please allow the microphone to speak your search.'); return;
-    }
+  /** One listen on the open microphone: ends by itself after a short quiet and sends the question. */
+  const listen = () => {
+    const st = stream.current;
+    if (!st || !st.active) { micOff(); return; }
+    if (Date.now() - lastVoice.current > IDLE_OFF_MS) { micOff('The mic turned off because nobody spoke for 5 minutes. Tap the mic to talk again.'); return; }
     const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/ogg'];
     const mime = types.find((t) => window.MediaRecorder.isTypeSupported && window.MediaRecorder.isTypeSupported(t)) || '';
     let mr;
-    try { mr = new window.MediaRecorder(stream, mime ? { mimeType: mime } : undefined); } catch (e) {
-      stream.getTracks().forEach((t) => t.stop()); setErr('The microphone could not start. Please type your search.'); return;
+    try { mr = new window.MediaRecorder(st, mime ? { mimeType: mime } : undefined); } catch (e) {
+      micOff(); setErr('The microphone could not start. Please type your search.'); return;
     }
     const chunks = [];
     mr.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-    const r = { mr, stream, ac: null, timer: null };
+    const r = { mr, ac: null, timer: null, spoke: false, discard: false };
     mr.onstop = () => {
       const type = mr.mimeType || mime || 'audio/webm';
       if (rec.current === r) rec.current = null;
-      stream.getTracks().forEach((t) => t.stop());
       if (r.ac) r.ac.close().catch(() => {});
       setLevel(0);
+      if (!liveRef.current && !r.spoke) releaseMic();
+      else if (!liveRef.current) setTimeout(releaseMic, 0);
+      if (r.discard || !r.spoke) { if (statusRef.current === 'listening') setStatus('idle'); return; }
       send(new Blob(chunks, { type }), type);
     };
     rec.current = r;
     mr.start(250);
     setStatus('listening');
-    r.timer = setTimeout(stop, MAX_MS);
-    // Loudness: moves the ring round the mic, and stops by itself after a short quiet.
+    r.timer = setTimeout(finishListen, MAX_MS);
+    // Loudness: moves the ring round the mic, ends the question after a short quiet.
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       const ac = new AC();
       r.ac = ac;
       const an = ac.createAnalyser();
       an.fftSize = 1024;
-      ac.createMediaStreamSource(stream).connect(an);
+      ac.createMediaStreamSource(st).connect(an);
       const buf = new Uint8Array(an.fftSize);
       const t0 = Date.now();
-      let spoke = false;
       let quietFrom = t0;
       const loop = () => {
         if (rec.current !== r || mr.state !== 'recording') return;
@@ -197,36 +271,65 @@ export function useVoiceAssistant(ready = true) {
         const rms = Math.sqrt(sum / buf.length);
         setLevel(Math.min(1, rms * 6));
         const now = Date.now();
-        if (rms > 0.035) { spoke = true; quietFrom = now; }
-        if ((spoke && now - quietFrom > QUIET_MS) || (!spoke && now - t0 > NO_SPEECH_MS)) { stop(); return; }
+        if (rms > SPEECH_RMS) { r.spoke = true; quietFrom = now; lastVoice.current = now; }
+        if (r.spoke && now - quietFrom > QUIET_MS) { finishListen(); return; }
+        if (!r.spoke && now - t0 > NO_SPEECH_MS) { abortListen(); return; } // silence: start a fresh listen
         requestAnimationFrame(loop);
       };
       requestAnimationFrame(loop);
-    } catch (e) { /* no meter: the customer taps the mic again to stop */ }
+    } catch (e) { r.spoke = true; /* no meter: sends when the 30 s are up or the mic is tapped */ }
+  };
+  listenRef.current = listen;
+
+  /** Mic button: first tap = mic ON (stays on, conversation); second tap = mic OFF. */
+  const mic = async () => {
+    if (liveRef.current) {
+      micOff();
+      if (statusRef.current === 'speaking') { stopSpeaking(); setStatus('idle'); }
+      return;
+    }
+    stopSpeaking(); setErr('');
+    // The server has no AI key yet (e.g. a test computer): say so instead of recording for nothing.
+    if (!readyRef.current) { setErr('Voice search will work once the AI key is added on this server. You can type your search.'); return; }
+    if (!canRecord()) { setErr('This browser cannot use the microphone. Please type your search.'); return; }
+    let st;
+    try { st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); } catch (e) {
+      setErr('Please allow the microphone to speak your search.'); return;
+    }
+    stream.current = st;
+    liveRef.current = true;
+    setLive(true);
+    lastVoice.current = Date.now();
+    if (statusRef.current === 'idle' || statusRef.current === 'speaking') { statusRef.current = 'idle'; listen(); }
+    // Thinking: it listens again once the answer has been given.
   };
 
   const toggleSpeak = () => {
     const v = !speakOn;
     setSpeakOn(v);
     try { localStorage.setItem(SPEAK_KEY, v ? 'on' : 'off'); } catch (e) { /* ignore */ }
-    if (!v) { stopSpeaking(); setStatus((s) => (s === 'speaking' ? 'idle' : s)); }
+    if (!v) { stopSpeaking(); if (statusRef.current === 'speaking') setStatus('idle'); }
   };
-  const reset = () => { stopSpeaking(); setMsgs([]); setErr(''); setStatus((s) => (s === 'speaking' ? 'idle' : s)); };
+  const reset = () => {
+    stopSpeaking(); setMsgs([]); setErr('');
+    if (statusRef.current === 'speaking') setStatus('idle');
+  };
 
   const lastAi = [...msgs].reverse().find((m) => m.role !== 'me') || null;
   const lastMe = [...msgs].reverse().find((m) => m.role === 'me') || null;
-  return { status, level, err, speakOn, toggleSpeak, mic, reset, used: msgs.length > 0, lastAi, lastMe, available: canRecord() };
+  return { status, live, level, err, speakOn, toggleSpeak, mic, reset, used: msgs.length > 0, lastAi, lastMe, available: canRecord() };
 }
 
 /** Mic button with the listening ring (used in the smart search box and on the hotel page). */
 export function VoiceMicButton({ v, className = '' }) {
   if (!v.available) return null;
   const listening = v.status === 'listening';
+  const on = v.live;
+  const tip = on ? 'Mic is on: tap to turn it off' : 'Tap to talk, in any language (the mic stays on until you tap again)';
   return (
-    <button type="button" className={`wgv-mic${listening ? ' rec' : ''} ${className}`} onClick={v.mic} disabled={v.status === 'thinking'}
-      style={{ '--lv': v.level }} title={listening ? 'Stop and search' : 'Speak your search, in any language'}
-      aria-label={listening ? 'Stop and search' : 'Speak your search'}>
-      {listening ? <Square size={14} fill="currentColor" /> : <Mic size={17} />}
+    <button type="button" className={`wgv-mic${on ? ' on' : ''}${listening ? ' rec' : ''} ${className}`} onClick={v.mic}
+      disabled={!on && v.status === 'thinking'} style={{ '--lv': listening ? v.level : 0 }} title={tip} aria-label={tip} aria-pressed={on}>
+      {on ? <Square size={14} fill="currentColor" /> : <Mic size={17} />}
     </button>
   );
 }
@@ -235,12 +338,13 @@ export function VoiceMicButton({ v, className = '' }) {
 export function VoiceLine({ v, compact = false }) {
   const busy = v.status === 'thinking';
   const listening = v.status === 'listening';
-  if (!v.used && !busy && !listening && !v.err) return null;
-  const tools = v.used || busy || listening; // "Voice on/off" only once the voice is in use
+  if (!v.used && !busy && !listening && !v.err && !v.live) return null;
+  const tools = v.used || busy || listening || v.live; // "Voice on/off" only once the voice is in use
   return (
     <div className={`wgv-line${compact ? ' compact' : ''}`}>
       <div className="wgv-msgs">
         {listening && <div className="wgv-st rec"><i /> Listening… speak now, in any language</div>}
+        {v.live && !listening && !busy && v.status !== 'speaking' && !v.lastAi && <div className="wgv-st rec"><i /> Mic is on</div>}
         {!listening && v.lastMe && <div className="wgv-me"><Mic size={13} /> <span>{v.lastMe.text}</span></div>}
         {busy && <div className="wgv-st"><Loader2 size={13} className="la-spin" /> Thinking…</div>}
         {!busy && !listening && v.lastAi && (
@@ -249,6 +353,7 @@ export function VoiceLine({ v, compact = false }) {
         {v.err && <div className="wgv-err">{v.err}</div>}
       </div>
       {tools && <div className="wgv-tools">
+        {v.live && <span className="wgv-live" title="The mic stays on. Tap the mic button to turn it off."><i /> Mic on</span>}
         <button type="button" className={`wgv-sp${v.speakOn ? ' on' : ''}`} onClick={v.toggleSpeak} aria-pressed={v.speakOn}
           title={v.speakOn ? 'Voice replies are on: tap to turn off' : 'Voice replies are off: tap to turn on'}>
           {v.speakOn ? <Volume2 size={14} /> : <VolumeX size={14} />} Voice {v.speakOn ? 'on' : 'off'}

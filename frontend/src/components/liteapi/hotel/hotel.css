@@ -474,6 +474,14 @@
 .wgv-mic:hover { background: #F97316; border-color: #F97316; color: #fff; }
 .wgv-mic.rec { background: #DC2626; border-color: #DC2626; color: #fff; box-shadow: 0 0 0 calc(3px + var(--lv, 0) * 12px) rgba(220, 38, 38, .22); }
 .wgv-mic:disabled { opacity: .6; }
+/* Mic ON (conversation mode): stays red until tapped again; a soft pulse while it waits or talks */
+.wgv-mic.on { background: #DC2626; border-color: #DC2626; color: #fff; }
+.wgv-mic.on:not(.rec) { animation: wgvOn 1.6s ease-in-out infinite; }
+@keyframes wgvOn { 0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, .28); } 50% { box-shadow: 0 0 0 7px rgba(220, 38, 38, 0); } }
+.wgv-live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: #B91C1C;
+  background: #FEF2F2; border: 1px solid #FECACA; border-radius: 999px; padding: 3px 9px; }
+.wgv-live i { width: 7px; height: 7px; border-radius: 50%; background: #DC2626; animation: wgvBlink 1.2s steps(2, start) infinite; }
+@keyframes wgvBlink { to { visibility: hidden; } }
 .wgv-line { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-top: 9px; }
 .wgv-msgs { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; font-size: 13.5px; line-height: 1.45; }
 .wgv-me { display: flex; gap: 6px; color: #0B1E3F; font-weight: 700; }
