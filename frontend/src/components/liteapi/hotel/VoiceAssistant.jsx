@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Loader2, Mic, Sparkles, Square, Volume2, VolumeX, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { ChevronDown, Loader2, Mic, MicOff, PhoneOff, Sparkles, Square, Volume2, VolumeX, X } from 'lucide-react';
 import * as api from '../../../services/api';
 import { canRecord, sendVoiceCmd, voiceCtx } from './voiceBus';
 
@@ -66,7 +67,9 @@ export function useVoiceAssistant(ready = true) {
   readyRef.current = ready;
   const [msgs, setMsgs] = useState([]); // { role: 'me' | 'ai' | 'note', text }
   const [status, setStatusState] = useState('idle'); // idle | listening | thinking | speaking
-  const [live, setLive] = useState(false); // conversation mode: mic stays on until tapped again
+  const [live, setLive] = useState(false); // conversation mode ("call"): mic stays on until ended
+  const [muted, setMuted] = useState(false); // call on, but not listening
+  const [callStart, setCallStart] = useState(0);
   const [level, setLevel] = useState(0);
   const [err, setErr] = useState('');
   const [speakOn, setSpeakOn] = useState(() => {
@@ -77,6 +80,7 @@ export function useVoiceAssistant(ready = true) {
   const rec = useRef(null);        // this listen: { mr, ac, timer, spoke, discard }
   const stream = useRef(null);     // the microphone, kept open while the mic is on
   const liveRef = useRef(false);
+  const muteRef = useRef(false);
   const statusRef = useRef('idle');
   const nextT = useRef(null);
   const lastVoice = useRef(0);     // when the customer last spoke (for the 5-minute safety)
@@ -96,9 +100,9 @@ export function useVoiceAssistant(ready = true) {
   // Mic on: after every answer, listen again (once the assistant has finished talking).
   const scheduleNext = () => {
     clearTimeout(nextT.current);
-    if (!liveRef.current) return;
+    if (!liveRef.current || muteRef.current) return;
     nextT.current = setTimeout(() => {
-      if (!liveRef.current || rec.current || statusRef.current !== 'idle') return;
+      if (!liveRef.current || muteRef.current || rec.current || statusRef.current !== 'idle') return;
       if (talking()) { scheduleNext(); return; }
       if (listenRef.current) listenRef.current();
     }, NEXT_MS);
@@ -130,6 +134,8 @@ export function useVoiceAssistant(ready = true) {
   const micOff = (note) => {
     liveRef.current = false;
     setLive(false);
+    muteRef.current = false;
+    setMuted(false);
     clearTimeout(nextT.current);
     const r = rec.current;
     if (r) { if (r.spoke) finishListen(); else abortListen(); } // something was said: still answer it
@@ -318,9 +324,34 @@ export function useVoiceAssistant(ready = true) {
     stream.current = st;
     liveRef.current = true;
     setLive(true);
+    muteRef.current = false;
+    setMuted(false);
+    setCallStart(Date.now());
     lastVoice.current = Date.now();
     if (statusRef.current === 'idle' || statusRef.current === 'speaking') { statusRef.current = 'idle'; listen(); }
     // Thinking: it listens again once the answer has been given.
+  };
+
+  /** Call screen: Mute stops listening (the call stays on); Unmute listens again. */
+  const toggleMute = () => {
+    if (!liveRef.current) return;
+    if (muteRef.current) {
+      muteRef.current = false; setMuted(false);
+      lastVoice.current = Date.now();
+      if (statusRef.current === 'idle') scheduleNext();
+      return;
+    }
+    muteRef.current = true; setMuted(true);
+    clearTimeout(nextT.current);
+    const r = rec.current;
+    if (r) { if (r.spoke) finishListen(); else abortListen(); }
+  };
+  /** Call screen: End call = mic off and quiet. */
+  const end = () => {
+    if (!liveRef.current) return;
+    micOff();
+    stopSpeaking();
+    if (statusRef.current === 'speaking') setStatus('idle');
   };
 
   const toggleSpeak = () => {
@@ -336,7 +367,10 @@ export function useVoiceAssistant(ready = true) {
 
   const lastAi = [...msgs].reverse().find((m) => m.role !== 'me') || null;
   const lastMe = [...msgs].reverse().find((m) => m.role === 'me') || null;
-  return { status, live, level, err, speakOn, toggleSpeak, mic, reset, used: msgs.length > 0, lastAi, lastMe, available: canRecord() };
+  return {
+    status, live, muted, callStart, level, err, speakOn, toggleSpeak, toggleMute, end, mic, reset,
+    used: msgs.length > 0, lastAi, lastMe, available: canRecord(),
+  };
 }
 
 /** Mic button with the listening ring (used in the smart search box and on the hotel page). */
@@ -355,9 +389,10 @@ export function VoiceMicButton({ v, className = '' }) {
 
 /** The assistant's last exchange, shown inside the smart search box (and on the hotel page). */
 export function VoiceLine({ v, compact = false }) {
+  if (v.live) return null; // during a call the call screen shows everything
   const busy = v.status === 'thinking';
   const listening = v.status === 'listening';
-  if (!v.used && !busy && !listening && !v.err && !v.live) return null;
+  if (!v.used && !busy && !listening && !v.err) return null;
   const tools = v.used || busy || listening || v.live; // "Voice on/off" only once the voice is in use
   return (
     <div className={`wgv-line${compact ? ' compact' : ''}`}>
@@ -381,4 +416,61 @@ export function VoiceLine({ v, compact = false }) {
       </div>}
     </div>
   );
+}
+
+/**
+ * The "voice call" mini screen, shown while the mic is on (like a phone audio call): small avatar with rings that
+ * follow the voice, name, status + call timer, the last caption, and Speaker / Mute / End buttons.
+ * Rendered into <body> (the results list animates, which would pin a fixed box to the list instead of the screen).
+ * It can be shrunk to an "On call" pill.
+ */
+export function VoiceCall({ v }) {
+  const [small, setSmall] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!v.live) { setSmall(false); return undefined; }
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [v.live]);
+  if (!v.live || typeof document === 'undefined') return null;
+  const secs = Math.max(0, Math.floor((now - (v.callStart || now)) / 1000));
+  const time = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
+  const state = v.muted ? 'muted' : v.status;
+  const label = { muted: 'Muted', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…' }[state] || 'Connected';
+  const caption = v.err || (v.lastAi && v.lastAi.text) || (v.lastMe && `“${v.lastMe.text}”`) || 'Speak in any language, e.g. “best 5 star hotels near the beach”';
+
+  const ui = small ? (
+    <button type="button" className={`wgc-pill ${state}`} onClick={() => setSmall(false)} aria-label="Open the voice call">
+      <i /> On call · {time} <span>{label}</span>
+    </button>
+  ) : (
+    <div className={`wgc ${state}`} role="region" aria-label="Voice call with the WOW GOA assistant">
+      <div className="wgc-head">
+        <div className="wgc-av" style={{ '--lv': state === 'listening' ? v.level : 0 }}>
+          <span className="wgc-r r1" /><span className="wgc-r r2" />
+          <div className="wgc-face"><Sparkles size={20} /></div>
+        </div>
+        <div className="wgc-who">
+          <b>WOW GOA Assistant</b>
+          <span className="wgc-st">{label} · <em>{time}</em></span>
+        </div>
+        <button type="button" className="wgc-min" onClick={() => setSmall(true)} aria-label="Make the call small" title="Minimise"><ChevronDown size={16} /></button>
+      </div>
+      <p className={`wgc-cap${v.err ? ' err' : ''}${!v.lastAi && !v.lastMe && !v.err ? ' hint' : ''}`} aria-live="polite">{caption}</p>
+      <div className="wgc-btns">
+        <button type="button" className={`wgc-b${v.speakOn ? ' on' : ''}`} onClick={v.toggleSpeak} aria-pressed={v.speakOn}
+          title={v.speakOn ? 'Speaker on' : 'Speaker off'} aria-label={v.speakOn ? 'Speaker on: tap to mute the assistant' : 'Speaker off: tap to hear the assistant'}>
+          {v.speakOn ? <Volume2 size={17} /> : <VolumeX size={17} />}
+        </button>
+        <button type="button" className={`wgc-b${v.muted ? ' on' : ''}`} onClick={v.toggleMute} aria-pressed={v.muted}
+          title={v.muted ? 'Unmute' : 'Mute'} aria-label={v.muted ? 'Microphone muted: tap to talk again' : 'Mute the microphone'}>
+          {v.muted ? <MicOff size={17} /> : <Mic size={17} />}
+        </button>
+        <button type="button" className="wgc-b end" onClick={v.end} title="End call" aria-label="End the voice call">
+          <PhoneOff size={17} />
+        </button>
+      </div>
+    </div>
+  );
+  return createPortal(ui, document.body);
 }

@@ -508,3 +508,59 @@
   .wgv-line { flex-direction: column; }
   .wgv-stay { margin-right: 0; }
 }
+
+/* ── Voice call mini screen (mic on): small, bottom-left (Hannah is bottom-right), rendered into <body> ── */
+.wgc {
+  position: fixed; left: 20px; bottom: 20px; top: auto; right: auto; z-index: 2100; width: 300px; height: auto; max-width: calc(100vw - 24px);
+  padding: 12px 12px 12px 14px; border-radius: 20px; color: #fff; box-sizing: border-box;
+  background: linear-gradient(150deg, #155461 0%, #0F3644 50%, #0B1E3F 100%);
+  box-shadow: 0 18px 44px -16px rgba(6, 18, 38, .7), 0 0 0 1px rgba(255, 255, 255, .07) inset;
+  font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif; animation: wgcIn .3s cubic-bezier(.2, .8, .2, 1) both;
+}
+@keyframes wgcIn { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+.wgc-head { display: flex; align-items: center; gap: 11px; }
+.wgc-av { position: relative; flex: none; width: 46px; height: 46px; display: grid; place-items: center; }
+.wgc-face { position: relative; z-index: 2; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: #0B1E3F;
+  background: linear-gradient(145deg, #FFD978 0%, #F5B82E 55%, #F08A1C 100%); }
+.wgc-r { position: absolute; inset: 2px; border-radius: 50%; border: 2px solid rgba(255, 217, 120, .55); opacity: 0; }
+.wgc.listening .wgc-r { opacity: 1; transition: transform .12s linear; }
+.wgc.listening .r1 { transform: scale(calc(1.08 + var(--lv, 0) * .35)); }
+.wgc.listening .r2 { transform: scale(calc(1.2 + var(--lv, 0) * .6)); opacity: .4; }
+.wgc.speaking .wgc-r { animation: wgcWave 1.6s ease-out infinite; }
+.wgc.speaking .r2 { animation-delay: .8s; }
+@keyframes wgcWave { from { opacity: .8; transform: scale(1); } to { opacity: 0; transform: scale(1.5); } }
+.wgc.thinking .r1 { opacity: 1; border-style: dashed; animation: wgcSpin 2.2s linear infinite; }
+@keyframes wgcSpin { to { transform: rotate(360deg); } }
+.wgc.muted .wgc-face { filter: grayscale(.7) brightness(.85); }
+.wgc-who { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.wgc-who b { font-size: 14.5px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wgc-st { font-size: 12.5px; color: rgba(255, 255, 255, .72); }
+.wgc-st em { font-style: normal; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, .9); font-weight: 600; }
+.wgc.listening .wgc-st { color: #7EE2B8; }
+.wgc.muted .wgc-st { color: #FCA5A5; }
+.wgc-min { flex: none; border: 0; background: rgba(255, 255, 255, .1); color: #fff; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; }
+.wgc-min:hover { background: rgba(255, 255, 255, .22); }
+.wgc-cap { margin: 10px 0 10px; font-size: 13px; line-height: 1.4; color: #fff; background: rgba(255, 255, 255, .09); border-radius: 12px; padding: 7px 10px;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.wgc-cap.hint { color: rgba(255, 255, 255, .6); background: transparent; padding: 0 2px; font-size: 12.5px; }
+.wgc-cap.err { color: #FDBA74; }
+.wgc-btns { display: flex; justify-content: center; gap: 16px; }
+.wgc-b { width: 42px; height: 42px; border-radius: 50%; border: 0; display: grid; place-items: center; cursor: pointer; color: #fff;
+  background: rgba(255, 255, 255, .14); transition: background .15s, transform .1s; }
+.wgc-b:hover { background: rgba(255, 255, 255, .25); }
+.wgc-b:active { transform: scale(.93); }
+.wgc-b.on { background: #fff; color: #0B1E3F; }
+.wgc-b.end { background: #E5484D; width: 54px; border-radius: 21px; }
+.wgc-b.end:hover { background: #CC3338; }
+.wgc-pill {
+  position: fixed; left: 20px; bottom: 20px; z-index: 2100; border: 0; cursor: pointer; display: inline-flex; align-items: center; gap: 8px;
+  padding: 9px 15px; border-radius: 999px; color: #fff; font-weight: 700; font-size: 13.5px; font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+  background: linear-gradient(135deg, #155461, #0B1E3F); box-shadow: 0 12px 30px -12px rgba(6, 18, 38, .6);
+}
+.wgc-pill i { width: 9px; height: 9px; border-radius: 50%; background: #34D399; animation: wgvBlink 1.2s steps(2, start) infinite; }
+.wgc-pill span { font-weight: 500; color: rgba(255, 255, 255, .7); font-size: 12px; }
+.wgc-pill.muted i { background: #F87171; }
+@media (max-width: 640px) {
+  .wgc { left: 10px; right: auto; bottom: 10px; width: min(300px, calc(100vw - 96px)); }
+  .wgc-pill { left: 10px; bottom: 10px; }
+}

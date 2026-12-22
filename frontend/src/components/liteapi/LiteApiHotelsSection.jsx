@@ -5,7 +5,7 @@ import { taxAtHotelText } from './hotel/hotelTax';
 import { WishHeart, WishlistButton, WishlistHost } from './hotel/Wishlist';
 import CardPhotos from './hotel/CardPhotos';
 import AiSmartSearch, { aiFromResult } from './hotel/AiSmartSearch';
-import { VoiceLine, VoiceMicButton, useVoiceAssistant } from './hotel/VoiceAssistant';
+import { VoiceCall, VoiceLine, VoiceMicButton, useVoiceAssistant } from './hotel/VoiceAssistant';
 import { setVoiceCtx, useVoiceCmd, voiceNote, voiceSay } from './hotel/voiceBus';
 import './hotel/hotel.css';
 import * as api from '../../services/api';
@@ -301,7 +301,8 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
           similarPool={enriched} onBack={closeStay} onOpenHotel={openStay} onChangeSearch={changeStaySearch} />
         <WishlistHost onOpen={openStay} query={{ checkin: ci, checkout: co, ...occ }} />
         {/* After a voice search, the assistant follows the customer onto the hotel page (slim bar at the bottom) */}
-        {voice.used && (
+        <VoiceCall v={voice} />
+        {voice.used && !voice.live && (
           <div className="wgv-stay">
             <VoiceMicButton v={voice} />
             <VoiceLine v={voice} compact />
@@ -322,6 +323,7 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
   return (
     <section className="mt-3 wgh-results">
       <WishlistHost onOpen={openStay} query={{ checkin: ci, checkout: co, ...occ }} />
+      <VoiceCall v={voice} />
       {/* Page head: where you are, how many stays, your search in one line; cashback + wishlist on the right */}
       <header className="wgh-head">
         <div className="wgh-crumb">Home <span>›</span> Hotels in Goa{place !== 'Goa' ? <><span>›</span> {place}</> : null}</div>
