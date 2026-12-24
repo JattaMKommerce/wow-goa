@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import AdminFlightBookings from '../../components/admin/AdminFlightBookings';
+import AdminFixedDepartures from '../../components/fixeddeparture/AdminFixedDeparturesV2';   // 3 kinds; the old Air IQ + API-hotel maker stays in AdminFixedDepartures.jsx
 import {
   Users, Building, Car, Hotel, Calendar, TrendingUp, Wallet, CreditCard,
   Percent, BarChart2, Globe, Bell, Shield, Settings, UserCog, CheckCircle,
@@ -3571,6 +3572,8 @@ export default function SuperAdminDashboard({
       return <BookingsTab bookings={bookings} type="all" vendors={vendors} allPackages={allPackages} onRefresh={onRefreshLeads} />;
     case 'activity_bookings':
       return <BookingsTab bookings={bookings} type="activity" vendors={vendors} allPackages={allPackages} onRefresh={onRefreshLeads} />;
+    case 'fixed_departures':
+      return <AdminFixedDepartures />;
     case 'flight_bookings':
       return (
         <>

@@ -498,3 +498,73 @@
   .wgd-wait { margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .wgd-overlay, .wgd-card, .wgd-panel { animation: none; } }
+
+/* "Need a hotel in Goa?" box (results + confirmation) */
+.wgf-hotel-box { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; padding: 12px 16px; border-radius: 14px; text-decoration: none;
+  background: linear-gradient(90deg, #FFF7ED, #FBF5E6); border: 1px solid #F3D9A8; color: #0B1E3F; transition: box-shadow .15s, transform .15s; }
+.wgf-hotel-box:hover { box-shadow: 0 8px 22px -12px rgba(11, 30, 63, .35); transform: translateY(-1px); color: #0B1E3F; }
+.wgf-hotel-box .ic { width: 40px; height: 40px; border-radius: 12px; background: #fff; color: #EA580C; display: grid; place-items: center; flex: none; border: 1px solid #F3D9A8; }
+.wgf-hotel-box .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.wgf-hotel-box .tx b { font-size: 15px; }
+.wgf-hotel-box .tx small { font-size: 12.5px; color: #6B7280; }
+.wgf-hotel-box .go { display: inline-flex; align-items: center; gap: 4px; font-weight: 800; font-size: 13.5px; color: #fff; background: #EA580C; padding: 8px 14px; border-radius: 999px; flex: none; }
+.wfx .wgf-hotel-box { margin: 0 0 16px; }
+@media (max-width: 560px) { .wgf-hotel-box { flex-wrap: wrap; } .wgf-hotel-box .go { width: 100%; justify-content: center; } }
+
+/* "Direct flights only" asked, none that day */
+.wgf-direct-note { margin: 0 0 10px; padding: 10px 14px; border-radius: 12px; background: #FBF5E6; border: 1px solid #F0DFB4; color: #94701F; font-size: 13px; font-weight: 600; }
+
+/* Popular flights from / to Goa */
+.wgf-routes { margin-top: 22px; background: #fff; border: 1px solid var(--wg-line); border-radius: 16px; padding: 18px; box-shadow: var(--wg-shadow); }
+.wgf-routes-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.wgf-routes-head h2 { font-size: 21px; font-weight: 800; margin: 0; }
+.wgf-routes-tabs { display: inline-flex; background: var(--wg-ivory); border: 1px solid var(--wg-line); border-radius: 999px; padding: 3px; }
+.wgf-routes-tabs button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 7px 14px; border-radius: 999px; font-weight: 700; font-size: 13px; color: var(--wg-navy); cursor: pointer; }
+.wgf-routes-tabs button.on { background: var(--wg-navy); color: #fff; }
+.wgf-routes-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.wgf-route { display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; background: #fff; border: 1px solid var(--wg-line); border-radius: 12px; padding: 11px 13px; cursor: pointer; color: var(--wg-navy); transition: border-color .15s, box-shadow .15s; }
+.wgf-route:hover { border-color: #FDBA74; box-shadow: 0 6px 16px -10px rgba(11, 30, 63, .3); }
+.wgf-route .rt { display: flex; flex-direction: column; min-width: 0; }
+.wgf-route .rt b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wgf-route .rt small { font-size: 11.5px; color: var(--wg-muted); }
+.wgf-route .pr { display: flex; flex-direction: column; align-items: flex-end; flex: none; line-height: 1.15; }
+.wgf-route .pr b { font-size: 15px; color: var(--wg-ok); }
+.wgf-route .pr small { font-size: 10.5px; color: var(--wg-muted); }
+.wgf-route .pr.none { font-size: 12.5px; font-weight: 700; color: #EA580C; }
+.wgf-routes-note { margin-top: 12px; font-size: 12px; color: var(--wg-muted); }
+
+/* Flexible dates: whole-month price calendar */
+.wgf-mv { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; align-items: start; }
+.wgf-mv-main { background: #fff; border: 1px solid var(--wg-line); border-radius: 16px; padding: 18px; box-shadow: var(--wg-shadow); }
+.wgf-mv-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.wgf-mv-head h2 { display: flex; align-items: center; gap: 8px; font-size: 23px; font-weight: 800; margin: 0; }
+.wgf-mv-direct { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; cursor: pointer; margin: 4px 0 0; }
+.wgf-mv-direct input { width: 17px; height: 17px; accent-color: #EA580C; margin: 0; }
+.wgf-mv-bar { display: flex; align-items: center; gap: 8px; margin: 14px 0 10px; flex-wrap: wrap; }
+.wgf-mv-bar select { border: 1px solid var(--wg-line); border-radius: 10px; padding: 7px 12px; font-weight: 700; color: var(--wg-navy); background: #fff; font-family: inherit; }
+.wgf-mv-nav { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--wg-line); background: #fff; display: grid; place-items: center; color: var(--wg-navy); cursor: pointer; }
+.wgf-mv-nav:disabled { opacity: .35; cursor: default; }
+.wgf-mv-prog { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--wg-muted); font-weight: 600; }
+.wgf-mv-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.wgf-mv-grid.wd { margin-bottom: 4px; }
+.wgf-mv-grid.wd span { text-align: center; font-size: 11.5px; font-weight: 800; color: var(--wg-muted); text-transform: uppercase; letter-spacing: .04em; }
+.wgf-mv-cell { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 62px; border-radius: 12px;
+  border: 1px solid var(--wg-line-2); background: #fff; color: var(--wg-navy); cursor: pointer; padding: 4px 2px; transition: border-color .15s, box-shadow .15s; }
+.wgf-mv-cell.blank { border: 0; background: none; cursor: default; }
+.wgf-mv-cell:hover:not(:disabled) { border-color: #FDBA74; box-shadow: 0 6px 14px -10px rgba(11, 30, 63, .35); }
+.wgf-mv-cell b { font-size: 15px; }
+.wgf-mv-cell small { font-size: 11.5px; font-weight: 700; color: #475569; min-height: 15px; display: flex; align-items: center; }
+.wgf-mv-cell small .na { color: #94a3b8; font-weight: 600; font-size: 10.5px; }
+.wgf-mv-cell.past { opacity: .35; cursor: default; }
+.wgf-mv-cell.cheap { background: var(--wg-ok-soft); border-color: #BFE3D2; }
+.wgf-mv-cell.cheap small { color: var(--wg-ok); }
+.wgf-mv-cell.best { box-shadow: 0 0 0 2px var(--wg-ok); }
+.wgf-mv-note { margin-top: 12px; font-size: 12px; color: var(--wg-muted); }
+.wgf-mv-side { position: sticky; top: 96px; }
+.wgf-mv-card { background: #fff; border: 1px solid var(--wg-line); border-radius: 16px; padding: 18px; box-shadow: var(--wg-shadow); display: flex; flex-direction: column; gap: 4px; }
+.wgf-mv-card .t { font-family: 'Playfair Display', Georgia, serif; font-size: 22px; font-weight: 800; }
+.wgf-mv-card .d { font-weight: 700; font-size: 15px; margin-top: 4px; }
+.wgf-mv-card .p { font-size: 26px; font-weight: 800; color: var(--wg-ok); margin-bottom: 8px; }
+.wgf-mv-card .wg-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+@media (max-width: 900px) { .wgf-mv { grid-template-columns: 1fr; } .wgf-mv-side { position: static; } }
+@media (max-width: 520px) { .wgf-mv-main { padding: 12px; } .wgf-mv-grid { gap: 4px; } .wgf-mv-cell { min-height: 54px; } .wgf-mv-cell small { font-size: 10px; } }

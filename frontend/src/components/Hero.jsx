@@ -3,14 +3,15 @@ import {
   MapPin,
   Users, Search, ChevronRight, X, Sparkles, Navigation, 
   Compass, Car, Hotel, Plane, Check, Info, Clock, ArrowRight, ShieldCheck, Plus, Minus, ChevronDown, ArrowLeftRight,
-  Armchair, Sofa, Briefcase, Crown
+  Armchair, Sofa, Briefcase, Crown, Star, Loader2
 } from 'lucide-react';
+import { inr as tourPrice } from './liteapi/experience/expUi';
 import * as api from '../services/api';
 import { getTodayDateStr, getNextDayDateStr, addDays } from '../utils/dateUtils';
 import { useIntroDone } from '../utils/introGate';
 import { GOA_DESTINATIONS, TYPEWRITER_WORDS } from '../data/goaDestinations';
 import { GOA_BEACHES } from '../data/goaPlaces';
-import { toQuery as flightResultsQuery } from './liteapi/flight/flightQuery';
+import { toQuery as flightResultsQuery, NEARBY, NEARBY_NAME } from './liteapi/flight/flightQuery';
 import { hotelResultsQuery } from './liteapi/hotel/hotelQuery';
 import HotelGuestsPicker from './liteapi/hotel/HotelGuestsPicker';
 import FlightDateField from './liteapi/flight/FlightDateField';
@@ -25,6 +26,40 @@ const HOTEL_AREAS = [
   ...GOA_BEACHES.map((b) => b.name),
 ].filter((v, i, all) => all.indexOf(v) === i);
 const GOA_ZONES = ['All of Goa', 'North Goa', 'South Goa'];
+
+// Sightseeing & Activities search box: popular Goa experiences (q = words the tours list searches for)
+// and categories (Viator tag ids). Checked against the 246 Viator Goa tours on 23 Dec 2026.
+const ACT_IDEAS = [
+  { label: 'Old Goa churches & heritage', q: 'old goa' },
+  { label: 'Spice plantation tour', q: 'spice' },
+  { label: 'River & sunset cruise', q: 'cruise' },
+  { label: 'Dudhsagar waterfalls', q: 'dudhsagar' },
+  { label: 'Fontainhas Latin Quarter walk', q: 'fontainhas' },
+  { label: 'Kayaking', q: 'kayak' },
+  { label: 'North Goa sightseeing', q: 'north goa' },
+  { label: 'South Goa sightseeing', q: 'south goa' },
+  { label: 'Goan cooking class', q: 'cooking' },
+  { label: 'Night tours & nightlife', q: 'night' },
+  { label: 'Bird watching', q: 'bird' },
+  { label: 'Scuba diving & water sports', q: 'scuba' },
+  { label: 'Airport & hotel transfers', q: 'transfer' },
+];
+const ACT_CATS = [
+  { id: 0, label: 'All experiences' },
+  { id: 21442, label: 'Boat & water tours' },
+  { id: 12029, label: 'Heritage & history' },
+  { id: 12028, label: 'Culture' },
+  { id: 11941, label: 'Private sightseeing' },
+  { id: 21911, label: 'Food & drink' },
+  { id: 11971, label: 'Spice plantations' },
+  { id: 22046, label: 'Adventure' },
+  { id: 11903, label: 'Nature & wildlife' },
+  { id: 12047, label: 'Kayaking' },
+  { id: 12046, label: 'Walking tours' },
+  { id: 12034, label: 'Cooking classes' },
+  { id: 21768, label: 'Shore excursions' },
+  { id: 12044, label: 'Airport & hotel transfers' },
+];
 
 // Callback ref for hero popups: when one opens below the screen edge, scroll just enough to show it.
 function revealPop(el) {
@@ -408,6 +443,9 @@ export default function Hero({
   const [flTo, setFlTo] = useState(FLIGHT_DEFAULT_TO);
   const [flDate, setFlDate] = useState(() => addDays(getTodayDateStr(), 7));
   const [flReturn, setFlReturn] = useState('');
+  const [flNearby, setFlNearby] = useState(false);   // also search the airports close by (Goa: Dabolim + Mopa)
+  const [flDirect, setFlDirect] = useState(false);   // non-stop flights only
+  const [flFlex, setFlFlex] = useState('');          // flexible dates: 'YYYY-MM' = the whole month (one way only)
   // The results page date strip searched another day: show the same dates in the search bar.
   useEffect(() => {
     const onDates = (e) => {
@@ -427,6 +465,7 @@ export default function Hero({
       setFlChildAges(Array.isArray(d.child_ages) ? d.child_ages : []);
       setFlInfantAges(Array.isArray(d.infant_ages) ? d.infant_ages : []);
       if (d.cabin) setFlCabin(d.cabin);
+      setFlNearby(Boolean(d.nearby)); setFlDirect(Boolean(d.direct)); setFlFlex(d.month || '');
       if (Array.isArray(d.legs) && d.legs.length > 1) {
         setFlMulti(true);
         setFlTo(ap(d.legs[0].to));
@@ -524,7 +563,55 @@ export default function Hero({
   }, [guestsOpen]);
   const [transferPickup, setTransferPickup] = useState(pickupLoc || 'Manohar Intl Airport, Mopa (GOX)');
   const [transferDropoff, setTransferDropoff] = useState(dropLoc || 'Candolim & Calangute Beach');
-  const [activityType, setActivityType] = useState('Scuba Diving & Grand Island Cruise');
+  const [activityType, setActivityType] = useState('');
+  const [actQ, setActQ] = useState('');          // search words of a picked idea ('' = use the typed text)
+  const [actOpen, setActOpen] = useState(null);  // 'exp' | 'pax' | 'cat' | null
+  const [actIdx, setActIdx] = useState(-1);
+  const [actAdults, setActAdults] = useState(2);
+  const [actKids, setActKids] = useState(0);
+  const [actCat, setActCat] = useState(ACT_CATS[0]);
+  const actPaxRef = useRef(null);
+  const actCatRef = useRef(null);
+  useEffect(() => {
+    if (actOpen !== 'pax' && actOpen !== 'cat') return undefined;
+    const ref = actOpen === 'pax' ? actPaxRef : actCatRef;
+    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setActOpen(null); };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [actOpen]);
+  const actIdeas = (() => {
+    const w = activityType.trim().toLowerCase();
+    if (!w || ACT_IDEAS.some((x) => x.label.toLowerCase() === w)) return ACT_IDEAS;
+    return ACT_IDEAS.filter((x) => x.label.toLowerCase().includes(w) || x.q.includes(w));
+  })();
+  const pickIdea = (x) => { setActivityType(x.label); setActQ(x.q); setActOpen(null); setActIdx(-1); };
+  // Places (round photos) and trending tours for the Experience panel: loaded once, from the Viator Goa list.
+  const [actData, setActData] = useState(null); // null = not loaded, false = not available
+  useEffect(() => {
+    if (actOpen !== 'exp' || actData !== null) return;
+    setActData(false);
+    if (!api.liteapiExpIdeas) return;
+    api.liteapiExpIdeas().then((r) => { if (r && r.success) setActData({ places: r.places || [], trending: r.trending || [] }); }).catch(() => {});
+  }, [actOpen, actData]);
+  const actOpenTour = useRef('');
+  const actTyped = activityType.trim().toLowerCase();
+  // Smart search while typing (Viator's search + spelling fix): matching tours, attractions and "Did you mean".
+  const [actSug, setActSug] = useState(null); // { q, loading, tours, attractions, total, fixed }
+  const actAttr = useRef(null); // an attraction picked in the panel: { id, name }
+  useEffect(() => {
+    const q = activityType.trim();
+    if (actOpen !== 'exp' || q.length < 3 || actQ || ACT_IDEAS.some((x) => x.label.toLowerCase() === q.toLowerCase()) || !api.liteapiExpSuggest) { setActSug(null); return undefined; }
+    let live = true;
+    setActSug((s) => ({ tours: [], attractions: [], total: 0, fixed: '', ...(s || {}), q, loading: true }));
+    const t = setTimeout(() => {
+      api.liteapiExpSuggest(q).then((r) => {
+        if (!live) return;
+        setActSug(r && r.success ? { q, loading: false, tours: r.tours || [], attractions: r.attractions || [], total: r.total || 0, fixed: r.fixed || '' } : null);
+      }).catch(() => { if (live) setActSug(null); });
+    }, 350);
+    return () => { live = false; clearTimeout(t); };
+  }, [activityType, actOpen, actQ]);
+  const actTrend = actData && actData.trending ? actData.trending.filter((t) => !actTyped || ACT_IDEAS.some((x) => x.label.toLowerCase() === actTyped) || t.title.toLowerCase().includes(actTyped)) : [];
 
   // Synchronize internal search tab with activeTab prop if provided
   useEffect(() => {
@@ -650,7 +737,7 @@ export default function Hero({
       const detail = {
         from: pt(legs[0].from), to: pt(last.to), date: legs[0].date, return_date: '',
         legs: legs.map((l) => ({ from: pt(l.from), to: pt(l.to), date: l.date })),
-        adults: flAdults, child_ages: flChildAges, infant_ages: flInfantAges, cabin: flCabin,
+        adults: flAdults, child_ages: flChildAges, infant_ages: flInfantAges, cabin: flCabin, direct: flDirect,
       };
       window.__wowgoaFlightSearch = detail;
       window.dispatchEvent(new CustomEvent('wowgoa:flight-search', { detail }));
@@ -666,13 +753,16 @@ export default function Hero({
       }
       if (flFrom.iata === flTo.iata) { setFlError('From and To must be different airports.'); return; }
       setFlError('');
-      const date = flDate && flDate >= todayStr ? flDate : todayStr;
+      // Flexible dates: search the whole month (results show a price for every day); starts at the 1st or today.
+      const flexMonth = flFlex && !flReturn ? flFlex : '';
+      const date = flexMonth ? [`${flexMonth}-01`, todayStr].sort()[1] : (flDate && flDate >= todayStr ? flDate : todayStr);
       const detail = {
         from: { iata: flFrom.iata, label: `${flFrom.city} (${flFrom.iata})` },
         to: { iata: flTo.iata, label: `${flTo.city} (${flTo.iata})` },
         date,
         return_date: flReturn && flReturn >= date ? flReturn : '',
         adults: flAdults, child_ages: flChildAges, infant_ages: flInfantAges, cabin: flCabin,
+        nearby: flNearby, direct: flDirect, ...(flexMonth ? { month: flexMonth } : {}),
       };
       // The flight section below picks this up (now, or as soon as it appears) and runs the search.
       window.__wowgoaFlightSearch = detail;
@@ -685,7 +775,7 @@ export default function Hero({
     const checkIn = startOk(localCheckIn);
     const checkOut = localCheckOut && localCheckOut > checkIn ? localCheckOut : addDays(checkIn, 1);
     if (checkIn !== localCheckIn) setLocalCheckIn(checkIn);
-    if (checkOut !== localCheckOut) setLocalCheckOut(checkOut);
+    if (checkOut !== localCheckOut && searchTab !== 'activities') setLocalCheckOut(checkOut); // activities: From = To is one day
 
     if (searchTab === 'cabs') {
       if (setPickupLoc && transferPickup) setPickupLoc(transferPickup);
@@ -732,6 +822,17 @@ export default function Hero({
     }
 
     if (searchTab === 'activities') {
+      // The tours list (LiteApiExperiencesSection) picks this up: search words, category, and date + people for booking.
+      const openId = actOpenTour.current; // a trending tour picked in the panel: open it straight away
+      actOpenTour.current = '';
+      const pickedAttr = openId ? null : actAttr.current; // an attraction picked in the smart search
+      actAttr.current = null;
+      const actTo = localCheckOut && localCheckOut >= checkIn ? localCheckOut : checkIn;
+      const actSearch = { q: openId || pickedAttr ? '' : (actQ || activityType).trim().slice(0, 80), category: openId ? 0 : actCat.id, date: checkIn || '', date_to: actTo || '', adults: actAdults, children: actKids, open: openId,
+        attraction: pickedAttr ? pickedAttr.id : 0,
+        label: openId ? '' : (pickedAttr ? pickedAttr.name : activityType.trim()).slice(0, 80), cat_label: openId ? '' : actCat.label };
+      try { sessionStorage.setItem('wg_act_search', JSON.stringify(actSearch)); } catch (e) { /* private mode */ }
+      window.dispatchEvent(new CustomEvent('wowgoa:activity-search', { detail: actSearch }));
       if (setSearchQuery && activityType) setSearchQuery(activityType);
       if (setPickupDate && checkIn) setPickupDate(checkIn);
       if (setSearchTriggered) setSearchTriggered(true);
@@ -778,7 +879,7 @@ export default function Hero({
           box-sizing: border-box;
         }
 
-        .wow-luxury-hero-container:has(.hero-where-pop, .hero-guests-pop, .wgcal-pop) {
+        .wow-luxury-hero-container:has(.hero-where-pop, .hero-guests-pop, .wgcal-pop, .hero-act-panel) {
           overflow-x: clip;
           overflow-y: visible;
           z-index: 20;
@@ -1238,6 +1339,15 @@ export default function Hero({
         .hero-tab-btn.active svg {
           color: #EA580C;
         }
+        /* Fixed Departures tab: plane + small hotel in one 28px icon */
+        .hero-tab-btn .hero-fd-ic { position: relative; display: inline-block; width: 28px; height: 28px; flex: none; transition: transform 0.2s ease; }
+        .hero-tab-btn:hover .hero-fd-ic { transform: translateY(-2px); }
+        .hero-tab-btn .hero-fd-ic svg.p { position: absolute; left: -1px; top: -1px; width: 21px; height: 21px; transform: none; }
+        .hero-tab-btn .hero-fd-ic svg.h { position: absolute; right: -2px; bottom: -1px; width: 15px; height: 15px; stroke-width: 2; transform: none;
+          background: #fff; border-radius: 4px; padding: 1px; box-sizing: content-box; }
+        .hero-compact .hero-tab-btn .hero-fd-ic { width: 19px; height: 19px; }
+        .hero-compact .hero-tab-btn .hero-fd-ic svg.p { width: 14px; height: 14px; }
+        .hero-compact .hero-tab-btn .hero-fd-ic svg.h { width: 10px; height: 10px; }
 
         /* Fields: one joined row with thin dividers */
         .hero-search-fields-grid {
@@ -1257,6 +1367,9 @@ export default function Hero({
           }
           .hero-search-fields-grid.ht-fields {
             grid-template-columns: 1.8fr 1.2fr 1.2fr 0.85fr 1.3fr;
+          }
+          .hero-search-fields-grid.act-fields {
+            grid-template-columns: 1.8fr 1.1fr 1.1fr 1fr 1.3fr;
           }
         }
         .hero-duration-box { cursor: default; }
@@ -1376,6 +1489,71 @@ export default function Hero({
         .hero-where-pop li svg { opacity: 0.55; flex-shrink: 0; }
         .hero-where-pop li.zone { font-weight: 700; color: #EA580C; }
         .hero-where-pop li:hover, .hero-where-pop li.on { background: #FFF7E6; }
+        /* Sightseeing & Activities: idea list head, people counter, category */
+        .hero-where-pop li.hero-pop-head { font-size: 11.5px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: #94a3b8; cursor: default; padding: 6px 10px 4px; }
+        .hero-where-pop li.hero-pop-head:hover { background: none; }
+        .hero-act-pax { padding: 12px 14px; min-width: 260px; cursor: default; }
+        .hero-act-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; }
+        .hero-act-row + .hero-act-row { border-top: 1px solid #f1f5f9; }
+        .hero-act-row b { display: block; font-size: 14.5px; color: #0f172a; }
+        .hero-act-row small { font-size: 12px; color: #64748b; }
+        .hero-act-ctr { display: flex; align-items: center; gap: 10px; }
+        .hero-act-ctr button { width: 32px; height: 32px; border-radius: 50%; border: 1px solid #e2e8f0; background: #fff; font-size: 18px; line-height: 1; color: #0f172a; cursor: pointer; }
+        .hero-act-ctr button:disabled { opacity: .35; cursor: default; }
+        .hero-act-ctr span { min-width: 18px; text-align: center; font-weight: 800; color: #0f172a; }
+        .hero-act-note { margin: 6px 0 10px; font-size: 12px; color: #64748b; }
+        .hero-act-done { width: 100%; height: 38px; border: 0; border-radius: 10px; background: #F5B82E; color: #0B1E3F; font-weight: 800; cursor: pointer; }
+        .hero-act-cat { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+        .hero-act-panel { position: absolute; top: calc(100% + 8px); left: 0; z-index: 30; width: min(780px, calc(100vw - 32px));
+          max-height: min(600px, 78vh); overflow-y: auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 16px;
+          box-shadow: 0 18px 40px rgba(6, 16, 30, .3); padding: 16px 18px 18px; animation: wgHeroPopIn .18s cubic-bezier(.2,.8,.2,1); cursor: default; }
+        .hero-act-h { display: block; font-size: 15px; font-weight: 800; color: #0f172a; margin: 2px 0 10px; }
+        .hero-act-places { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 12px 10px; padding: 2px 0 14px; margin-bottom: 6px; }
+        .hero-act-place { width: 100%; min-width: 0; border: 0; background: none; padding: 0; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 5px; color: #0f172a; }
+        .hero-act-place img { width: 76px; height: 76px; border-radius: 50%; object-fit: cover; box-shadow: 0 4px 12px -6px rgba(6,16,30,.5); transition: transform .15s; }
+        .hero-act-place:hover img { transform: scale(1.06); }
+        .hero-act-place span { font-size: 13px; font-weight: 700; text-align: center; line-height: 1.2; }
+        .hero-act-place small { font-size: 11px; color: #64748b; margin-top: -3px; }
+        .hero-act-trend { display: flex; flex-wrap: wrap; gap: 8px; }
+        .hero-act-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; border: 1px solid #e2e8f0; background: #fff; border-radius: 12px; padding: 6px 10px 6px 6px; cursor: pointer; color: #0f172a; font-size: 13.5px; font-weight: 600; }
+        .hero-act-chip:hover { border-color: #F59E0B; background: #FFF7E6; }
+        .hero-act-chip img { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; flex: none; }
+        .hero-act-chip span { max-width: 290px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .hero-act-chip svg { flex: none; color: #64748b; }
+        .hero-act-list { list-style: none; margin: 0 0 10px; padding: 0; }
+        .hero-act-list li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; font-size: 14px; color: #0f172a; cursor: pointer; }
+        .hero-act-list li:hover, .hero-act-list li.on { background: #FFF7E6; }
+        .hero-act-list li svg { opacity: .55; }
+        .hero-act-none { margin: 4px 0; font-size: 13.5px; color: #64748b; }
+        .hero-act-panel.hero-act-pax { width: 290px; left: 0; padding: 12px 14px; }
+        .hero-act-smart { display: flex; flex-direction: column; gap: 8px; margin: 2px 0 12px; }
+        .hero-act-smart-h { display: flex; align-items: center; gap: 6px; font-size: 14px; color: #0f172a; }
+        .hero-act-smart-h > svg { color: #F97316; }
+        .hero-act-smart-h span { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: #64748b; font-weight: 600; }
+        .hero-act-spin { animation: heroActSpin .8s linear infinite; }
+        @keyframes heroActSpin { to { transform: rotate(360deg); } }
+        .hero-act-fix { align-self: flex-start; border: 1px dashed #F5B82E; background: #FFF7E6; color: #0f172a; border-radius: 10px; padding: 7px 12px; font-size: 14px; cursor: pointer; }
+        .hero-act-fix b { color: #EA580C; }
+        .hero-act-attrs { display: flex; flex-wrap: wrap; gap: 8px; }
+        .hero-act-attr { display: inline-flex; align-items: center; gap: 10px; border: 1px solid #F5D58A; background: #FFFBEF; border-radius: 12px; padding: 6px 10px 6px 6px; cursor: pointer; color: #0f172a; text-align: left; }
+        .hero-act-attr:hover { border-color: #F59E0B; background: #FFF4DC; }
+        .hero-act-attr img { width: 42px; height: 42px; border-radius: 10px; object-fit: cover; flex: none; }
+        .hero-act-attr span { display: flex; flex-direction: column; font-size: 13.5px; line-height: 1.25; }
+        .hero-act-attr small { font-size: 11.5px; color: #8A6D3B; font-weight: 700; }
+        .hero-act-tours { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+        .hero-act-tours button { width: 100%; display: flex; align-items: center; gap: 10px; border: 0; background: none; padding: 7px 8px; border-radius: 10px; cursor: pointer; text-align: left; color: #0f172a; }
+        .hero-act-tours button:hover { background: #FFF7E6; }
+        .hero-act-tours img, .hero-act-tours .ph { width: 54px; height: 42px; border-radius: 8px; object-fit: cover; flex: none; background: #f1f5f9; }
+        .hero-act-tours .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+        .hero-act-tours .tx b { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .hero-act-tours .tx small { font-size: 12px; color: #64748b; display: inline-flex; align-items: center; gap: 3px; }
+        .hero-act-tours .st { color: #F59E0B; }
+        .hero-act-tours .pr { flex: none; display: flex; flex-direction: column; align-items: flex-end; font-size: 14px; font-weight: 800; }
+        .hero-act-tours .pr small { font-size: 11px; color: #64748b; font-weight: 600; }
+        .hero-act-all { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 4px 8px; color: #EA580C; font-weight: 800; font-size: 14px; cursor: pointer; }
+        .hero-act-all:hover { text-decoration: underline; }
+        @media (max-width: 640px) { .hero-act-tours .pr { display: none; } }
+        @media (max-width: 640px) { .hero-act-chip span { max-width: 220px; } .hero-act-panel { max-height: 70vh; } .hero-act-places { grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); } .hero-act-place img { width: 64px; height: 64px; } }
         /* Flights: recent searches on the right of One Way / Round Trip (white card) */
         .hero-recent { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
         .hero-recent-label { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; color: #64748b; }
@@ -1531,6 +1709,10 @@ export default function Hero({
         }
         .hero-clear:hover { color: #EA580C; }
         .hero-days-badge + .hero-clear { margin-left: 6px; }
+        .hero-fl-opts { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 10px; padding: 0 4px; }
+        .hero-fl-opt { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; cursor: pointer; margin: 0; user-select: none; }
+        .hero-fl-opt input { width: 16px; height: 16px; accent-color: #EA580C; cursor: pointer; margin: 0; flex: none; }
+        .hero-fl-opt small { font-weight: 500; opacity: .75; }
         .hero-fl-error {
           color: #b91c1c;
           font-size: 13px;
@@ -1665,6 +1847,7 @@ export default function Hero({
         .hero-date-native { color-scheme: dark; }
         .hero-page-hint { color: rgba(255, 255, 255, 0.85); border-color: rgba(255, 255, 255, 0.14); }
         .hero-fl-error { color: #fca5a5; }
+        .hero-fl-opts { color: rgba(255, 255, 255, 0.92); }
         @media (max-width: 991px) {
           .hero-search-fields-grid .search-field-box { border-color: rgba(255, 255, 255, 0.14) !important; }
         }
@@ -1885,6 +2068,7 @@ export default function Hero({
         .hero-date-native { color-scheme: light; }
         .hero-page-hint { color: #334155; border-color: #e2e8f0; }
         .hero-fl-error { color: #dc2626; }
+        .hero-fl-opts { color: #334155; }
         @media (max-width: 991px) {
           .hero-search-fields-grid .search-field-box { border-color: #e2e8f0 !important; }
         }
@@ -2261,7 +2445,7 @@ export default function Hero({
                 onClick={() => {
                   setSearchTab('activities');
                   if (onNavigateTab) onNavigateTab('activities');
-                  scrollToResultsSection();
+                  // Like Hotels: only the search box shows here; the tours list opens after "Search Activities".
                 }}
               >
                 <MapPin size={14} />
@@ -2279,6 +2463,17 @@ export default function Hero({
               >
                 <Users size={14} />
                 <span>Stranger Trips</span>
+              </button>
+
+              <button
+                type="button"
+                className="hero-tab-btn"
+                data-testid="hero-tab-fixed-departures"
+                onClick={() => { window.location.assign('/fixed-departures'); }}
+              >
+                {/* Flight + hotel: a plane with a small hotel at its corner */}
+                <span className="hero-fd-ic" aria-hidden="true"><Plane className="p" /><Hotel className="h" /></span>
+                <span>Fixed Departures</span>
               </button>
 
               <button
@@ -2306,10 +2501,10 @@ export default function Hero({
                           setFlError('');
                           if (k === 'oneway') { setFlMulti(false); setFlReturn(''); }
                           else if (k === 'round') {
-                            setFlMulti(false);
+                            setFlMulti(false); setFlFlex('');
                             if (!flReturn) setFlReturn(addDays(flDate && flDate >= todayStr ? flDate : todayStr, 2));
                           } else {
-                            setFlMulti(true); setFlReturn('');
+                            setFlMulti(true); setFlReturn(''); setFlFlex('');
                             if (!flExtra.length) setFlExtra([nextLeg(flTo, flDate)]);
                           }
                         }}>
@@ -2348,7 +2543,7 @@ export default function Hero({
                 </button>
               </div>
             ) : (
-            <form onSubmit={handleSearchClick} className={`hero-search-fields-grid${searchTab === 'packages' ? ' three-fields' : ''}${searchTab === 'selfdrive' ? ' sd-fields' : ''}${searchTab === 'hotels' ? ' ht-fields' : ''}${searchTab === 'flights' ? (flMulti ? ' four-fields' : flShowDuration ? ' six-fields' : ' five-fields') : ''}`}>
+            <form onSubmit={handleSearchClick} className={`hero-search-fields-grid${searchTab === 'packages' ? ' three-fields' : ''}${searchTab === 'selfdrive' ? ' sd-fields' : ''}${searchTab === 'hotels' ? ' ht-fields' : ''}${searchTab === 'activities' ? ' act-fields' : ''}${searchTab === 'flights' ? (flMulti ? ' four-fields' : flShowDuration ? ' six-fields' : ' five-fields') : ''}`}>
               
               {/* TAB: FLIGHTS (Nuitee) */}
               {searchTab === 'flights' && (
@@ -2362,10 +2557,12 @@ export default function Hero({
                   </HeroAirportField>
                   <FlightDateField label="Departure" value={flDate} min={todayStr}
                     fareQuery={flReturn ? null : { from: flFrom.iata, to: flTo.iata, cabin: flCabin, adults: flAdults, child_ages: flChildAges, infant_ages: flInfantAges }}
-                    onChange={(e) => { const v = e.target.value; setFlDate(v); if (flReturn && v && flReturn < v) setFlReturn(''); }} />
+                    flexMonth={!flMulti && !flReturn ? flFlex : ''}
+                    onFlexible={!flMulti && !flReturn ? (m) => { setFlFlex(m); setFlError(''); } : undefined}
+                    onChange={(e) => { const v = e.target.value; setFlDate(v); setFlFlex(''); if (flReturn && v && flReturn < v) setFlReturn(''); }} />
                   {!flMulti && <FlightDateField label="Return" value={flReturn} min={flDate || todayStr} rangeStart={flDate}
                     emptyText="Tap to add a return date for a round trip" onClear={() => setFlReturn('')}
-                    onChange={(e) => setFlReturn(e.target.value)} />}
+                    onChange={(e) => { setFlReturn(e.target.value); setFlFlex(''); }} />}
                   {flShowDuration && (
                     <div className="search-field-box hero-duration-box">
                       <div className="search-field-content">
@@ -2693,40 +2890,189 @@ export default function Hero({
               {/* TAB 5: SIGHTSEEING & ACTIVITIES */}
               {searchTab === 'activities' && (
                 <>
-                  <div className="search-field-box">
+                  <div className="search-field-box" style={{ position: 'relative' }}>
                     <Compass size={17} className="search-field-icon" />
                     <div className="search-field-content">
-                      <span className="search-field-label">Experience</span>
+                      <span className="search-field-label">Experience <ChevronDown size={13} className="hero-label-chev" /></span>
                       <input 
                         type="text"
                         className="search-field-input"
-                        placeholder="e.g. Grand Island Scuba, Dudhsagar Safari"
+                        placeholder="Anything in Goa, or type: cruise, spice, Dudhsagar…"
                         value={activityType}
-                        onChange={(e) => setActivityType(e.target.value)}
+                        autoComplete="off"
+                        role="combobox"
+                        aria-expanded={actOpen === 'exp'}
+                        aria-controls="hero-act-list"
+                        onFocus={() => setActOpen('exp')}
+                        onBlur={() => setTimeout(() => setActOpen((o) => (o === 'exp' ? null : o)), 150)}
+                        onChange={(e) => { setActivityType(e.target.value); setActQ(''); setActOpen('exp'); setActIdx(-1); actAttr.current = null; }}
+                        onKeyDown={(e) => {
+                          if (actOpen !== 'exp' || !actTyped || !actIdeas.length) return;
+                          if (e.key === 'ArrowDown') { e.preventDefault(); setActIdx((i) => (i + 1) % actIdeas.length); }
+                          else if (e.key === 'ArrowUp') { e.preventDefault(); setActIdx((i) => (i <= 0 ? actIdeas.length - 1 : i - 1)); }
+                          else if (e.key === 'Enter' && actIdx >= 0) { e.preventDefault(); pickIdea(actIdeas[actIdx]); }
+                          else if (e.key === 'Escape') setActOpen(null);
+                        }}
                       />
-                      <div className="hero-sub-val">Water sports, cruises &amp; more</div>
+                      <div className="hero-sub-val">Tours, cruises, heritage &amp; more</div>
                     </div>
+                    {actOpen === 'exp' && (
+                      <div ref={revealPop} id="hero-act-list" className="hero-act-panel" onMouseDown={(e) => e.preventDefault()}>
+                        {actData && actData.places.length > 0 && !actTyped && (
+                          <>
+                            <b className="hero-act-h">Popular places &amp; things to do</b>
+                            <div className="hero-act-places">
+                              {actData.places.map((p) => (
+                                <button type="button" key={p.label} className="hero-act-place" onClick={() => pickIdea(p)} title={`${p.count} tours`}>
+                                  <img src={p.photo} alt="" loading="lazy" />
+                                  <span>{p.label}</span>
+                                  <small>{p.count} tours</small>
+                                </button>
+                              ))}
+                            </div>
+                          </>
+                        )}
+                        {actTyped && actIdeas.length > 0 && (
+                          <ul className="hero-act-list" role="listbox">
+                            {actIdeas.map((x, i) => (
+                              <li key={x.label} role="option" aria-selected={i === actIdx} className={i === actIdx ? 'on' : ''} onClick={() => pickIdea(x)}>
+                                <Sparkles size={13} /> {x.label}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {actTyped && actSug && (
+                          <div className="hero-act-smart">
+                            <div className="hero-act-smart-h">
+                              <Sparkles size={14} /> <b>Smart search</b>
+                              {actSug.loading ? <span><Loader2 size={13} className="hero-act-spin" /> Searching…</span> : <span>{actSug.total} tour{actSug.total === 1 ? '' : 's'} found</span>}
+                            </div>
+                            {actSug.fixed && actSug.fixed.toLowerCase() !== actTyped && (
+                              <button type="button" className="hero-act-fix" onClick={() => setActivityType(actSug.fixed)}>
+                                Did you mean <b>{actSug.fixed}</b>?
+                              </button>
+                            )}
+                            {actSug.attractions.length > 0 && (
+                              <div className="hero-act-attrs">
+                                {actSug.attractions.map((a) => (
+                                  <button type="button" key={a.id} className="hero-act-attr"
+                                    onClick={() => { actAttr.current = { id: a.id, name: a.name }; setActivityType(a.name); setActQ(''); setActOpen(null); handleSearchClick({ preventDefault() {} }); }}>
+                                    {a.photo ? <img src={a.photo} alt="" loading="lazy" /> : <MapPin size={16} />}
+                                    <span><b>{a.name}</b><small>Attraction · {a.count} tour{a.count === 1 ? '' : 's'}</small></span>
+                                    <ChevronRight size={15} />
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                            {actSug.tours.length > 0 && (
+                              <ul className="hero-act-tours">
+                                {actSug.tours.map((t) => (
+                                  <li key={t.id}>
+                                    <button type="button" onClick={() => { actOpenTour.current = t.id; setActivityType(t.title); setActQ(''); setActOpen(null); handleSearchClick({ preventDefault() {} }); }}>
+                                      {t.photo ? <img src={t.photo} alt="" loading="lazy" /> : <span className="ph" />}
+                                      <span className="tx">
+                                        <b>{t.title}</b>
+                                        <small>
+                                          {t.rating > 0 && <><Star size={11} fill="currentColor" className="st" /> {t.rating.toFixed(1)} ({t.reviews.toLocaleString('en-IN')}) · </>}
+                                          {t.duration}
+                                        </small>
+                                      </span>
+                                      {t.price > 0 && <span className="pr"><small>from</small>{tourPrice(t.price)}</span>}
+                                    </button>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                            {!actSug.loading && actSug.total === 0 && <p className="hero-act-none">No tours found for “{activityType.trim()}”. Try another word, like cruise or spice.</p>}
+                            {actSug.total > actSug.tours.length && (
+                              <button type="button" className="hero-act-all" onClick={() => { setActOpen(null); handleSearchClick({ preventDefault() {} }); }}>
+                                See all {actSug.total} tours for “{actSug.fixed || activityType.trim()}” <ChevronRight size={15} />
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        {actTrend.length > 0 && !(actSug && actSug.tours.length) && (
+                          <>
+                            <b className="hero-act-h">Trending in Goa</b>
+                            <div className="hero-act-trend">
+                              {actTrend.map((t) => (
+                                <button type="button" key={t.id} className="hero-act-chip" title={t.title}
+                                  onClick={() => { actOpenTour.current = t.id; setActivityType(t.title); setActQ(''); setActOpen(null); handleSearchClick({ preventDefault() {} }); }}>
+                                  <img src={t.photo} alt="" loading="lazy" />
+                                  <span>{t.title}</span>
+                                  <ChevronRight size={15} />
+                                </button>
+                              ))}
+                            </div>
+                          </>
+                        )}
+                        {!actData && !actTyped && (
+                          <ul className="hero-act-list" role="listbox">
+                            {ACT_IDEAS.map((x) => <li key={x.label} onClick={() => pickIdea(x)}><Sparkles size={13} /> {x.label}</li>)}
+                          </ul>
+                        )}
+                        {actTyped && !actSug && !actIdeas.length && !actTrend.length && (
+                          <p className="hero-act-none">Press <b>Search Activities</b> to find “{activityType.trim()}” in Goa.</p>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  <HeroDateField label="Activity Date" value={localCheckIn} min={todayStr}
-                    onChange={(e) => changeStart(e.target.value)} onBlur={fixStart} />
+                  {/* From - To: the days you are in Goa (one shared calendar, like hotels). Same day for one day. */}
+                  <HotelStayDates checkin={startOk(localCheckIn)} checkout={localCheckOut >= startOk(localCheckIn) ? localCheckOut : startOk(localCheckIn)} min={todayStr}
+                    labels={['From', 'To']} titles={['Select the first day', 'Select the last day']} days
+                    onChange={(a, b) => { setLocalCheckIn(a); setLocalCheckOut(b); }} />
 
-                  <div className="search-field-box">
+                  <div className="search-field-box" ref={actPaxRef} style={{ position: 'relative', cursor: 'pointer' }}
+                    onClick={() => setActOpen('pax')}>
                     <Users size={17} className="search-field-icon" />
                     <div className="search-field-content">
-                      <span className="search-field-label">Participants</span>
-                      <div className="hero-mix-val"><b>{localGuests}</b> Travelers</div>
+                      <span className="search-field-label">Participants <ChevronDown size={13} className="hero-label-chev" /></span>
+                      <button type="button" className="hero-mix-val" style={{ cursor: 'pointer' }} aria-expanded={actOpen === 'pax'}
+                        onClick={(e) => { e.stopPropagation(); setActOpen((o) => (o === 'pax' ? null : 'pax')); }}>
+                        <b>{actAdults + actKids}</b> Traveller{actAdults + actKids === 1 ? '' : 's'}
+                      </button>
+                      <div className="hero-sub-val">{actAdults} Adult{actAdults === 1 ? '' : 's'}{actKids ? `, ${actKids} Child${actKids === 1 ? '' : 'ren'}` : ''}</div>
                     </div>
+                    {actOpen === 'pax' && (
+                      <div ref={revealPop} className="hero-act-panel hero-act-pax" onClick={(e) => e.stopPropagation()}>
+                        {[
+                          { k: 'Adults', sub: 'Age 12+', v: actAdults, set: setActAdults, min: 1 },
+                          { k: 'Children', sub: 'Age 2–11', v: actKids, set: setActKids, min: 0 },
+                        ].map((r) => (
+                          <div key={r.k} className="hero-act-row">
+                            <div><b>{r.k}</b><small>{r.sub}</small></div>
+                            <div className="hero-act-ctr">
+                              <button type="button" aria-label={`Fewer ${r.k}`} disabled={r.v <= r.min} onClick={() => r.set(Math.max(r.min, r.v - 1))}>−</button>
+                              <span>{r.v}</span>
+                              <button type="button" aria-label={`More ${r.k}`} disabled={actAdults + actKids >= 15} onClick={() => r.set(r.v + 1)}>+</button>
+                            </div>
+                          </div>
+                        ))}
+                        <p className="hero-act-note">Up to 15 people. Each tour shows its own age groups and prices.</p>
+                        <button type="button" className="hero-act-done" onClick={() => setActOpen(null)}>Done</button>
+                      </div>
+                    )}
                   </div>
 
-                  <div className="search-field-box">
+                  <div className="search-field-box" ref={actCatRef} style={{ position: 'relative', cursor: 'pointer' }}
+                    onClick={() => setActOpen((o) => (o === 'cat' ? null : 'cat'))}>
                     <Sparkles size={17} className="search-field-icon" />
                     <div className="search-field-content">
-                      <span className="search-field-label">Category</span>
-                      <div className="search-field-input" style={{ paddingTop: '2px' }}>
-                        Water Sports &amp; Island Cruise
-                      </div>
+                      <span className="search-field-label">Category <ChevronDown size={13} className="hero-label-chev" /></span>
+                      <button type="button" className="hero-mix-val hero-act-cat" aria-expanded={actOpen === 'cat'}>{actCat.label}</button>
+                      <div className="hero-sub-val">{actCat.id ? 'Only this type' : 'Every type of tour'}</div>
                     </div>
+                    {actOpen === 'cat' && (
+                      <ul ref={revealPop} role="listbox" className="hero-where-pop" onClick={(e) => e.stopPropagation()}>
+                        {ACT_CATS.map((c) => (
+                          <li key={c.id} role="option" aria-selected={c.id === actCat.id} className={c.id === actCat.id ? 'on' : ''}
+                            onMouseDown={(e) => { e.preventDefault(); setActCat(c); setActOpen(null); }}>
+                            {c.id === actCat.id ? <Check size={13} /> : <Compass size={13} />} {c.label}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
 
                   <div className="hero-search-cta-col">
@@ -2740,6 +3086,24 @@ export default function Hero({
 
             </form>
             )}
+            {!pageTab && searchTab === 'flights' && (() => {
+              // Skyscanner-style options under the flight search: nearby airports (not for multi-city) and direct flights.
+              const extra = [...new Set([...(NEARBY[flFrom.iata] || []), ...(NEARBY[flTo.iata] || [])])].filter((c) => c !== flFrom.iata && c !== flTo.iata);
+              return (
+                <div className="hero-fl-opts">
+                  {!flMulti && extra.length > 0 && (
+                    <label className="hero-fl-opt">
+                      <input type="checkbox" checked={flNearby} onChange={(e) => setFlNearby(e.target.checked)} />
+                      <span>Add nearby airports <small>(also {extra.map((c) => `${NEARBY_NAME[c] || c} ${c}`).join(', ')})</small></span>
+                    </label>
+                  )}
+                  <label className="hero-fl-opt">
+                    <input type="checkbox" checked={flDirect} onChange={(e) => setFlDirect(e.target.checked)} />
+                    <span>Direct flights only</span>
+                  </label>
+                </div>
+              );
+            })()}
             {!pageTab && searchTab === 'flights' && flError && <div className="hero-fl-error" role="alert">{flError}</div>}
 
           </div>

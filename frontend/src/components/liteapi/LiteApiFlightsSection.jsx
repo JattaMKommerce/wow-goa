@@ -10,7 +10,10 @@ import FlightConfirmation from './flight/FlightConfirmation';
 import FlightSearchLoader from './flight/FlightSearchLoader';
 import SmartFilters from './flight/SmartFilters';
 import RangeSlider from './flight/RangeSlider';
-import { CABINS, cityOf, fromQuery, saveRecentFlight, searchKey, toQuery, todayIso } from './flight/flightQuery';
+import { CABINS, NEARBY, cityOf, fromQuery, saveRecentFlight, searchKey, toQuery, todayIso } from './flight/flightQuery';
+import GoaHotelBox from './flight/GoaHotelBox';
+import PopularRoutes from './flight/PopularRoutes';
+import FlexMonthView from './flight/FlexMonthView';
 import './flight/flight.css';
 import { money } from '../hotelbeds/hotelbedsUi';
 import { dayShift, dur, hhmm, legGroups } from './flightUi';
@@ -329,7 +332,9 @@ export default function LiteApiFlightsSection() {
   const datesRef = useRef(null);
   const reqId = useRef(0);                      // only the newest search may show its answer
   const [searching, setSearching] = useState(null); // the search being run (for the route animation)
-  const [farDown, setFarDown] = useState(false);     // "Scroll to top" button after scrolling down a long way
+  const [farDown, setFarDown] = useState(false);
+  const [monthReq, setMonthReq] = useState(null);     // flexible dates: the whole-month price calendar instead of a list
+  const [directNote, setDirectNote] = useState(false); // "Direct flights only" was asked but this day has none     // "Scroll to top" button after scrolling down a long way
   useEffect(() => {
     const onScroll = () => setFarDown(window.scrollY > 900);
     onScroll();
@@ -360,13 +365,39 @@ export default function LiteApiFlightsSection() {
     }
     const my = ++reqId.current;
     setState({ loading: true, error: '', data: null });
-    setShown(PAGE); setF(EMPTY_FILTERS); setSort('price'); setShowFilters(false);
-    Promise.resolve(api.liteapiFlightSearch(params)).then((res) => {
+    setShown(PAGE); setF(EMPTY_FILTERS); setSort('price'); setShowFilters(false); setDirectNote(false);
+    const { nearby, direct, ...base } = params;
+    // "Add nearby airports": the same trip from / to the airports close by (Goa: Dabolim + Mopa), all searched at once.
+    const routes = [base];
+    if (nearby && !base.legs) {
+      const froms = [base.from, ...(NEARBY[base.from] || [])];
+      const tos = [base.to, ...(NEARBY[base.to] || [])];
+      froms.forEach((a) => tos.forEach((b) => {
+        if (a !== b && (a !== base.from || b !== base.to) && (GOA_AIRPORTS.includes(a) || GOA_AIRPORTS.includes(b))) routes.push({ ...base, from: a, to: b });
+      }));
+    }
+    const offline = { success: false, error: 'Could not reach the flight search. Check your internet connection and try again.' };
+    Promise.all(routes.slice(0, 4).map((r) => Promise.resolve(api.liteapiFlightSearch(r)).catch(() => offline))).then((answers) => {
       if (my !== reqId.current) return; // an older search answered after a newer one started
-      if (!res || !res.success) setState({ loading: false, error: (res && res.error) || 'Could not search flights.', data: null });
-      else setState({ loading: false, error: '', data: res });
-    }).catch(() => {
-      if (my === reqId.current) setState({ loading: false, error: 'Could not reach the flight search. Check your internet connection and try again.', data: null });
+      const ok = answers.filter((r) => r && r.success);
+      if (!ok.length) { setState({ loading: false, error: (answers[0] && answers[0].error) || 'Could not search flights.', data: null }); return; }
+      let res = answers[0] && answers[0].success ? answers[0] : ok[0];
+      if (routes.length > 1) {
+        // one list from all the airports, cheapest first (the same flight is shown once)
+        const seen = new Set();
+        const journeys = [];
+        ok.forEach((r) => (r.journeys || []).forEach((j) => { if (!seen.has(j.key)) { seen.add(j.key); journeys.push(j); } }));
+        journeys.sort((a, b) => a.price - b.price);
+        const airlines = {};
+        ok.forEach((r) => Object.assign(airlines, r.airlines || {}));
+        res = { ...res, journeys, airlines, searched: routes.map((r, i) => ({ from: r.from, to: r.to, ok: Boolean(answers[i] && answers[i].success) })) };
+      }
+      // "Direct flights only": start with the Non Stop filter on (the customer can switch it off); none that day = say so.
+      if (direct && (res.journeys || []).length) {
+        if (res.journeys.some((j) => maxStops(j) === 0)) setF((x) => ({ ...x, stops: [0] }));
+        else setDirectNote(true);
+      }
+      setState({ loading: false, error: '', data: res });
     });
   };
   // Search sent from the hero's Flights tab (now, or one sent just before this section appeared).
@@ -402,9 +433,19 @@ export default function LiteApiFlightsSection() {
       const multi = Array.isArray(d.legs) && d.legs.length > 1
         ? d.legs.map((l) => ({ from: l.from && l.from.iata, to: l.to && l.to.iata, date: l.date }))
         : null;
+      // Flexible dates (one way): show the month calendar; a day picked there runs the normal search.
+      if (!multi && !d.return_date && /^\d{4}-\d{2}$/.test(d.month || '')) {
+        reqId.current += 1;
+        setState({ loading: false, error: '', data: null });
+        setMonthReq({ detail: d, month: d.month, direct: Boolean(d.direct),
+          params: { from: d.from.iata, to: d.to.iata, adults: d.adults || 1, cabin: cab, child_ages: kids, infant_ages: babies, nearby: Boolean(d.nearby) } });
+        return;
+      }
+      setMonthReq(null);
       runSearchRef.current({
         from: d.from.iata, to: d.to.iata, date: d.date, return_date: multi ? '' : (d.return_date || ''),
         adults: d.adults || 1, cabin: cab, child_ages: kids, infant_ages: babies, ...(multi ? { legs: multi } : {}),
+        nearby: !multi && Boolean(d.nearby), direct: Boolean(d.direct),
       });
     };
     applyRef.current = apply;
@@ -695,6 +736,22 @@ export default function LiteApiFlightsSection() {
 
   const retry = () => { if (lastDetail.current && applyRef.current) applyRef.current(lastDetail.current); };
   const openModify = () => window.dispatchEvent(new CustomEvent('wowgoa:flight-modify'));
+  // Month calendar: a day picked = the normal search of that day; another month = that month's calendar.
+  const pickMonthDay = (iso) => {
+    if (!monthReq) return;
+    const { month, ...d } = monthReq.detail; // eslint-disable-line no-unused-vars
+    searchRoute({ ...d, date: iso });
+  };
+  const changeMonth = (ym) => {
+    if (!monthReq) return;
+    searchRoute({ ...monthReq.detail, month: ym, date: [`${ym}-01`, todayIso()].sort()[1] });
+  };
+  // A city from "Popular flights from / to Goa": show it in the search box and search it.
+  const searchRoute = (d) => {
+    window.dispatchEvent(new CustomEvent('wowgoa:flight-search-sync', { detail: d }));
+    if (applyRef.current) applyRef.current(d);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const goCheckout = (res) => {
     setVer(res); setOpen(null); setView('checkout');
@@ -714,13 +771,14 @@ export default function LiteApiFlightsSection() {
     return <section id="live-flights" className="wgf"><FlightCheckout ver={ver} query={q} demo={staffBooking === 'demo'} onBack={backToResults} onBooked={onBooked} /></section>;
   }
   if (view === 'done' && booked) {
-    return <section id="live-flights" className="wgf"><FlightConfirmation result={booked} onNewSearch={() => { setView('results'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} /></section>;
+    return <section id="live-flights" className="wgf"><FlightConfirmation result={booked} query={q} onNewSearch={() => { setView('results'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} /></section>;
   }
 
   return (
     <section id="live-flights" className="wgf wgf-page container-xl mt-2 mb-4" style={{ scrollMarginTop: 80 }}>
       {staffBooking && <StaffBookingNotice mode={staffBooking} />}
 
+      {monthReq && !state.loading && <FlexMonthView req={monthReq} onPick={pickMonthDay} onMonth={changeMonth} />}
       {state.loading && loadingView}
       {!state.loading && state.error && (
         <div className="wgf-problem" role="alert">
@@ -732,12 +790,13 @@ export default function LiteApiFlightsSection() {
           </div>
         </div>
       )}
-      {!state.loading && !state.error && !state.data && (
+      {!state.loading && !state.error && !state.data && !monthReq && (
         <div className="wgf-empty">
           <h2 style={{ fontSize: 22, fontWeight: 800 }}>Live flights to and from Goa</h2>
           <div className="small text-muted">Choose From, To and dates in the search box above, then press <b>Search Flights</b>. Results show here.</div>
         </div>
       )}
+      {!state.loading && !state.data && !monthReq && <PopularRoutes onPick={searchRoute} />}
 
       {!state.loading && q && (
         <>
@@ -765,6 +824,11 @@ export default function LiteApiFlightsSection() {
                     {q.trip === 'multi' ? q.legs_req.map((l) => niceDate(l.date)).join(' · ') : `${niceDate(q.date)}${q.return_date ? ` – ${niceDate(q.return_date)}` : ''}`}
                     {' · '}{pax} traveller{pax > 1 ? 's' : ''} · {cabinName}
                   </div>
+                  {q.searched && (
+                    <div className="wgf-sub">
+                      Nearby airports added: {q.searched.map((r) => `${r.from} → ${r.to}${r.ok ? '' : ' (no answer)'}`).join(' · ')}
+                    </div>
+                  )}
                 </div>
                 <button type="button" className="wgf-filter-btn" onClick={() => setShowFilters((x) => !x)}>
                   {showFilters ? <X size={15} /> : <SlidersHorizontal size={15} />} Filters{nApplied ? ` (${nApplied})` : ''}
@@ -803,6 +867,10 @@ export default function LiteApiFlightsSection() {
                 </div>
               </div>
 
+              <GoaHotelBox q={q} />
+              {directNote && (
+                <div className="wgf-direct-note">No direct flights on {niceDate(q.date)}, so we show flights with stops. Try another date above for a direct flight.</div>
+              )}
               <div className="wgf-count">
                 Showing {Math.min(shown, list.length)} of {list.length} flight{list.length === 1 ? '' : 's'}
                 {nApplied > 0 && <> · <button type="button" className="wgf-clear" onClick={() => setF(EMPTY_FILTERS)}>Clear filters</button></>}
@@ -824,6 +892,8 @@ export default function LiteApiFlightsSection() {
           </div>
         </>
       )}
+
+      {!state.loading && q && <PopularRoutes onPick={searchRoute} />}
 
       {farDown && q && !state.loading && (
         <button type="button" className="wgf-totop" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>

@@ -41,3 +41,20 @@
   border-top: 1px solid #f1f5f9; font-size: 11.5px; color: #64748b; line-height: 1.4; }
 .wgcal-clear { border: 0; background: none; color: #EA580C; font-weight: 800; font-size: 13px; cursor: pointer; flex-shrink: 0; }
 @media (prefers-reduced-motion: reduce) { .wgcal-pop { animation: none; } }
+
+/* Specific dates | Flexible dates */
+.wgcal-tabs { display: inline-flex; margin: 0 auto; background: #f1f5f9; border-radius: 999px; padding: 3px; gap: 2px; }
+.wgcal-tabs button { border: 0; background: none; padding: 6px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 800; color: #334155; cursor: pointer; white-space: nowrap; }
+.wgcal-tabs button.on { background: #0B1E3F; color: #fff; }
+.wgcal-flex { padding: 4px 2px 2px; }
+.wgcal-flex-h { font-size: 13px; font-weight: 700; color: #0B1E3F; margin: 6px 2px 10px; }
+.wgcal-flex-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
+.wgcal-mcard { position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 12px 6px 10px; border-radius: 12px;
+  border: 1px solid #e2e8f0; background: #f8fafc; cursor: pointer; color: #0B1E3F; transition: border-color .15s, background .15s; }
+.wgcal-mcard:hover { border-color: #FDBA74; background: #fff; }
+.wgcal-mcard.sel { border-color: #EA580C; background: #FFF7ED; box-shadow: 0 0 0 2px rgba(234, 88, 12, .18); }
+.wgcal-mcard small { font-size: 11px; color: #94a3b8; font-weight: 700; }
+.wgcal-mcard b { font-size: 15px; }
+.wgcal-mcard span { font-size: 12px; font-weight: 700; color: #475569; }
+.wgcal-mcard.cheap span { color: #0F7B54; }
+.wgcal-mcard em { font-style: normal; margin-top: 4px; font-size: 10.5px; font-weight: 800; color: #0F7B54; background: #E8F5EF; border-radius: 999px; padding: 2px 8px; }

@@ -53,7 +53,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@300;400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;0,800;0,900;1,600;1,700;1,800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- ================= Brand intro (wowgoa.in) =================
          Plain HTML so it starts playing immediately, while the app bundle
-         loads underneath. Plays on every load/refresh of the home page (/, /home, /self-drive).
+         loads underneath. Plays once per visit (per browser tab) on the home page (/, /home, /self-drive):
+         going Home or refreshing later in the same tab does not play it again.
          Never shown: deep links, native app / WebViews, bots, Save-Data/2G,
          reduced-motion users, or with ?nointro in the URL.
          Assets: /public/intro/ (intro.webm, intro.mp4, intro-poster.jpg) -->
@@ -141,7 +142,14 @@
             n.webdriver || /bot|crawl|spider|slurp|lighthouse|headless|preview/i.test(ua) ||
             conn.saveData || /(^|-)2g$/.test(conn.effectiveType || '') ||
             (w.matchMedia && w.matchMedia('(prefers-reduced-motion: reduce)').matches));
-          if (!skip) document.documentElement.classList.add('wg-intro');
+          if (!skip) {
+            var seen = false;
+            try { seen = w.sessionStorage.getItem('wg_intro_seen') === '1'; } catch (e2) { /* storage blocked */ }
+            if (force || !seen) {
+              document.documentElement.classList.add('wg-intro');
+              try { w.sessionStorage.setItem('wg_intro_seen', '1'); } catch (e3) { /* ignore */ }
+            }
+          }
         } catch (e) { /* storage blocked etc. -> no intro */ }
       })();
     </script>

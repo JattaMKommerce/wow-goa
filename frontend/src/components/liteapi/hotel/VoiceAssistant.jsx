@@ -429,6 +429,8 @@ export function VoiceMicButton({ v, className = '' }) {
     <button type="button" className={`wgv-mic${on ? ' on' : ''}${listening ? ' rec' : ''} ${className}`} onClick={v.mic}
       disabled={!on && v.status === 'thinking'} style={{ '--lv': listening ? v.level : 0 }} title={tip} aria-label={tip} aria-pressed={on}>
       {on ? <Square size={14} fill="currentColor" /> : <Mic size={17} />}
+      <span className="wgv-mic-l">{on ? 'Stop' : 'Speak'}</span>
+      <span className="wg-tip" aria-hidden="true">{on ? 'Mic is on: tap to stop' : 'Tap and speak in your language'}</span>
     </button>
   );
 }

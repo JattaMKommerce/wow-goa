@@ -274,3 +274,14 @@ body.wg-flight-results .luzia-chooser { bottom: 130px; }
   .wg-flight-nav .navbar-brand { flex: none; }
   .wg-flight-nav .wglc-pill { height: 32px; padding: 0 10px; }
 }
+
+/* Fixed Departures icon in the service row: a plane with a small hotel at its corner */
+.wg-fd-ic { position: relative; display: inline-block; flex: none; }
+.wgfh-services button .wg-fd-ic { width: 20px; height: 20px; }
+.wgfh-services button .wg-fd-ic svg.p { position: absolute; left: -1px; top: -1px; width: 15px; height: 15px; }
+.wgfh-services button .wg-fd-ic svg.h { position: absolute; right: -2px; bottom: -1px; width: 11px; height: 11px; stroke-width: 2.2; background: #fff; border-radius: 3px; }
+@media (min-width: 900px) and (max-width: 1499.98px) {
+  .wgfh-services button .wg-fd-ic { width: 22px; height: 22px; }
+  .wgfh-services button .wg-fd-ic svg.p { width: 17px; height: 17px; }
+  .wgfh-services button .wg-fd-ic svg.h { width: 12px; height: 12px; }
+}

@@ -684,10 +684,8 @@ export default function SearchWidget({
             onClick={() => { 
               setActiveTab('activities'); 
               setActiveDropdown(null); 
-              setValidationError(''); 
-              setTimeout(() => {
-                document.getElementById('results-section')?.scrollIntoView({ behavior: 'smooth' });
-              }, 50);
+              setValidationError('');
+              // No jump to the results here: the page moves down only after "Search Activities".
             }}
           >
             <MapPin />

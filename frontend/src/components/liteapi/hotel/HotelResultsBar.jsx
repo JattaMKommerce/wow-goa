@@ -14,7 +14,7 @@ const nightsOf = (a, b) => Math.max(1, Math.round((new Date(`${b}T00:00:00`) - n
  * computers show the WOW GOA service icons (the full hotel search stays open under the header);
  * phones show the search in one short line and "Modify Search".
  */
-export default function HotelResultsBar({ area, checkin, checkout, adults, rooms = 1, kids = [], modifyOpen, onModify, onNavigate }) {
+export default function HotelResultsBar({ area, checkin, checkout, adults, rooms = 1, kids = [], modifyOpen, onModify, onNavigate, current = 'hotels', fields, mini }) {
   // The header height: the Modify Search panel opens just under it.
   const ref = useRef(null);
   useEffect(() => {
@@ -77,13 +77,20 @@ export default function HotelResultsBar({ area, checkin, checkout, adults, rooms
       {onNavigate && (
         <nav className="wgfh-services" aria-label="WOW GOA services">
           {SERVICES.map(([id, label, Icon]) => (
-            <button type="button" key={id} title={label} className={id === 'hotels' ? 'on' : ''} aria-current={id === 'hotels' ? 'page' : undefined}
-              onClick={() => { if (id !== 'hotels') { onNavigate(id); window.scrollTo({ top: 0 }); } }}>
+            <button type="button" key={id} title={label} className={id === current ? 'on' : ''} aria-current={id === current ? 'page' : undefined}
+              onClick={() => { if (id === 'home' || id === 'fixed-departures') { window.location.assign(id === 'home' ? '/' : '/fixed-departures'); return; } if (id !== current) { onNavigate(id); window.scrollTo({ top: 0 }); } }}>
               <Icon size={20} /><span>{label}</span>
             </button>
           ))}
         </nav>
       )}
+      {fields ? (
+        // Another service (Sightseeing & Activities) shows its own search in the same bar.
+        <button type="button" className="wgfh-fields" onClick={onModify} aria-label="Modify search" aria-expanded={modifyOpen}>
+          {fields.map(([label, value], i) => <span key={label} className={`wgfh-f${i === fields.length - 1 ? ' trav' : ''}`}><small>{label}</small><b>{value}</b></span>)}
+          <span className="wgfh-mini"><b>{fields[0][1]}</b><span>{mini}</span></span>
+        </button>
+      ) : (
       <button type="button" className="wgfh-fields" onClick={onModify} aria-label="Modify search" aria-expanded={modifyOpen}>
         <span className="wgfh-f"><small>Where</small><b>{where}</b></span>
         <span className="wgfh-f"><small>Check-in</small><b>{shortDate(checkin)}</b></span>
@@ -95,6 +102,7 @@ export default function HotelResultsBar({ area, checkin, checkout, adults, rooms
           <span>{shortDate(checkin)} – {shortDate(checkout)} · {nights} night{nights > 1 ? 's' : ''} · {rm > 1 ? `${rm} rooms, ` : ''}{n} adult{n > 1 ? 's' : ''}{c ? `, ${c} child${c > 1 ? 'ren' : ''}` : ''}</span>
         </span>
       </button>
+      )}
       <button type="button" className={`wgfh-modify${modifyOpen ? ' on' : ''}`} onClick={onModify} aria-expanded={modifyOpen}>
         {modifyOpen ? <X size={15} /> : <Pencil size={14} />}
         <span>{modifyOpen ? 'Close' : 'Modify Search'}</span>

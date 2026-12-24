@@ -96,6 +96,7 @@ const SIDEBAR_GROUPS = [
       { id: 'hotel_booking_settings', label: 'Hotel Booking Settings', icon: <Hotel size={15} /> },
       { id: 'hotel_destinations', label: 'Hotel Destinations & Approvals', icon: <MapPin size={15} /> },
       { id: 'flight_bookings', label: 'Flight Booking', icon: <Plane size={15} /> },
+      { id: 'fixed_departures', label: 'Fixed Departures', icon: <Plane size={15} /> },
       { id: 'trip_bookings', label: 'Trip Booking', icon: <CalendarDays size={15} /> },
       { id: 'activity_bookings', label: 'Sightseeing & Activity Booking', icon: <MapIcon size={15} /> },
     ]
@@ -160,6 +161,7 @@ const PAGE_TITLES = {
   trip_bookings: 'Trip Booking',
   vehicle_bookings: 'Vehicle Booking',
   flight_bookings: 'Flight Booking',
+  fixed_departures: 'Fixed Departures',
   activity_bookings: 'Sightseeing & Activity Bookings',
   all_bookings: 'Booking Management',
   bookings: 'Vehicle Booking',

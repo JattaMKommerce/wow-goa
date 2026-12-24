@@ -92,3 +92,42 @@ font[style*="vertical-align: inherit"] { vertical-align: baseline !important; }
 .wglc-vpill:hover { background: #F97316; border-color: #F97316; color: #fff; }
 .wglc-vpill:focus-visible { outline: 3px solid #F5B82E; outline-offset: 2px; }
 @media (max-width: 576px) { .wglc-vpill { padding: 0 8px; gap: 3px; } .wglc-vpill svg:last-child { display: none; } }
+
+/* Translated pages (html.wg-translated): words get longer in other languages, so nothing may spill over.
+   The WOW GOA logo is never translated (notranslate in Navbar.jsx). */
+html.wg-translated font { letter-spacing: normal !important; } /* spacing breaks Indian scripts; Google wraps its text in <font> */
+html.wg-translated .wgfh-services button { font-size: 0 !important; gap: 0 !important; min-width: 0 !important; padding: 6px 7px 5px !important; }
+html.wg-translated .wgfh-services button svg { width: 22px; height: 22px; }
+html.wg-translated .premium-navbar .navbar-nav .nav-link { white-space: normal !important; line-height: 1.2; text-align: center; max-width: 140px; }
+html.wg-translated .premium-navbar .navbar-brand { flex: none; }
+html.wg-translated .hero-search-submit-btn { white-space: normal !important; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
+html.wg-translated .hero-search-submit-btn span { white-space: normal !important; }
+html.wg-translated .wgai-go span, html.wg-translated .wgh-cta { white-space: normal; text-align: center; line-height: 1.2; }
+
+/* Pop-up labels on the Smart Search language and mic buttons (real text, so they are translated too) */
+.wglc-vpill, .wgv-mic { position: relative; }
+.wg-tip {
+  position: absolute; bottom: calc(100% + 10px); left: 50%; z-index: 40;
+  width: max-content; max-width: 220px; padding: 7px 11px; border-radius: 9px;
+  background: #0B1E3F; color: #fff; box-shadow: 0 8px 20px -8px rgba(11, 30, 63, .55);
+  font: 600 12px/1.35 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif; letter-spacing: 0; text-transform: none;
+  white-space: normal; text-align: center; pointer-events: none;
+  opacity: 0; visibility: hidden; transform: translate(-50%, 4px); transition: opacity .15s, transform .15s, visibility .15s;
+}
+.wg-tip::after { content: ''; position: absolute; top: 100%; left: 50%; margin-left: -6px; border: 6px solid transparent; border-top-color: #0B1E3F; }
+:hover > .wg-tip, :focus-visible > .wg-tip { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
+@media (hover: none) { .wg-tip { display: none; } }
+
+/* One-line tip under the Smart Search box */
+.wgai-tip { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 8px 2px 0; font-size: 12.5px; color: #7A5A2E; }
+.wgai-tip svg { color: #EA580C; flex: none; }
+
+/* Always-visible words on the Smart Search buttons: "Language · EN" and "Speak" / "Stop" */
+.wglc-vl { font-weight: 700; }
+button.wgv-mic { width: auto; padding: 0 14px 0 12px; gap: 6px; border-radius: 999px; }
+.wgv-mic-l { font: 800 13px/1 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif; }
+/* Phones: the row is narrow, so icons only (the tip line under the box explains them) */
+@media (max-width: 575.98px) {
+  .wglc-vl, .wgv-mic-l { display: none; }
+  button.wgv-mic { width: 38px; padding: 0; }
+}

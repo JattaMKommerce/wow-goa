@@ -5,6 +5,8 @@ import SelfDriveSpotlight from './SelfDriveSpotlight';
 import SelfDriveGrid from './SelfDriveGrid';
 import { LaunchingSoonAd, LaunchingSoonModal } from './SelfDriveLaunching';
 import { SELF_DRIVE_LAUNCHING_SOON, SHOWCASE_TWO_WHEELERS, SHOWCASE_FOUR_WHEELERS, SHOWCASE_LUXURY_CARS } from '../../config/selfDriveLaunch';
+import FdxPickBar from '../fixeddeparture/FdxPickBar';
+import { getFdxPick, driveItem } from '../fixeddeparture/fdxPick';
 
 // ─── CURATED VEHICLE FLEET DATA (Matching Reference Layout & Fallbacks) ────────
 const DEFAULT_TWO_WHEELERS = [
@@ -825,7 +827,11 @@ export default function SelfDriveCategoryShowcase({
   // "View All" / the coloured category box open the full grid of that category, in place
   const [gridCat, setGridCat] = useState(null);
   const [notify, setNotify] = useState(null); // { vehicle } while the Launching Soon popup is open
+  // Picking self drive for a Fixed Departure package: a tap chooses the vehicle, the banner adds it to the package.
+  const [fdx, setFdx] = useState(() => getFdxPick('drive'));
+  const [fdxCar, setFdxCar] = useState(null);
   const openVehicle = (v) => {
+    if (fdx && v) { setFdxCar(driveItem(v)); return; }
     if (SELF_DRIVE_LAUNCHING_SOON) { setNotify({ vehicle: v || null }); return; }
     if (onViewVehicle) onViewVehicle(v); else if (onBookVehicle) onBookVehicle(v);
   };
@@ -846,7 +852,8 @@ export default function SelfDriveCategoryShowcase({
   return (
     <section className="sd-category-showcase-section" id="self-drive-categories" ref={sectionRef}>
       <div className="container px-md-3">
-        {SELF_DRIVE_LAUNCHING_SOON && <LaunchingSoonAd onNotify={() => setNotify({ vehicle: null })} />}
+        {fdx && <FdxPickBar pick={fdx} add={fdxCar} onCancel={() => { setFdx(null); setFdxCar(null); }} />}
+        {SELF_DRIVE_LAUNCHING_SOON && !fdx && <LaunchingSoonAd onNotify={() => setNotify({ vehicle: null })} />}
         {notify && <LaunchingSoonModal vehicle={notify.vehicle} onClose={() => setNotify(null)} />}
         {gridCat ? (
           <SelfDriveGrid

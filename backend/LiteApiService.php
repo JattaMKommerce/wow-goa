@@ -869,6 +869,12 @@ final class LiteApiService
      * Every Goa hotel Nuitee lists (about 5,400), slimmed and cached for 24 h.
      * Fetched by map circles, because Nuitee files most Goa hotels under their town (Calangute, Candolim…), not "Goa".
      */
+    /** The cached Goa hotel list (same as hotelList), for the Fixed Departure admin to pick hotels from. */
+    public static function goaHotels(): array
+    {
+        return self::hotelList();
+    }
+
     private static function hotelList(): array
     {
         $cacheFile = self::cachePath('goa_catalog_v5');   // v5: lake_view tag

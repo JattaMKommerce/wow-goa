@@ -18,6 +18,7 @@ import AdminCMS from './AdminCMS';
 import AdminCustomerManagement from './AdminCustomerManagement';
 import AdminBookingManagement from './AdminBookingManagement';
 import AdminFlightBookings from '../../components/admin/AdminFlightBookings';
+import AdminFixedDepartures from '../../components/fixeddeparture/AdminFixedDeparturesV2';   // 3 kinds; the old Air IQ + API-hotel maker stays in AdminFixedDepartures.jsx
 import OnlineBookingsView from '../sales/OnlineBookingsView';
 import AdminStorefrontLeadsTab from './AdminStorefrontLeadsTab';
 import AdminActivitiesManagement from './AdminActivitiesManagement';
@@ -100,6 +101,7 @@ const SIDEBAR_GROUPS = [
       { id: 'bookings', label: 'Booking Management', icon: <Calendar size={15} /> },
       { id: 'online_bookings', label: 'Online Bookings', icon: <Globe size={15} />, staffOnly: true },
       { id: 'flight_bookings', label: 'Flight Bookings', icon: <Plane size={15} />, staffOnly: true },
+      { id: 'fixed_departures', label: 'Fixed Departures', icon: <Plane size={15} />, staffOnly: true },
       { id: 'storefront_leads', label: 'Storefront Visitor Leads', icon: <Compass size={15} /> },
       { id: 'reviews', label: 'Customer Reviews', icon: <Star size={15} /> },
       { id: 'lead_management', label: 'Lead Management (AI)', icon: <Users size={15} /> },
@@ -840,6 +842,8 @@ export default function AdminPortalPage({
         return <AdminCustomerManagement usersList={liveUsers} bookings={liveBookings} initialOpenAddUser={true} currentUser={currentUser} onRefresh={loadAllAdminData} />;
       case 'flight_bookings':
         return <div className="p-4"><AdminFlightBookings /></div>;
+      case 'fixed_departures':
+        return <div className="p-4"><AdminFixedDepartures /></div>;
       case 'online_bookings':
         // Admin / Super Admin (the server refuses sub-admins); full info, supplier cost and vendor status per booking
         if (currentUser?.role === 'subadmin' || currentUser?.role === 'sub_admin') return <div className="p-4 text-muted">Online bookings are managed by Admin and Super Admin.</div>;

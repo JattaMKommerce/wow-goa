@@ -1,21 +1,26 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft, Star, Clock, MapPin, Car, ShieldCheck, Check, X, ChevronLeft, ChevronRight, Minus, Plus,
-  Users, CalendarDays, Languages, Info, MessageCircle, Images, Smartphone, Zap,
+  Users, CalendarDays, Languages, Info, MessageCircle, Images, Smartphone, Zap, ExternalLink, Ticket,
 } from 'lucide-react';
 import { liteapiExpTour, liteapiExpReviews, liteapiExpOptions } from '../../../services/api';
-import { inr, nice, niceLong, time12, minutesText, WHATSAPP } from './expUi';
+import { inr, nice, niceLong, time12, minutesText, WHATSAPP, readActSearch } from './expUi';
+import ViatorCheckout from './ViatorCheckout';
+import TourCalendar from './TourCalendar';
+import TourPlaces from './TourPlaces';
 
 /**
  * One Goa tour: photos, details, itinerary, reviews, and a booking box
  * (date + people -> options with time slots and the total for the group).
  * Booking is sent to WOW GOA on WhatsApp for now; online payment comes later.
+ * Viator tours (t.provider === 'viator') are booked and paid on Viator's own page instead.
  */
-export default function ExperienceDetail({ id, onBack }) {
+export default function ExperienceDetail({ id, onBack, onTour }) {
   const [t, setT] = useState(null);
   const [err, setErr] = useState('');
   const [view, setView] = useState(-1); // photo viewer index, -1 = closed
   const [more, setMore] = useState(false);
+  const [checkout, setCheckout] = useState(null); // Viator: { option, slot, date, people, types } after "Continue to book"
 
   useEffect(() => {
     let live = true;
@@ -27,6 +32,7 @@ export default function ExperienceDetail({ id, onBack }) {
     });
     return () => { live = false; };
   }, [id]);
+  useEffect(() => { if (onTour) onTour(t); }, [t, onTour]);
 
   if (err) {
     return (
@@ -43,6 +49,10 @@ export default function ExperienceDetail({ id, onBack }) {
         <div className="wgxd-skel"><div /><div /><div /></div>
       </section>
     );
+  }
+
+  if (checkout) {
+    return <ViatorCheckout t={t} sel={checkout} onBack={() => { setCheckout(null); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />;
   }
 
   const photos = t.photos || [];
@@ -82,7 +92,7 @@ export default function ExperienceDetail({ id, onBack }) {
             {t.pickup && <span><Car size={15} /> Hotel pick-up available</span>}
             {t.instant && <span><Zap size={15} /> Instant confirmation</span>}
             {t.mobile_voucher && <span><Smartphone size={15} /> Mobile ticket</span>}
-            {t.languages && t.languages.length > 0 && <span><Languages size={15} /> {t.languages.map((l) => l.toUpperCase()).join(', ')}</span>}
+            {t.languages && t.languages.length > 0 && <span><Languages size={15} /> {t.languages.map((l) => (l.length <= 3 ? l.toUpperCase() : l)).join(', ')}</span>}
           </div>
 
           {desc && (
@@ -106,7 +116,8 @@ export default function ExperienceDetail({ id, onBack }) {
                   <ol className="wgxd-steps">
                     {d.items.map((it, ii) => (
                       <li key={ii}>
-                        <div><strong>{it.title || it.type}</strong>{it.time && <em> · {time12(it.time)}</em>}{it.duration && <em> · {it.duration}</em>}</div>
+                        <div><strong>{it.title || it.type}</strong>{it.time && <em> · {time12(it.time)}</em>}{it.duration && <em> · {it.duration}</em>}
+                          {it.map && <a className="wgxd-stepmap" href={it.map} target="_blank" rel="noopener noreferrer"><MapPin size={12} /> Map</a>}</div>
                         {it.text && <p>{it.text}</p>}
                         <div className="wgxd-stepflags">
                           {it.entry && <span>Entry included</span>}
@@ -130,7 +141,11 @@ export default function ExperienceDetail({ id, onBack }) {
             </Block>
           ) : null}
 
-          {t.meeting && (
+          {t.places ? (
+            <Block title="Meeting point & pick-up">
+              <TourPlaces places={t.places} meeting={t.meeting} />
+            </Block>
+          ) : t.meeting && (
             <Block title="Meeting point">
               <p className="wgxd-pre"><MapPin size={15} /> {t.meeting}</p>
             </Block>
@@ -158,7 +173,9 @@ export default function ExperienceDetail({ id, onBack }) {
         </div>
 
         <aside className="wgxd-side">
-          <BookingBox t={t} />
+          {t.provider !== 'viator' ? <BookingBox t={t} />
+            : t.availability ? <BookingBox t={t} onCheckout={(sel) => { setCheckout(sel); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
+              : <ViatorBox t={t} />}
         </aside>
       </div>
 
@@ -185,6 +202,7 @@ function Reviews({ t }) {
   const [busy, setBusy] = useState(false);
   const total = first.total || 0;
   if (!items.length && !(first.breakdown || []).length) return null;
+  const from = (first.sources || []).length ? `Ratings from ${first.sources.join(' and ')} travellers` : '';
   const more = () => {
     setBusy(true);
     liteapiExpReviews(t.id, items.length).then((r) => {
@@ -204,10 +222,11 @@ function Reviews({ t }) {
           </div>
         )}
       </div>
+      {from && <p className="wgxd-note">{from}</p>}
       <div className="wgxd-revs">
         {items.map((r, i) => (
           <div key={r.id || i} className="wgxd-rev">
-            <div><b>{r.name}</b><span className="wgx-rate"><Star size={12} fill="currentColor" /> {r.rating}</span><em>{r.date}</em></div>
+            <div><b>{r.name}</b><span className="wgx-rate"><Star size={12} fill="currentColor" /> {r.rating}</span><em>{r.date}{r.source ? ` · ${r.source}` : ''}</em></div>
             {r.title && <strong>{r.title}</strong>}
             {r.text && <p>{r.text}</p>}
           </div>
@@ -218,25 +237,37 @@ function Reviews({ t }) {
   );
 }
 
-function BookingBox({ t }) {
+function BookingBox({ t, onCheckout }) {
   const av = t.availability;
   const types = useMemo(() => (av && av.types && av.types.length ? av.types : [{ key: 'adult', name: 'Adult', alone: true }]), [av]);
   const dates = (av && av.dates) || [];
-  const [date, setDate] = useState(dates.length ? dates[0].date : '');
+  // Date and people from the big search box, when this tour can take them.
+  const asked = useMemo(() => readActSearch(), []);
+  // The first day the tour runs inside the searched From - To days (else its first open day).
+  const [date, setDate] = useState(() => {
+    const to = (asked && (asked.date_to || asked.date)) || '';
+    const hit = asked && asked.date ? dates.find((d) => d.date >= asked.date && d.date <= to) : null;
+    return hit ? hit.date : (dates.length ? dates[0].date : '');
+  });
   const [people, setPeople] = useState(() => {
     const first = types.find((x) => x.alone) || types[0];
-    return { [first.key]: Math.max(1, Math.min(2, (av && av.max_people) || 2)) };
+    const maxP = (av && av.max_people) || 15;
+    const kidType = types.find((x) => x.key === 'child');
+    if (asked && Number(asked.adults) > 0) {
+      const mix = { [first.key]: Math.min(maxP, Math.max(Number(first.min) || 1, Number(asked.adults))) };
+      if (kidType && Number(asked.children) > 0) mix.child = Math.min(Math.max(0, maxP - mix[first.key]), Number(asked.children));
+      return mix;
+    }
+    return { [first.key]: Math.max(Number(first.min) || 1, Math.min(2, maxP)) };
   });
   const [opts, setOpts] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [pick, setPick] = useState(null); // { option, slot }
-  const [showAll, setShowAll] = useState(false);
 
   const count = Object.values(people).reduce((a, b) => a + b, 0);
   const maxP = (av && av.max_people) || 15;
   const dateSet = useMemo(() => new Set(dates.map((d) => d.date)), [dates]);
-  const shownDates = showAll ? dates.slice(0, 60) : dates.slice(0, 8);
 
   const change = (k, d) => {
     setPeople((p) => {
@@ -294,18 +325,9 @@ function BookingBox({ t }) {
       </div>
 
       <div className="wgxd-field">
-        <label><CalendarDays size={15} /> Date</label>
+        <label><CalendarDays size={15} /> Date{date && <span className="wgxd-picked">{niceLong(date)}</span>}</label>
         {dates.length ? (
-          <>
-            <div className="wgxd-dates">
-              {shownDates.map((d) => (
-                <button type="button" key={d.date} className={date === d.date ? 'on' : ''} onClick={() => { setDate(d.date); setOpts(null); setPick(null); }}>
-                  {nice(d.date)}{d.deal && <i>Deal</i>}
-                </button>
-              ))}
-            </div>
-            {dates.length > 8 && <button type="button" className="wgxd-link" onClick={() => setShowAll((x) => !x)}>{showAll ? 'Fewer dates' : `More dates (${dates.length} open)`}</button>}
-          </>
+          <TourCalendar dates={dates} value={date} onPick={(k) => { setDate(k); setOpts(null); setPick(null); }} />
         ) : <p className="wgxd-note">No open dates right now.</p>}
       </div>
 
@@ -337,7 +359,7 @@ function BookingBox({ t }) {
                 <div className="wgxd-ot"><strong>{o.title || t.title}</strong>{o.from != null && <span>{inr(o.from)}</span>}</div>
                 <div className="wgxd-om">
                   {o.minutes > 0 && <span><Clock size={12} /> {minutesText(o.minutes)}</span>}
-                  {o.languages.length > 0 && <span><Languages size={12} /> {o.languages.map((l) => l.toUpperCase()).join(', ')}</span>}
+                  {o.languages.length > 0 && <span><Languages size={12} /> {o.languages.map((l) => (l.length <= 3 ? l.toUpperCase() : l)).join(', ')}</span>}
                 </div>
                 {o.description && <p>{o.description}</p>}
                 {o.meeting_point && <p className="wgxd-mp"><MapPin size={12} /> {o.meeting_point}</p>}
@@ -368,12 +390,84 @@ function BookingBox({ t }) {
             <div key={x.key} className="wgxd-sumrow sm"><span>{x.qty} × {(types.find((y) => y.key === x.key) || {}).name || x.key}</span><span>{inr(x.unit * x.qty)}</span></div>
           ))}
           <div className="wgxd-total"><span>Total</span><b>{inr(pick.slot.total)}</b></div>
-          <a className="wgxd-wa" href={`https://wa.me/${WHATSAPP}?text=${encodeURIComponent(waText)}`} target="_blank" rel="noopener noreferrer">
-            <MessageCircle size={17} /> Book on WhatsApp
-          </a>
-          <p className="wgxd-note">Our team confirms the booking and sends the payment link on WhatsApp. Online payment for tours is coming soon.</p>
+          {onCheckout ? (
+            <>
+              <button type="button" className="wgxd-check" onClick={() => onCheckout({ option: pick.option, slot: pick.slot, date, people, types })}>
+                Continue to book <ChevronRight size={17} />
+              </button>
+              <p className="wgxd-note"><ShieldCheck size={13} /> Live price from Viator, our tour partner. Next: traveller details and payment.</p>
+            </>
+          ) : (
+            <>
+              <a className="wgxd-wa" href={`https://wa.me/${WHATSAPP}?text=${encodeURIComponent(waText)}`} target="_blank" rel="noopener noreferrer">
+                <MessageCircle size={17} /> Book on WhatsApp
+              </a>
+              <p className="wgxd-note">Our team confirms the booking and sends the payment link on WhatsApp. Online payment for tours is coming soon.</p>
+            </>
+          )}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Viator tour: the days, times and prices it runs at, then "Book on Viator" (their page, with our partner id).
+ * The customer picks the date there and pays Viator; the price here is Viator's own price, no WOW GOA markup.
+ */
+function ViatorBox({ t }) {
+  const sc = t.schedule;
+  const dates = (sc && sc.dates) || [];
+  const [date, setDate] = useState('');
+  const day = dates.find((d) => d.date === date);
+  const times = day ? day.times : ((sc && sc.times) || []);
+  const wa = [
+    "Hi WOW GOA, I'm interested in this tour:",
+    `• ${t.title}`,
+    date ? `• Date: ${niceLong(date)}` : '',
+    `• Tour ID: ${t.id}`,
+  ].filter(Boolean).join('\n');
+
+  return (
+    <div className="wgxd-book">
+      <div className="wgxd-from">
+        {t.price > 0 ? <><small>From</small> {t.old_price > t.price && <s>{inr(t.old_price)}</s>} <b>{inr(t.price)}</b> <small>{t.price_note || 'per person'}</small></> : <small>See prices on Viator</small>}
+      </div>
+
+      {sc && sc.prices && sc.prices.length > 1 && (
+        <div className="wgxd-field">
+          <label><Ticket size={15} /> Prices</label>
+          {sc.prices.map((p) => <div key={p.band} className="wgxd-sumrow sm"><span>{p.band}</span><span>{inr(p.price)}</span></div>)}
+        </div>
+      )}
+
+      {sc && (sc.days.length > 0 || sc.times.length > 0) && (
+        <div className="wgxd-field">
+          <label><Clock size={15} /> Runs</label>
+          <p className="wgxd-vruns">
+            {sc.days.join(', ')}
+            {times.length > 0 && <> · {times.map(time12).join(', ')}</>}
+          </p>
+        </div>
+      )}
+
+      <div className="wgxd-field">
+        <label><CalendarDays size={15} /> Open dates{date && <span className="wgxd-picked">{niceLong(date)}</span>}</label>
+        {dates.length ? (
+          <TourCalendar dates={dates} value={date} onPick={(k) => setDate(date === k ? '' : k)} />
+        ) : <p className="wgxd-note">{sc ? 'No open dates in the next two months.' : 'Dates could not be loaded right now. You can see them on Viator.'}</p>}
+      </div>
+
+      {t.book_url ? (
+        <a className="wgxd-check wgxd-viator" href={t.book_url} target="_blank" rel="sponsored noopener noreferrer">
+          {date ? `Book ${nice(date)} on Viator` : 'Check dates & book on Viator'} <ExternalLink size={15} />
+        </a>
+      ) : null}
+      <a className="wgxd-wa" href={`https://wa.me/${WHATSAPP}?text=${encodeURIComponent(wa)}`} target="_blank" rel="noopener noreferrer"><MessageCircle size={17} /> Ask us on WhatsApp</a>
+      <p className="wgxd-note">
+        <ShieldCheck size={13} /> You book and pay securely on Viator, our tour partner{date ? ', choose the same date there' : ''}. Prices are Viator's own; WOW GOA adds nothing.
+        {t.sandbox && <><br /><b>Test mode:</b> this link opens Viator's test site.</>}
+      </p>
     </div>
   );
 }

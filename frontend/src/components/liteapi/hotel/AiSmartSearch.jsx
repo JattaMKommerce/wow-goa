@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Loader2, Search, Sparkles, X } from 'lucide-react';
+import { Globe, Loader2, Mic, Search, Sparkles, X } from 'lucide-react';
 import * as api from '../../../services/api';
 import { VoiceLine, VoiceMicButton } from './VoiceAssistant';
 import { SiteLanguageButton } from '../../common/LangCurrencyPicker';
@@ -64,6 +64,11 @@ export default function AiSmartSearch({ active, shown, onResult, voiceText = nul
       </form>
 
       {voice && <VoiceLine v={voice} />}
+      {mic && !active && !busy && !(voice && voice.used) && (
+        <div className="wgai-tip">
+          <Globe size={13} aria-hidden="true" /> Choose your language, then tap <Mic size={13} aria-hidden="true" /> and say what you want. The assistant answers in your language.
+        </div>
+      )}
       {!active && !busy && !(voice && voice.used) && (
         <div className="wgai-ex">
           <small>Try:</small>

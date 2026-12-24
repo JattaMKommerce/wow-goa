@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Car, Compass, Hotel, MapPin, Navigation, Pencil, Plane, Sparkles, Users, X } from 'lucide-react';
+import { ArrowRight, Car, Compass, Home, Hotel, MapPin, Navigation, Pencil, Plane, Sparkles, Users, X } from 'lucide-react';
 import { cabinName, cityOf, currentFlightSearch } from './flightQuery';
 import './flightResultsHeader.css';
 
@@ -13,10 +13,19 @@ const shortDate = (iso) => { const d = new Date(`${iso}T00:00:00`); return Numbe
  * full search bar under the header instead).
  */
 // Other WOW GOA services, as small icons in the header (computers), like the service tabs on the homepage.
+/** Fixed Departures icon: a plane with a small hotel at its corner (flight + hotel). */
+export function FdIcon({ size = 20 }) {
+  return (
+    <span className="wg-fd-ic" style={{ width: size, height: size }} aria-hidden="true">
+      <Plane className="p" /><Hotel className="h" />
+    </span>
+  );
+}
+
 export const SERVICES = [
-  ['selfdrive', 'Self Drive', Car], ['craftmytrip', 'Design Your Own', Sparkles], ['packages', 'Trip Packages', Compass],
+  ['home', 'Home', Home], ['selfdrive', 'Self Drive', Car], ['craftmytrip', 'Design Your Own', Sparkles], ['packages', 'Trip Packages', Compass],
   ['flights', 'Flights', Plane], ['hotels', 'Hotels', Hotel], ['activities', 'Sightseeing', MapPin],
-  ['stranger-trips', 'Stranger Trips', Users], ['cabs', 'Taxis & Cabs', Navigation],
+  ['stranger-trips', 'Stranger Trips', Users], ['fixed-departures', 'Fixed Departures', FdIcon], ['cabs', 'Taxis & Cabs', Navigation],
 ];
 
 export default function FlightResultsBar({ modifyOpen, onModify, onNavigate }) {
@@ -45,7 +54,8 @@ export default function FlightResultsBar({ modifyOpen, onModify, onNavigate }) {
   const pax = d ? (d.adults || 1) + (d.child_ages || []).length + (d.infant_ages || []).length : 1;
   const fromCity = d ? cityOf(d.from.label, d.from.iata) : '';
   const toCity = d ? cityOf(d.to.label, d.to.iata) : '';
-  const dep = d ? (multi ? d.legs.map((l) => shortDate(l.date)).join(' · ') : shortDate(d.date)) : '';
+  const flexMonth = d && !multi && /^\d{4}-\d{2}$/.test(d.month || '') ? `${MONTH[Number(d.month.slice(5, 7)) - 1]} ${d.month.slice(0, 4)} (whole month)` : '';
+  const dep = d ? (multi ? d.legs.map((l) => shortDate(l.date)).join(' · ') : (flexMonth || shortDate(d.date))) : '';
   const ret = d && !multi && d.return_date ? shortDate(d.return_date) : '';
   const route = multi ? [d.legs[0].from.iata, ...d.legs.map((l) => l.to.iata)].join(' → ') : '';
 
@@ -55,7 +65,7 @@ export default function FlightResultsBar({ modifyOpen, onModify, onNavigate }) {
         <nav className="wgfh-services" aria-label="WOW GOA services">
           {SERVICES.map(([id, label, Icon]) => (
             <button type="button" key={id} title={label} className={id === 'flights' ? 'on' : ''} aria-current={id === 'flights' ? 'page' : undefined}
-              onClick={() => { if (id !== 'flights') { onNavigate(id); window.scrollTo({ top: 0 }); } }}>
+              onClick={() => { if (id === 'home' || id === 'fixed-departures') { window.location.assign(id === 'home' ? '/' : '/fixed-departures'); return; } if (id !== 'flights') { onNavigate(id); window.scrollTo({ top: 0 }); } }}>
               <Icon size={20} /><span>{label}</span>
             </button>
           ))}
@@ -78,7 +88,7 @@ export default function FlightResultsBar({ modifyOpen, onModify, onNavigate }) {
           {/* phones: one short line */}
           <span className="wgfh-mini">
             <b>{multi ? route : `${d.from.iata} → ${d.to.iata}`}</b>
-            <span>{multi ? `${d.legs.length} flights` : `${shortDate(d.date)}${ret ? ` – ${ret}` : ''}`} · {pax} trav. · {cabinName(d.cabin)}</span>
+            <span>{multi ? `${d.legs.length} flights` : flexMonth || `${shortDate(d.date)}${ret ? ` – ${ret}` : ''}`} · {pax} trav. · {cabinName(d.cabin)}</span>
           </span>
         </button>
       )}

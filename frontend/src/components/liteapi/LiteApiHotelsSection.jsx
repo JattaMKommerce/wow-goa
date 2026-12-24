@@ -13,6 +13,8 @@ import * as api from '../../services/api';
 import HotelDetailsPage from './hotel/HotelDetailsPage';
 import { hotelResultsQuery, readStayId, childAges, guestsText, HOTEL_MAX_ROOMS, HOTEL_MAX_ADULTS, HOTEL_MAX_CHILDREN } from './hotel/hotelQuery';
 import StaffBookingNotice from './StaffBookingNotice';
+import FdPickBar from '../fixeddeparture/FdPickBar';
+import { getFdPick, finishFdPick, fdCanPick } from '../fixeddeparture/fdPick';
 import LiteApiHotelFilters, {
   AMENITY_LABELS, EMPTY_FILTERS, MEAL_LABELS, STAY_GROUPS, activeFilterCount, applyRoomFilters, enrichHotel, hotelMatches, isDormRoom,
 } from './LiteApiHotelFilters';
@@ -74,7 +76,9 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
   const [stayId, setStayId] = useState(() => readStayId());
   const [cardInfo, setCardInfo] = useState({}); // hotel id -> { liked } from the hotel's review summary
   const [stayPreview, setStayPreview] = useState(null);
-  const [f, setF] = useState(EMPTY_FILTERS);
+  // Fixed Departure "Change hotel": the customer is picking a hotel of one star level for a package.
+  const [fdPick, setFdPick] = useState(() => getFdPick());
+  const [f, setF] = useState(() => (fdPick ? { ...EMPTY_FILTERS, stars: [String(fdPick.stars)] } : EMPTY_FILTERS));
   const [sort, setSort] = useState('price'); // cheapest first by default
   const [mobileFilters, setMobileFilters] = useState(false);
   const [mapOpen, setMapOpen] = useState(false); // full-screen map with filters
@@ -299,7 +303,8 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
   if (stayId) {
     return (
       <section className="mt-3 wgh-results">
-        {staffBooking && <StaffBookingNotice mode={staffBooking} />}
+        {staffBooking && !fdPick && <StaffBookingNotice mode={staffBooking} />}
+        <FdPickBar pick={fdPick} hotel={enriched.find((x) => x.id === stayId) || (stayPreview && stayPreview.id === stayId ? stayPreview : null) || { id: stayId }} onCancel={() => setFdPick(null)} />
         <HotelDetailsPage key={stayId} hotelId={stayId} preview={stayPreview && stayPreview.id === stayId ? stayPreview : null}
           query={{ checkin: ci, checkout: co, ...occ }} bookingEnabled={canBook} demo={staffBooking === 'demo'}
           similarPool={enriched} onBack={closeStay} onOpenHotel={openStay} onChangeSearch={changeStaySearch} />
@@ -328,6 +333,7 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
     <section className="mt-3 wgh-results">
       <WishlistHost onOpen={openStay} />
       <VoiceCall v={voice} />
+      <FdPickBar pick={fdPick} onCancel={() => setFdPick(null)} />
       {/* Page head: where you are, how many stays, your search in one line; cashback + wishlist on the right */}
       <header className="wgh-head">
         <div className="wgh-crumb">Home <span>›</span> Hotels in Goa{place !== 'Goa' ? <><span>›</span> {place}</> : null}</div>
@@ -554,9 +560,15 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
                             <span className="wgh-cash"><Gift size={11} /> {money(Math.round(total * CASHBACK_PCT / 100), 'INR')} cashback</span>
                           </>
                         ) : <span className="wgh-sold">Sold out for these dates</span>}
-                        <button type="button" className="wgh-cta" onClick={() => openStay(h)}>
-                          {canBook ? 'View & Book' : 'View rooms'} <ChevronRight size={16} />
-                        </button>
+                        {fdPick ? (fdCanPick(fdPick, h) && total ? (
+                          <button type="button" className="wgh-cta wfd-pick" onClick={() => finishFdPick(h.id)}>Select for my package <ChevronRight size={16} /></button>
+                        ) : (
+                          <button type="button" className="wgh-cta wfd-nopick" disabled>{total ? `Not a ${fdPick.stars}★ hotel` : 'No rooms on your dates'}</button>
+                        )) : (
+                          <button type="button" className="wgh-cta" onClick={() => openStay(h)}>
+                            {canBook ? 'View & Book' : 'View rooms'} <ChevronRight size={16} />
+                          </button>
+                        )}
                         <CompareTick hotel={h} />
                       </div>
                     </div>

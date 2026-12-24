@@ -19,6 +19,7 @@ import AIChatbot from './components/AIChatbot';
 import HannahLauncher from './components/HannahLauncher';
 import FlightResultsBar from './components/liteapi/flight/FlightResultsBar';
 import HotelResultsBar from './components/liteapi/hotel/HotelResultsBar';
+import ActivityResultsBar from './components/liteapi/experience/ActivityResultsBar';
 import { readHotelResultsUrl } from './components/liteapi/hotel/hotelQuery';
 import PopupRenderer from './components/website/PopupRenderer';
 
@@ -83,6 +84,11 @@ const GuidePortalPage = lazyPage(() => import('./pages/guide/GuidePortalPage'));
 const HireGuidePage = lazyPage(() => import('./pages/guide/HireGuidePage'));
 const MyGuideBookingsPage = lazyPage(() => import('./pages/guide/MyGuideBookingsPage'));
 const TribePage = lazyPage(() => import('./pages/tribe/TribePage'));
+const FixedDeparturesPage = lazyPage(() => import('./pages/fixeddeparture/FixedDeparturesPage'));
+const FdxPages = lazyPage(() => import('./pages/fixeddeparture/FdxPages'));   // the 3 kinds (no flight / with flight / choose own)
+// /fixed-departures and the 3 kinds' pages; any other /fixed-departures/{id} is an older package page.
+const isFdxPath = (p) => p === '/fixed-departures' || p === '/fixed-departures/' || /^\/fixed-departures\/(no-flight|with-flight|choose-own)(\/|$)/.test(p);
+const FdHeaderBar = React.lazy(() => import('./components/fixeddeparture/FdHeaderBar'));
 const TaxiVendorPortalPage = lazyPage(() => import('./pages/vendor/TaxiVendorPortalPage'));
 const B2BPortalPage = lazyPage(() => import('./pages/b2b/B2BPortalPage'));
 const DriverPortalPage = lazyPage(() => import('./pages/driver/DriverPortalPage'));
@@ -304,6 +310,7 @@ export default function App() {
   const [enquiryPrefillPackage, setEnquiryPrefillPackage] = useState(null);
   const [pendingActivityBooking, setPendingActivityBooking] = useState(null);
   const [expTourOpen, setExpTourOpen] = useState(false); // a Nuitee tour page is open on the Activities tab
+  const [expLive, setExpLive] = useState(null); // live tours list (Viator / Nuitee) is on: null = still checking
 
   // Users & Role-Based Auth States
   const [currentUser, setCurrentUser] = useState(() => {
@@ -887,26 +894,30 @@ export default function App() {
   const flightResultsMode = activeTab === 'flights' && resultsMode;
   // Hotel results page (/hotels?in=…): the same compact header, open search bar and slim footer as flights.
   const hotelResultsMode = activeTab === 'hotels' && resultsMode;
-  const compactResults = flightResultsMode || hotelResultsMode;
+  // Sightseeing & Activities results: the same compact header and pinned search bar as hotels.
+  const actResultsMode = activeTab === 'activities' && resultsMode;
+  const compactResults = flightResultsMode || hotelResultsMode || actResultsMode;
   useEffect(() => {
     if (!compactResults) { setFlightModifyOpen(false); return undefined; }
     document.body.classList.add('wg-flight-results');
-    if (hotelResultsMode) document.body.classList.add('wg-hotel-results');
+    if (hotelResultsMode || actResultsMode) document.body.classList.add('wg-hotel-results');
     const close = () => setFlightModifyOpen(false);
     const open = () => { setFlightModifyOpen(true); window.scrollTo({ top: 0, behavior: 'smooth' }); };
     const onKey = (e) => { if (e.key === 'Escape') close(); };
     window.addEventListener('wowgoa:flight-search', close);
     window.addEventListener('wowgoa:hotel-search', close);
+    window.addEventListener('wowgoa:activity-search', close);
     window.addEventListener('wowgoa:flight-modify', open);
     window.addEventListener('keydown', onKey);
     return () => {
       document.body.classList.remove('wg-flight-results', 'wg-hotel-results');
       window.removeEventListener('wowgoa:flight-search', close);
       window.removeEventListener('wowgoa:hotel-search', close);
+      window.removeEventListener('wowgoa:activity-search', close);
       window.removeEventListener('wowgoa:flight-modify', open);
       window.removeEventListener('keydown', onKey);
     };
-  }, [compactResults, hotelResultsMode]);
+  }, [compactResults, hotelResultsMode, actResultsMode]);
   useEffect(() => {
     const onPop = (e) => {
       setResultsMode(Boolean(e.state && e.state.wgResults));
@@ -2000,6 +2011,27 @@ export default function App() {
     return <TribePage path={path} />;
   }
 
+  // ─── Fixed Departures: flight on a set date + Goa hotel (Deluxe / Premium / VIP) ───
+  if (path === '/fixed-departures' || path.startsWith('/fixed-departures/')) {
+    return (
+      <>
+        <Navbar
+          activeTab="fixed-departures"
+          setActiveTab={handleTabChange}
+          currentUser={currentUser}
+          triggerOpenLogin={() => setShowLoginModal(true)}
+          onOpenLogin={() => setShowLoginModal(true)}
+          onLogout={handleLogout}
+          isOverHero={false}
+          flightResults
+          centerSlot={<React.Suspense fallback={<div className="wgfh" />}><FdHeaderBar onNavigate={handleTabChange} /></React.Suspense>}
+        />
+        {isFdxPath(path) ? <FdxPages path={path} /> : <FixedDeparturesPage path={path} />}
+        <LoginModal isOpen={showLoginModal} onClose={() => setShowLoginModal(false)} onLogin={handleLogin} />
+      </>
+    );
+  }
+
   // ─── DEDICATED TAXI APP SHELL (STRICTLY CABS ONLY, NO WEBSITE PAGES) ───────
   // Isolated ride-hailing interface for APK installations and direct cab bookers
   const ua = typeof window !== 'undefined' && window.navigator ? (window.navigator.userAgent || '') : '';
@@ -2744,7 +2776,9 @@ export default function App() {
           ? <FlightResultsBar onNavigate={handleTabChange} modifyOpen={flightModifyOpen} onModify={() => { if (!flightModifyOpen) window.scrollTo({ top: 0, behavior: 'smooth' }); setFlightModifyOpen((x) => !x); }} />
           : hotelResultsMode
             ? <HotelResultsBar area={hotelArea} checkin={pickupDate} checkout={dropDate} adults={hotelAdults} rooms={hotelRooms} kids={hotelKids} onNavigate={handleTabChange} modifyOpen={flightModifyOpen} onModify={() => { if (!flightModifyOpen) window.scrollTo({ top: 0, behavior: 'smooth' }); setFlightModifyOpen((x) => !x); }} />
-            : null}
+            : actResultsMode
+              ? <ActivityResultsBar onNavigate={handleTabChange} modifyOpen={flightModifyOpen} onModify={() => { if (!flightModifyOpen) window.scrollTo({ top: 0, behavior: 'smooth' }); setFlightModifyOpen((x) => !x); }} />
+              : null}
       />
 
       {/* Hero and Search Widget Container - Only show on general discovery tabs, NOT on detail pages, booking funnels, cabs, or portal tabs */}
@@ -2752,7 +2786,7 @@ export default function App() {
         <>
           {/* On the flight results page the hero stays mounted (it keeps the search) but is shown
               only as the "Modify Search" panel under the compact header. */}
-          <div className={compactResults ? `wg-fl-modify${hotelResultsMode ? ' wg-ht-modify' : ''}${flightModifyOpen ? ' open' : ''}` : undefined} style={compactResults ? undefined : { display: 'contents' }}>
+          <div className={compactResults ? `wg-fl-modify${hotelResultsMode || actResultsMode ? ' wg-ht-modify' : ''}${actResultsMode ? ' wg-act-modify' : ''}${flightModifyOpen ? ' open' : ''}` : undefined} style={compactResults ? undefined : { display: 'contents' }}>
           {compactResults && flightModifyOpen && <div className="wg-fl-modify-shade" onClick={() => setFlightModifyOpen(false)} aria-hidden="true" />}
           <Hero
             onNavigateTab={handleTabChange}
@@ -2843,7 +2877,7 @@ export default function App() {
       )}
 
       {/* Dynamic Results & Content Section */}
-      <main className={isDetailOrSubpage || activeTab === 'visa' ? 'p-0 m-0 border-0' : (compactResults ? 'pt-0 pb-5 wg-fl-results-main' : (resultsMode ? 'pt-3 pb-5' : 'py-5'))} id="results-section" style={{ scrollMarginTop: '80px', minHeight: '80vh', ...(activeTab === 'flights' || hotelResultsMode ? { backgroundColor: '#F8F5EF' } : {}) }}>
+      <main className={isDetailOrSubpage || activeTab === 'visa' ? 'p-0 m-0 border-0' : (compactResults ? 'pt-0 pb-5 wg-fl-results-main' : (resultsMode ? 'pt-3 pb-5' : 'py-5'))} id="results-section" style={{ scrollMarginTop: '80px', minHeight: '80vh', ...(activeTab === 'flights' || hotelResultsMode || actResultsMode ? { backgroundColor: '#F8F5EF' } : {}) }}>
         <div className={isDetailOrSubpage || activeTab === 'visa' ? 'w-100 p-0 m-0' : 'container'}>
           <div className="tab-slide-enter">
           
@@ -3387,9 +3421,10 @@ export default function App() {
           {activeTab === 'activities' && (
             <div>
               <React.Suspense fallback={null}>
-                <LiteApiExperiencesSection onOpenChange={setExpTourOpen} />
+                <LiteApiExperiencesSection onOpenChange={setExpTourOpen} onStatus={setExpLive} showResults={resultsMode} />
               </React.Suspense>
-              {!expTourOpen && (<>
+              {/* Old hand-made activity cards: only when the live tours list is off */}
+              {!expTourOpen && expLive === false && resultsMode && (<>
               {/* ── Sightseeing & Activities Public Storefront ── */}
               <div className="d-flex align-items-center gap-3 mb-4">
                 <div className="rounded-3 p-2 text-white d-flex align-items-center justify-content-center fs-4" style={{ background: 'linear-gradient(135deg, #0D1B2E 0%, #1E3E62 100%)', width: 44, height: 44 }}>

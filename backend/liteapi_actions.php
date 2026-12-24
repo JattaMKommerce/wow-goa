@@ -10,7 +10,8 @@
  *
  * Experiences = Goa tours & activities (LiteApiExperiences.php), prices in INR with the "activity" markup:
  *   action=liteapi_exp_status                                    -> { enabled } (switched on for our Nuitee key)
- *   action=liteapi_exp_tours   q, category, price_min, price_max, rating_min, duration, free_cancel, pickup, sort, offset, limit
+ *   action=liteapi_exp_attractions                               -> Goa attractions (Viator): photo, rating, tour count
+ *   action=liteapi_exp_tours   q, attraction, category, price_min, price_max, rating_min, duration, free_cancel, pickup, sort, offset, limit
  *   action=liteapi_exp_tour    tour_id                           -> tour page + reviews + open dates + ticket types
  *   action=liteapi_exp_reviews tour_id, offset
  *   action=liteapi_exp_options tour_id, date, people {adult: 2, child: 1} -> options with time slots and group totals
@@ -22,6 +23,8 @@
  * Flights (LiteApiFlights.php):
  *   action=liteapi_flight_airports q
  *   action=liteapi_flight_search   from, to, date, [return_date], adults, cabin, [child_ages[]], [infant_ages[]], [legs[] multi-city {from,to,date}]
+ *   action=liteapi_flight_day_low  from, to, date, cabin, adults, [child_ages[]], [infant_ages[]], [nearby] -> lowest price that day (all / direct), for the month view
+ *   action=liteapi_flight_routes   -> popular cities from / to Goa, each with the lowest fare seen in the last 3 hours (if any)
  *   action=liteapi_flight_fares    from, to, cabin, adults, [child_ages[]], [infant_ages[]], [date] -> lowest one-way fare per day seen in the last 3 hours
  *                                  (with date + economy: first fills the 7 days around date from Nuitee's flexible-date matrix)
  *   action=liteapi_flight_verify   offer_id, [leg_dest[]]       -> price re-check, saved for booking
@@ -199,6 +202,24 @@ function liteapiHandleAction(PDO $pdo, string $action, array $p): void
     }
     if (strpos($action, 'liteapi_exp_') === 0) {
         require_once __DIR__ . '/LiteApiExperiences.php';
+        // Viator (Goa tours, book + pay on Viator) when its key is set; EXPERIENCES_PROVIDER=nuitee switches back.
+        require_once __DIR__ . '/ViatorExperiences.php';
+        $provider = strtolower(trim((string)($_ENV['EXPERIENCES_PROVIDER'] ?? getenv('EXPERIENCES_PROVIDER') ?: '')));
+        if ($provider !== 'nuitee' && ViatorExperiences::configured()) {
+            if ($action === 'liteapi_exp_status') liteapiRespond(ViatorExperiences::status());
+            if ($action === 'liteapi_exp_tours') liteapiRespond(ViatorExperiences::tours($p));
+            if ($action === 'liteapi_exp_ideas') liteapiRespond(ViatorExperiences::ideas());
+            if ($action === 'liteapi_exp_suggest') liteapiRespond(ViatorExperiences::suggest((string)($p['q'] ?? '')));
+            if ($action === 'liteapi_exp_attractions') liteapiRespond(ViatorExperiences::attractions());
+            if ($action === 'liteapi_exp_tour') liteapiRespond(ViatorExperiences::tour((string)($p['tour_id'] ?? '')));
+            if ($action === 'liteapi_exp_reviews') liteapiRespond(ViatorExperiences::reviews((string)($p['tour_id'] ?? ''), (int)($p['offset'] ?? 0)));
+            if ($action === 'liteapi_exp_options') {
+                $people = $p['people'] ?? [];
+                if (is_string($people)) $people = json_decode($people, true) ?: [];
+                liteapiRespond(ViatorExperiences::options((string)($p['tour_id'] ?? ''), (string)($p['date'] ?? ''), is_array($people) ? $people : []));
+            }
+            liteapiRespond(['success' => false, 'error' => 'Unknown action.', 'http_code' => 400]);
+        }
         $sell = function (float $amount, string $currency) use ($pdo) { return liteapiSell($pdo, 'activity', hotelbedsToInr($amount, $currency)); };
         if ($action === 'liteapi_exp_status') liteapiRespond(LiteApiExperiences::status());
         if ($action === 'liteapi_exp_tours') liteapiRespond(LiteApiExperiences::tours($p, $sell));
@@ -474,6 +495,49 @@ function liteapiFlightAction(PDO $pdo, string $action, array $p): void
             (int)($p['adults'] ?? 1), $kids, $babies);
         if ($liveOff) $cal['live_off'] = true;   // Nuitee has not switched on the flexible-date prices for this account
         liteapiRespond($cal);
+    }
+    if ($action === 'liteapi_flight_day_low') {
+        // Flexible dates (month view): the lowest price of one day, all flights and direct only. One-way.
+        // Runs the normal live search (cached 5 minutes) and saves the day's price for the calendars.
+        $from = strtoupper(trim((string)($p['from'] ?? ''))); $to = strtoupper(trim((string)($p['to'] ?? '')));
+        $date = (string)($p['date'] ?? '');
+        $cabin = strtoupper((string)($p['cabin'] ?? 'ECONOMY'));
+        $adults = (int)($p['adults'] ?? 1);
+        $kids = is_array($p['child_ages'] ?? null) ? $p['child_ages'] : [];
+        $babies = is_array($p['infant_ages'] ?? null) ? $p['infant_ages'] : [];
+        $routes = [[$from, $to]];
+        if (!empty($p['nearby'])) {   // "Add nearby airports": the other Goa airport too
+            foreach ([['GOI', 'GOX'], ['GOX', 'GOI']] as [$g, $other]) {
+                if ($from === $g && $to !== $other) $routes[] = [$other, $to];
+                if ($to === $g && $from !== $other) $routes[] = [$from, $other];
+            }
+        }
+        $low = null; $direct = null; $count = 0; $fail = null; $okAny = false;
+        foreach ($routes as [$a, $b]) {
+            $res = LiteApiFlights::search($a, $b, $date, '', $adults, $cabin, $kids, $babies);
+            if (empty($res['success'])) { $fail = $fail ?: $res; continue; }
+            $okAny = true;
+            $routeLow = null;
+            foreach ($res['journeys'] as $j) {
+                $sell = liteapiSell($pdo, 'flight', hotelbedsToInr((float)$j['price'], (string)($j['currency'] ?? 'INR')));
+                $stops = max(array_map(function ($l) { return (int)($l['stops'] ?? 0); }, $j['legs'] ?: [['stops' => 0]]));
+                $count++;
+                if ($routeLow === null || $sell < $routeLow) $routeLow = $sell;
+                if ($stops === 0 && ($direct === null || $sell < $direct)) $direct = $sell;
+            }
+            if ($routeLow !== null) {
+                if ($low === null || $routeLow < $low) $low = $routeLow;
+                try {
+                    LiteApiFlights::rememberFare($a, $b, (string)$res['date'], (string)$res['cabin'], (int)$res['adults'], (int)$res['children'], (int)$res['infants'], $routeLow);
+                } catch (Throwable $e) {}
+            }
+        }
+        if (!$okAny) liteapiRespond($fail ?: ['success' => false, 'error' => 'Could not search this day.']);
+        liteapiRespond(['success' => true, 'date' => $date, 'price' => $low !== null ? round($low) : null,
+            'direct_price' => $direct !== null ? round($direct) : null, 'flights' => $count]);
+    }
+    if ($action === 'liteapi_flight_routes') {
+        liteapiRespond(LiteApiFlights::popularRoutes());   // popular cities from / to Goa, with recent real prices
     }
     if ($action === 'liteapi_flight_verify') {
         $res = LiteApiFlights::verify((string)($p['offer_id'] ?? ''), is_array($p['leg_dest'] ?? null) ? $p['leg_dest'] : []);

@@ -57,3 +57,8 @@ html:has(body.wg-hotel-results), body.wg-hotel-results { overflow-x: clip; }
 @media (min-width: 900px) and (prefers-reduced-motion: reduce) {
   .wg-fl-modify.wg-ht-modify, body.wg-ht-mode .premium-navbar.wg-flight-nav { transition: none; }
 }
+
+/* Sightseeing & Activities results: same pinned bar, 4 fields (Experience, Date, Participants, Category). */
+@media (min-width: 900px) {
+  .wg-ht-modify.wg-fl-modify.wg-act-modify .hero-search-fields-grid { grid-template-columns: 1.8fr 1fr 1fr 1fr 1.2fr; }
+}

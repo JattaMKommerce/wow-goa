@@ -28,3 +28,11 @@ export function minutesText(m) {
   if (m >= 60) return `${Math.floor(m / 60)} hr${m % 60 ? ` ${m % 60} min` : ''}`;
   return `${m} min`;
 }
+
+/** The last "Search Activities" from the big search box: { q, category, date, adults, children } or null. */
+export function readActSearch() {
+  try {
+    const a = JSON.parse(sessionStorage.getItem('wg_act_search') || 'null');
+    return a && typeof a === 'object' ? a : null;
+  } catch { return null; }
+}

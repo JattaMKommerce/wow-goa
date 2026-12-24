@@ -1,6 +1,11 @@
 // Flight search <-> results link (/flights?from=GOI&to=BOM&date=…).
 // Shared by the hero search box, the results page and the compact results header.
-// Keys: from, to, date, ret, ad, ca (child ages), ia (infant ages), cabin, fn / tn (city names), legs (multi-city).
+// Keys: from, to, date, ret, ad, ca (child ages), ia (infant ages), cabin, fn / tn (city names), legs (multi-city),
+// nb=1 (add nearby airports), dir=1 (direct flights only), mo=YYYY-MM (flexible dates: whole month, one way).
+
+// Airports close to each other: "Add nearby airports" searches these too.
+export const NEARBY = { GOI: ['GOX'], GOX: ['GOI'], BOM: ['NMI'], NMI: ['BOM'] };
+export const NEARBY_NAME = { GOI: 'Dabolim', GOX: 'Mopa', BOM: 'Mumbai', NMI: 'Navi Mumbai' };
 
 export const CABINS = [['ECONOMY', 'Economy'], ['PREMIUM_ECONOMY', 'Premium Economy'], ['BUSINESS', 'Business'], ['FIRST', 'First']];
 export const cabinName = (k) => (CABINS.find(([c]) => c === k) || CABINS[0])[1];
@@ -22,6 +27,9 @@ export const toQuery = (d) => {
   if (d.cabin && d.cabin !== 'ECONOMY') q.set('cabin', d.cabin);
   q.set('fn', cityOf(d.from.label, d.from.iata)); q.set('tn', cityOf(d.to.label, d.to.iata));
   if (Array.isArray(d.legs) && d.legs.length > 1) q.set('legs', d.legs.map((l) => `${l.from.iata}.${l.to.iata}.${l.date}`).join('_'));
+  else if (d.nearby) q.set('nb', '1');
+  if (d.direct) q.set('dir', '1');
+  if (d.month && !d.return_date && !(Array.isArray(d.legs) && d.legs.length > 1)) q.set('mo', d.month);
   return q.toString();
 };
 
@@ -51,6 +59,8 @@ export const fromQuery = (search) => {
     adults: Math.min(6, Math.max(1, Number(q.get('ad')) || 1)), child_ages: nums(q.get('ca')), infant_ages: nums(q.get('ia')),
     cabin: CABINS.some(([k]) => k === q.get('cabin')) ? q.get('cabin') : 'ECONOMY',
     ...(legs.length > 1 ? { legs } : {}),
+    nearby: legs.length < 2 && q.get('nb') === '1', direct: q.get('dir') === '1',
+    ...(legs.length < 2 && !day(q.get('ret')) && /^\d{4}-\d{2}$/.test(q.get('mo') || '') && q.get('mo') >= todayIso().slice(0, 7) ? { month: q.get('mo') } : {}),
   };
 };
 

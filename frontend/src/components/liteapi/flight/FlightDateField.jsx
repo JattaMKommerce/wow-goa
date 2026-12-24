@@ -57,8 +57,9 @@ function Month({ y, m, value, min, max, rangeStart, fares, cheap, onPick }) {
  * days nobody searched stay blank. Prices are never made up.
  * onChange gets { target: { value } } like a date input, so it drops in for the old date box.
  */
-export default function FlightDateField({ label, value, min, onChange, emptyText, onClear, rangeStart, fareQuery }) {
+export default function FlightDateField({ label, value, min, onChange, emptyText, onClear, rangeStart, fareQuery, flexMonth = '', onFlexible }) {
   const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState('day');   // 'day' = specific dates | 'month' = flexible dates (whole month)
   const [view, setView] = useState(() => { const d = parse(value) || parse(min) || new Date(); return { y: d.getFullYear(), m: d.getMonth() }; });
   const [fares, setFares] = useState(null);
   const [fareBusy, setFareBusy] = useState(false);
@@ -76,8 +77,10 @@ export default function FlightDateField({ label, value, min, onChange, emptyText
   const show = () => {
     const s = parse(value) || parse(minIso);
     setView({ y: s.getFullYear(), m: s.getMonth() });
+    setTab(onFlexible && flexMonth ? 'month' : 'day');
     setOpen(true);
   };
+  const fm = /^\d{4}-\d{2}$/.test(flexMonth || '') ? { y: Number(flexMonth.slice(0, 4)), m: Number(flexMonth.slice(5, 7)) - 1 } : null;
 
   // Fares for this route / travellers: the server's saved prices first (fast)…
   useEffect(() => {
@@ -174,6 +177,24 @@ export default function FlightDateField({ label, value, min, onChange, emptyText
   const pick = (k) => { onChange({ target: { value: k } }); setOpen(false); };
   const anyFare = fares && Object.keys(fares).length > 0;
 
+  // Flexible dates: the next 12 months, each with its lowest saved price (real searches of the last 3 hours).
+  const monthList = useMemo(() => {
+    const s = parse(minIso);
+    const out = [];
+    for (let i = 0; i < 12; i += 1) {
+      const dt = new Date(s.getFullYear(), s.getMonth() + i, 1);
+      const ym = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}`;
+      if (ym > maxIso.slice(0, 7)) break;
+      let low = 0;
+      if (fares) Object.entries(fares).forEach(([k, p]) => { if (k.slice(0, 7) === ym && k >= minIso && p > 0 && (!low || p < low)) low = p; });
+      out.push({ ym, y: dt.getFullYear(), m: dt.getMonth(), low });
+    }
+    return out;
+  }, [fares, minIso, maxIso]);
+  const pricedMonths = monthList.filter((x) => x.low);
+  const cheapMonth = pricedMonths.length > 1 ? Math.min(...pricedMonths.map((x) => x.low)) : 0;
+  const flexTab = Boolean(onFlexible) && tab === 'month';
+
   return (
     <div className={`search-field-box hero-date-field wgcal-field${open ? ' is-open' : ''}`} ref={boxRef}
       onClick={(e) => { if (popRef.current && popRef.current.contains(e.target)) return; if (open) setOpen(false); else show(); }}>
@@ -185,7 +206,12 @@ export default function FlightDateField({ label, value, min, onChange, emptyText
               onClick={(e) => { e.stopPropagation(); onClear(); setOpen(false); }}><X size={13} /></button>
           )}
         </span>
-        {!d && emptyText ? (
+        {fm && onFlexible ? (
+          <>
+            <div className="hero-big-val"><b>{MONTHS[fm.m]}</b> {fm.y}</div>
+            <div className="hero-sub-val">Flexible · whole month</div>
+          </>
+        ) : !d && emptyText ? (
           <div className="hero-empty-val">{emptyText}</div>
         ) : (
           <>
@@ -200,18 +226,40 @@ export default function FlightDateField({ label, value, min, onChange, emptyText
       {open && (
         <div className={`wgcal-pop${months === 1 ? ' one' : ''}`} ref={popRef} role="dialog" aria-label={`Choose ${label} date`} style={shift ? { translate: `${shift}px 0` } : undefined}>
           <div className="wgcal-head">
-            <button type="button" className="wgcal-nav" onClick={() => move(-1)} disabled={!canPrev} aria-label="Previous month"><ChevronLeft size={20} /></button>
-            <span className="wgcal-title">{label}</span>
-            <button type="button" className="wgcal-nav" onClick={() => move(1)} disabled={!canNext} aria-label="Next month"><ChevronRight size={20} /></button>
+            {!flexTab && <button type="button" className="wgcal-nav" onClick={() => move(-1)} disabled={!canPrev} aria-label="Previous month"><ChevronLeft size={20} /></button>}
+            {onFlexible ? (
+              <span className="wgcal-tabs" role="tablist">
+                <button type="button" role="tab" aria-selected={!flexTab} className={!flexTab ? 'on' : ''} onClick={() => setTab('day')}>Specific dates</button>
+                <button type="button" role="tab" aria-selected={flexTab} className={flexTab ? 'on' : ''} onClick={() => setTab('month')}>Flexible dates</button>
+              </span>
+            ) : <span className="wgcal-title">{label}</span>}
+            {!flexTab && <button type="button" className="wgcal-nav" onClick={() => move(1)} disabled={!canNext} aria-label="Next month"><ChevronRight size={20} /></button>}
           </div>
+          {flexTab ? (
+            <div className="wgcal-flex">
+              <div className="wgcal-flex-h">Choose a month. We then show the lowest price of every day in it.</div>
+              <div className="wgcal-flex-grid">
+                {monthList.map((x) => (
+                  <button type="button" key={x.ym} className={`wgcal-mcard${flexMonth === x.ym ? ' sel' : ''}${x.low && x.low === cheapMonth ? ' cheap' : ''}`}
+                    onClick={() => { onFlexible(x.ym); setOpen(false); }}>
+                    <small>{x.y}</small>
+                    <b>{MONTHS_LONG[x.m]}</b>
+                    <span>{x.low ? `from ${showInr(x.low, { approx: false })}` : '\u00a0'}</span>
+                    {x.low > 0 && x.low === cheapMonth && <em>Cheapest month</em>}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
           <div className="wgcal-months">
             {visible.map((v) => (
               <Month key={`${v.y}-${v.m}`} y={v.y} m={v.m} value={value} min={minIso} max={maxIso}
                 rangeStart={rangeStart} fares={fares} cheap={cheap} onPick={pick} />
             ))}
           </div>
+          )}
           <div className="wgcal-foot">
-            {fareQuery
+            {flexTab ? 'Month prices are the lowest fares found in the last 3 hours (blank = not searched yet). After you search, we check every day of the month live.' : fareQuery
               ? (fareBusy
                 ? 'Getting the latest airline prices for these months… they fill in week by week.'
                 : anyFare

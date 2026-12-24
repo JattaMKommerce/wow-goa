@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Mail } from 'lucide-react';
 import FlightBookingDetail, { statusInfo } from './FlightBookingDetail';
+import GoaHotelBox from './GoaHotelBox';
 import './flight.css';
 
 /** Shown after booking: animated tick, booking summary, itinerary PDF, status check and cancel. */
-export default function FlightConfirmation({ result, onNewSearch }) {
+export default function FlightConfirmation({ result, query = null, onNewSearch }) {
   const [booking, setBooking] = useState(result.booking);
   useEffect(() => { window.scrollTo({ top: 0, behavior: 'smooth' }); }, []);
   const st = statusInfo(booking);
@@ -26,6 +27,7 @@ export default function FlightConfirmation({ result, onNewSearch }) {
           </div>
           <div className="small text-muted mt-2"><Mail size={14} /> Booking details were sent to {booking.contact?.email}</div>
         </div>
+        <GoaHotelBox q={query} />
         <div className="wfx-card">
           <FlightBookingDetail booking={booking} manageToken={result.manage_token || ''} onUpdate={setBooking} />
         </div>

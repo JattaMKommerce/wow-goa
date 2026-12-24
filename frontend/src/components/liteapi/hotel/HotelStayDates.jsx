@@ -51,7 +51,7 @@ export function holidayInfo(years) {
   return { hol, long: long.sort((a, b) => a.from.localeCompare(b.from)), lw };
 }
 
-function Month({ y, m, ci, co, min, max, hover, phase, info, onPick, onHover }) {
+function Month({ y, m, ci, co, min, max, hover, phase, info, onPick, onHover, same }) {
   const first = new Date(y, m, 1).getDay();
   const days = new Date(y, m + 1, 0).getDate();
   const end = co || (phase === 'out' && hover > ci ? hover : '');
@@ -59,7 +59,7 @@ function Month({ y, m, ci, co, min, max, hover, phase, info, onPick, onHover }) 
   for (let i = 0; i < first; i += 1) cells.push(<span key={`b${i}`} />);
   for (let d = 1; d <= days; d += 1) {
     const k = iso(y, m, d);
-    const off = k < min || k > max || (phase === 'out' && ci && (k <= ci || nightsOf(ci, k) > MAX_NIGHTS));
+    const off = k < min || k > max || (phase === 'out' && ci && ((same ? k < ci : k <= ci) || nightsOf(ci, k) > MAX_NIGHTS));
     const hol = info.hol[k];
     const cls = ['wgcal-day', off && 'off', (k === ci || k === co) && 'sel', ci && end && k > ci && k < end && 'range',
       k === todayIso() && 'today', info.lw[k] && 'lw', hol && 'hol'].filter(Boolean).join(' ');
@@ -99,8 +99,11 @@ function Box({ label, value, active, onClick, empty, boxRef, children }) {
   );
 }
 
-/** Two boxes side by side (they sit straight in the search bar). onChange(checkin, checkout). */
-export default function HotelStayDates({ checkin, checkout, min, onChange }) {
+/**
+ * Two boxes side by side (they sit straight in the search bar). onChange(checkin, checkout).
+ * Activities use it as a From / To range: labels, same-day allowed (days), and its own titles.
+ */
+export default function HotelStayDates({ checkin, checkout, min, onChange, labels = ['Check-in', 'Check-out'], titles = ['Select check-in date', 'Select check-out date'], days = false }) {
   const [phase, setPhase] = useState(null); // null (closed) | 'in' | 'out'
   const [draft, setDraft] = useState('');   // check-in picked, check-out not yet
   const [hover, setHover] = useState('');
@@ -122,13 +125,13 @@ export default function HotelStayDates({ checkin, checkout, min, onChange }) {
   };
   // Closed half-way (check-in picked only): keep the same number of nights after the new check-in.
   const close = () => {
-    if (draft) onChange(draft, plusDays(draft, Math.min(MAX_NIGHTS, Math.max(1, nightsOf(checkin, checkout) || 1))));
+    if (draft) onChange(draft, days ? draft : plusDays(draft, Math.min(MAX_NIGHTS, Math.max(1, nightsOf(checkin, checkout) || 1))));
     setDraft(''); setHover(''); setPhase(null);
   };
   const pick = (k) => {
     if (phase === 'in') { setDraft(k); setPhase('out'); return; }
     const start = draft || checkin;
-    if (!start || k <= start) { setDraft(k); return; }
+    if (!start || (days ? k < start : k <= start)) { setDraft(k); return; }
     onChange(start, k);
     setDraft(''); setHover(''); setPhase(null);
   };
@@ -168,25 +171,25 @@ export default function HotelStayDates({ checkin, checkout, min, onChange }) {
   const canPrev = firstMonth > minIso.slice(0, 7);
   const canNext = `${last.y}-${pad(last.m + 1)}` < maxIso.slice(0, 7);
   const move = (n) => setView((v) => { const dt = new Date(v.y, v.m + n, 1); return { y: dt.getFullYear(), m: dt.getMonth() }; });
-  const n = nightsOf(ci, co || (phase === 'out' && hover > ci ? hover : ''));
+  const n = nightsOf(ci, co || (phase === 'out' && hover > ci ? hover : '')) + (days && ci && (co || (phase === 'out' && hover >= ci)) ? 1 : 0);
   const range = (w) => { const a = parse(w.from); const b = parse(w.to); return `${a.getDate()}${a.getMonth() !== b.getMonth() ? ` ${MONTHS[a.getMonth()]}` : ''} – ${b.getDate()} ${MONTHS[b.getMonth()]}`; };
   const toggle = (p) => (e) => { if (popRef.current && popRef.current.contains(e.target)) return; if (phase === p) close(); else open(p); };
 
   return (
     <>
-      <Box label="Check-in" value={ci} active={phase === 'in'} boxRef={inRef} onClick={toggle('in')}>
+      <Box label={labels[0]} value={ci} active={phase === 'in'} boxRef={inRef} onClick={toggle('in')}>
         {phase && (
           <div className={`wgcal-pop wght-cal${months === 1 ? ' one' : ''}`} ref={popRef} role="dialog" aria-label="Choose your stay dates"
             style={shift ? { translate: `${shift}px 0` } : undefined} onMouseLeave={() => setHover('')}>
             <div className="wgcal-head">
               <button type="button" className="wgcal-nav" onClick={() => move(-1)} disabled={!canPrev} aria-label="Previous month"><ChevronLeft size={20} /></button>
-              <span className="wgcal-title">{phase === 'in' ? 'Select check-in date' : 'Select check-out date'}</span>
+              <span className="wgcal-title">{phase === 'in' ? titles[0] : titles[1]}</span>
               <button type="button" className="wgcal-nav" onClick={() => move(1)} disabled={!canNext} aria-label="Next month"><ChevronRight size={20} /></button>
             </div>
             <div className="wgcal-months">
               {visible.map((v) => (
                 <Month key={`${v.y}-${v.m}`} y={v.y} m={v.m} ci={ci} co={co} min={minIso} max={maxIso} hover={hover} phase={phase}
-                  info={info} onPick={pick} onHover={setHover} />
+                  info={info} onPick={pick} onHover={setHover} same={days} />
               ))}
             </div>
             <div className="wgcal-foot wght-foot">
@@ -195,12 +198,12 @@ export default function HotelStayDates({ checkin, checkout, min, onChange }) {
                   ? <><span className="lw-key" /> Long weekend{shownLong.length > 1 ? 's' : ''}: {shownLong.map((w) => `${range(w)} (${w.name})`).join(' · ')}</>
                   : 'No long weekends in these months.'}
               </div>
-              {n > 0 && <b className="nights">{n} night{n === 1 ? '' : 's'}</b>}
+              {n > 0 && <b className="nights">{n} {days ? 'day' : 'night'}{n === 1 ? '' : 's'}</b>}
             </div>
           </div>
         )}
       </Box>
-      <Box label="Check-out" value={co} empty={!co} active={phase === 'out'} boxRef={outRef} onClick={toggle('out')} />
+      <Box label={labels[1]} value={co} empty={!co} active={phase === 'out'} boxRef={outRef} onClick={toggle('out')} />
     </>
   );
 }

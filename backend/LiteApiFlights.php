@@ -822,6 +822,35 @@ final class LiteApiFlights
         return (bool)preg_match('#^[A-Za-z0-9_\-+/=.:]{8,8000}$#', $id);
     }
 
+    // ── Popular routes ─────────────────────────────────────────────────────────────────────────
+    // Cities with regular flights to / from Goa, for the "Popular flights from Goa / to Goa" list.
+    // Nuitee has no list of all routes, so this is our own list; prices come only from real searches.
+    const POPULAR = ['BOM' => 'Mumbai', 'DEL' => 'Delhi', 'BLR' => 'Bengaluru', 'HYD' => 'Hyderabad', 'MAA' => 'Chennai',
+        'CCU' => 'Kolkata', 'PNQ' => 'Pune', 'AMD' => 'Ahmedabad', 'JAI' => 'Jaipur', 'LKO' => 'Lucknow', 'COK' => 'Kochi',
+        'IDR' => 'Indore', 'IXC' => 'Chandigarh', 'NAG' => 'Nagpur', 'GAU' => 'Guwahati',
+        'DXB' => 'Dubai', 'AUH' => 'Abu Dhabi', 'DOH' => 'Doha', 'MCT' => 'Muscat', 'KWI' => 'Kuwait'];
+    const POPULAR_INTL = ['DXB', 'AUH', 'DOH', 'MCT', 'KWI'];
+
+    /** Each popular city both ways, with the lowest one-way customer price (1 adult, economy) seen in the last 3 hours, if any. */
+    public static function popularRoutes(): array
+    {
+        $out = ['from_goa' => [], 'to_goa' => []];
+        foreach (self::POPULAR as $code => $city) {
+            foreach (['from_goa', 'to_goa'] as $dir) {
+                $best = null;
+                foreach (self::GOA_AIRPORTS as $g) {
+                    [$a, $b] = $dir === 'from_goa' ? [$g, $code] : [$code, $g];
+                    $cal = self::fareCalendar($a, $b, 'ECONOMY', 1, 0, 0);
+                    foreach ((array)($cal['fares'] ?? []) as $d => $p) {
+                        if ($p > 0 && (!$best || $p < $best['price'])) $best = ['price' => (float)$p, 'date' => (string)$d, 'from' => $a, 'to' => $b];
+                    }
+                }
+                $out[$dir][] = ['code' => $code, 'city' => $city, 'intl' => in_array($code, self::POPULAR_INTL, true)] + ($best ?: []);
+            }
+        }
+        return self::ok($out + ['max_age_hours' => self::FARE_SECONDS / 3600]);
+    }
+
     // ── Fare calendar ──────────────────────────────────────────────────────────────────────────
     // The lowest customer price seen for a one-way search, per route, cabin, travellers and day.
     // Filled only from real searches (never invented); each day's price is kept for 3 hours.

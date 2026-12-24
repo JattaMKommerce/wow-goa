@@ -148,7 +148,7 @@ export default function Navbar({ activeTab, setActiveTab, currentUser: appUser, 
   return (
     <nav className={`navbar navbar-expand-xl navbar-dark premium-navbar ${isOverHero ? "over-hero" : ""} ${isScrolled ? "scrolled" : ""}${flightResults ? " wg-flight-nav" : ""}`}>
       <div className="container-fluid px-xl-5 px-lg-4 px-3" style={{ maxWidth: '1440px' }}>
-        <a className="navbar-brand d-flex align-items-center" href="/" onClick={(e) => { e.preventDefault(); setActiveTab('selfdrive'); }}>
+        <a className="navbar-brand d-flex align-items-center notranslate" translate="no" href="/" onClick={(e) => { e.preventDefault(); setActiveTab('selfdrive'); }}>
           <div className="me-2 text-warning d-flex align-items-center">
             <Compass size={22} className="float-animation" />
           </div>
@@ -179,7 +179,7 @@ export default function Navbar({ activeTab, setActiveTab, currentUser: appUser, 
                       e.preventDefault();
                       setActiveTab(link.id);
                       setTimeout(() => {
-                        document.getElementById('results-section')?.scrollIntoView({ behavior: 'smooth' });
+                        window.scrollTo({ top: 0, behavior: 'smooth' }); // menu click: show this service's search box at the top
                       }, 50);
                     }}
                   >
@@ -198,6 +198,7 @@ export default function Navbar({ activeTab, setActiveTab, currentUser: appUser, 
                 onClick={(e) => {
                   e.preventDefault();
                   setActiveTab('cabs');
+                  setTimeout(() => { window.scrollTo({ top: 0, behavior: 'smooth' }); }, 50);
                 }}
               >
                 <span>🚕 Cabs & Taxi</span>
@@ -216,7 +217,7 @@ export default function Navbar({ activeTab, setActiveTab, currentUser: appUser, 
                       e.preventDefault();
                       setActiveTab(link.id);
                       setTimeout(() => {
-                        document.getElementById('results-section')?.scrollIntoView({ behavior: 'smooth' });
+                        window.scrollTo({ top: 0, behavior: 'smooth' }); // menu click: show this service's search box at the top
                       }, 50);
                     }}
                   >
@@ -295,7 +296,7 @@ export default function Navbar({ activeTab, setActiveTab, currentUser: appUser, 
                       e.preventDefault();
                       setActiveTab('activities');
                       setTimeout(() => {
-                        document.getElementById('results-section')?.scrollIntoView({ behavior: 'smooth' });
+                        window.scrollTo({ top: 0, behavior: 'smooth' }); // menu click: show this service's search box at the top
                       }, 50);
                     }}
                   >
@@ -315,7 +316,7 @@ export default function Navbar({ activeTab, setActiveTab, currentUser: appUser, 
                       e.preventDefault();
                       setActiveTab('craftmytrip');
                       setTimeout(() => {
-                        document.getElementById('results-section')?.scrollIntoView({ behavior: 'smooth' });
+                        window.scrollTo({ top: 0, behavior: 'smooth' }); // menu click: show this service's search box at the top
                       }, 50);
                     }}
                   >
@@ -346,6 +347,17 @@ export default function Navbar({ activeTab, setActiveTab, currentUser: appUser, 
                       <span style={{ fontSize: '13px' }}>Stranger Trips</span>
                     </span>
                     <span className="badge rounded-pill bg-warning text-dark px-2 py-0.5" style={{ fontSize: '9px', fontWeight: 800 }}>Group trips</span>
+                  </a>
+                </li>
+
+                {/* Fixed Departures: flight on a set date + Goa hotel (Deluxe / Premium / VIP) */}
+                <li>
+                  <a className="dropdown-item d-flex align-items-center justify-content-between py-2 px-3 text-white" href="/fixed-departures">
+                    <span className="d-flex align-items-center gap-2">
+                      <span>✈️🏨</span>
+                      <span style={{ fontSize: '13px' }}>Fixed Departures</span>
+                    </span>
+                    <span className="badge rounded-pill bg-info text-dark px-2 py-0.5" style={{ fontSize: '9px', fontWeight: 800 }}>Flight + Hotel</span>
                   </a>
                 </li>
 
@@ -498,7 +510,7 @@ export default function Navbar({ activeTab, setActiveTab, currentUser: appUser, 
                 onClick={() => {
                   setActiveTab('custom-trip');
                   setTimeout(() => {
-                    document.getElementById('results-section')?.scrollIntoView({ behavior: 'smooth' });
+                    window.scrollTo({ top: 0, behavior: 'smooth' }); // menu click: show this service's search box at the top
                   }, 50);
                 }}
               >

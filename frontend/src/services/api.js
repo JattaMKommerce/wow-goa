@@ -4919,6 +4919,9 @@ export const liteapiVoice = (params) => hotelbedsCall('liteapi_voice', params);
 export const liteapiVoiceSay = (params) => hotelbedsCall('liteapi_voice_say', params);
 // Nuitee Experiences: Goa tours & activities (prices in INR with WOW GOA markup)
 export const liteapiExpStatus = () => hotelbedsCall('liteapi_exp_status');
+export const liteapiExpIdeas = () => hotelbedsCall('liteapi_exp_ideas'); // Viator: Goa places + trending tours for the search box
+export const liteapiExpSuggest = (q) => hotelbedsCall('liteapi_exp_suggest', { q }); // Viator: live smart search while typing
+export const liteapiExpAttractions = () => hotelbedsCall('liteapi_exp_attractions'); // Viator: Goa attractions with tour counts
 export const liteapiExpTours = (params) => hotelbedsCall('liteapi_exp_tours', params);
 export const liteapiExpTour = (tourId) => hotelbedsCall('liteapi_exp_tour', { tour_id: tourId });
 export const liteapiExpReviews = (tourId, offset) => hotelbedsCall('liteapi_exp_reviews', { tour_id: tourId, offset });
@@ -4931,6 +4934,8 @@ export const liteapiFlightAirports = (q) => hotelbedsCall('liteapi_flight_airpor
 export const liteapiFlightSearch = (params) => hotelbedsCall('liteapi_flight_search', params);
 // Lowest one-way fare per day seen in real searches of the last 3 hours (fare calendar): { fares: { 'YYYY-MM-DD': price } }
 export const liteapiFlightFares = (params) => hotelbedsCall('liteapi_flight_fares', params);
+export const liteapiFlightRoutes = () => hotelbedsCall('liteapi_flight_routes', {});
+export const liteapiFlightDayLow = (params) => hotelbedsCall('liteapi_flight_day_low', params);
 export const liteapiFlightVerify = (offerId, legDest = []) => hotelbedsCall('liteapi_flight_verify', {
   offer_id: offerId, ...(legDest && legDest.length ? { leg_dest: legDest } : {}),
 });
@@ -4949,6 +4954,34 @@ export const liteapiFlightCancelQuote = (bookingId, manageToken = '') => hotelbe
 export const adminFlightBookings = (q = '', status = '') => hotelbedsCall('admin_flight_bookings', { q, status });
 export const adminFlightErrors = () => hotelbedsCall('admin_flight_errors');
 export const adminFlightRefund = (bookingId, amount) => hotelbedsCall('admin_flight_refund', { booking_id: bookingId, amount });
+
+// Fixed Departure packages (Air IQ flight + Goa hotel in Deluxe / Premium / VIP). fdAdmin* = admin / super admin only.
+export const fdAdminStatus = () => hotelbedsCall('fd_admin_status');
+export const fdAdminSectors = () => hotelbedsCall('fd_admin_sectors');
+export const fdAdminDates = (origin, destination) => hotelbedsCall('fd_admin_dates', { origin, destination });
+export const fdAdminFlights = (origin, destination, date) => hotelbedsCall('fd_admin_flights', { origin, destination, date });
+export const fdAdminHotels = (tier, q = '', extra = {}) => hotelbedsCall('fd_admin_hotels', { tier, q, ...extra }); // extra: checkin, checkout, meal, hotel_id, limit
+export const fdAdminList = (status = '') => hotelbedsCall('fd_admin_list', { status });
+export const fdAdminGet = (id) => hotelbedsCall('fd_admin_get', { id });
+export const fdAdminSave = (pkg, tiers) => hotelbedsCall('fd_admin_save', { package: pkg, tiers });
+export const fdAdminSetStatus = (id, status) => hotelbedsCall('fd_admin_status_set', { id, status });
+export const fdAdminDelete = (id) => hotelbedsCall('fd_admin_delete', { id });
+export const fdList = () => hotelbedsCall('fd_list');
+// Fixed Departures, 3 kinds (category: no_flight | with_flight | choose_own), hand-typed hotels. Admin / super admin only.
+export const fdxAdminList = (category) => hotelbedsCall('fdx_admin_list', { category });
+export const fdxAdminGet = (id) => hotelbedsCall('fdx_admin_get', { id });
+export const fdxAdminSave = (pkg, hotels, publish = false) => hotelbedsCall('fdx_admin_save', { package: pkg, hotels, publish: publish ? 1 : 0 });
+export const fdxAdminSetStatus = (id, status) => hotelbedsCall('fdx_admin_status_set', { id, status });
+export const fdxAdminDelete = (id) => hotelbedsCall('fdx_admin_delete', { id });
+export const fdxList = (category) => hotelbedsCall('fdx_list', { category });   // public: live packages of one kind
+export const fdxGet = (id) => hotelbedsCall('fdx_get', { id });                 // public: one package with its hotels
+// Choose Own (the customer builds the trip, no package): Air IQ cities → dates → fares, and a picked hotel's live price
+export const fdxOwnCities = () => hotelbedsCall('fdx_own_cities', {});
+export const fdxOwnDates = (origin) => hotelbedsCall('fdx_own_dates', { origin });
+export const fdxOwnFare = (origin, date, dir = 'go') => hotelbedsCall('fdx_own_fare', { origin, date, dir });
+export const fdxOwnHotel = (params) => hotelbedsCall('fdx_own_hotel', params); // hotel_id, level, date, nights, adults, children
+export const fdGet = (id) => hotelbedsCall('fd_get', { id });
+export const fdHotelOptions = (params) => hotelbedsCall('fd_hotel_options', params);
 // Flight itinerary PDF for the owner (signed in) or the confirmation-page link. Returns { success, blob } or { success: false, error }.
 export async function liteapiFlightVoucherPdf(bookingId, manageToken = '') {
   try {

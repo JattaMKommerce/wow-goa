@@ -87,9 +87,10 @@ export function SiteLanguageButton({ variant = 'bar' }) {
   const box = variant === 'box';
   return (
     <>
-      <button type="button" className={`${box ? 'wglc-vpill' : 'wglc-pill'} notranslate`} translate="no" onClick={() => setOpen(true)}
-        aria-label={`Language: ${byCode[code] || 'English'}. Change language`} title="Change language (website and assistant)">
-        <Globe size={15} aria-hidden="true" /> {shortCode(code)}{box && <ChevronDown size={13} aria-hidden="true" />}
+      <button type="button" className={box ? 'wglc-vpill' : 'wglc-pill notranslate'} translate={box ? undefined : 'no'} onClick={() => setOpen(true)}
+        aria-label={`Language: ${byCode[code] || 'English'}. Change language`} title={box ? undefined : 'Change language'}>
+        <Globe size={15} aria-hidden="true" />{box && <span className="wglc-vl">Language ·</span>} <span className="notranslate" translate="no">{shortCode(code)}</span>{box && <ChevronDown size={13} aria-hidden="true" />}
+        {box && <span className="wg-tip" aria-hidden="true">Choose your language: the website and the assistant will use it</span>}
       </button>
       {open && <LanguageModal current={code} onPick={setSiteLanguage} onClose={() => setOpen(false)} />}
     </>

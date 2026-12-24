@@ -378,15 +378,15 @@
 
 /* Compare: tick on each results card, box in the filters under the map, bar on phones (CompareBox.jsx) */
 .wgh-cmp {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin-top: 8px; padding: 7px 12px;
-  border: 1.5px solid #0E7490; border-radius: 999px; background: #ECFEFF; color: #0E7490;
-  font-size: 13px; font-weight: 800; letter-spacing: .02em; cursor: pointer; user-select: none; transition: background .15s, color .15s, box-shadow .15s;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin-top: 8px; height: 36px; padding: 0 12px;
+  border: 1.5px solid #D9C7A5; border-radius: 10px; background: #fff; color: #0B1E3F; white-space: nowrap;
+  font-size: 13px; font-weight: 700; cursor: pointer; user-select: none; transition: background .15s, border-color .15s;
 }
-.wgh-cmp:hover { background: #CFFAFE; box-shadow: 0 4px 12px -6px rgba(14, 116, 144, .6); }
-.wgh-cmp .form-check-input { border-color: #0E7490; }
-.wgh-cmp.on { background: #0E7490; color: #fff; }
-.wgh-cmp.on .form-check-input { background-color: #fff; border-color: #fff; background-image: url("data:image/svg+xml,%3csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 20 20%27%3e%3cpath fill=%27none%27 stroke=%27%230E7490%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27 stroke-width=%273%27 d=%27m6 10 3 3 6-6%27/%3e%3c/svg%3e"); }
-.wgh-cmp.full { opacity: .5; cursor: not-allowed; box-shadow: none; }
+.wgh-cmp:hover { border-color: #F5B82E; background: #FFFBEF; }
+.wgh-cmp .form-check-input { width: 15px; height: 15px; border-color: #C9B48C; }
+.wgh-cmp.on { border-color: #F5B82E; background: #FFF4DC; }
+.wgh-cmp.on .form-check-input { background-color: #F97316; border-color: #F97316; }
+.wgh-cmp.full { opacity: .5; cursor: not-allowed; }
 .wgh-cmp:focus-within { outline: 3px solid #F5B82E; outline-offset: 2px; }
 .wgcb { margin-bottom: 12px; padding: 12px; border: 1px solid #E2E8F0; border-radius: 14px; background: #fff; }
 .wgcb-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
@@ -589,3 +589,4 @@
   .wgvc { left: 10px; right: auto; bottom: 10px; width: min(300px, calc(100vw - 96px)); }
   .wgvc-pill { left: 10px; bottom: 10px; }
 }
+

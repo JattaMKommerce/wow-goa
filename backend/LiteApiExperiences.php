@@ -82,8 +82,16 @@ final class LiteApiExperiences
             unset($t['lat'], $t['lng']);
             return $t;
         }, $all['tours']);
-        $all['tours'] = $list;
+        return self::listPage($list, $p);
+    }
 
+    /**
+     * Filters, sorts and pages a list of tour summaries (prices already in INR). Shared with ViatorExperiences.
+     * $p: q, category, price_min, price_max, rating_min, duration, free_cancel, pickup, private, sort, offset, limit.
+     */
+    public static function listPage(array $list, array $p): array
+    {
+        $allList = $list;
         // Categories with counts (before filters), most used first.
         $cats = [];
         foreach ($list as $t) foreach ($t['categories'] as $c) {
@@ -105,6 +113,7 @@ final class LiteApiExperiences
             if ($rMin > 0 && $t['rating'] < $rMin) return false;
             if (!empty($p['free_cancel']) && !$t['free_cancel']) return false;
             if (!empty($p['pickup']) && !$t['pickup']) return false;
+            if (!empty($p['private']) && empty($t['private'])) return false;
             if ($pMin !== null && $t['price'] < $pMin) return false;
             if ($pMax !== null && $t['price'] > $pMax) return false;
             if ($dur !== '') {
@@ -133,11 +142,11 @@ final class LiteApiExperiences
         $total = count($list);
         $offset = max(0, (int)($p['offset'] ?? 0));
         $limit = min(60, max(1, (int)($p['limit'] ?? 24)));
-        $prices = array_values(array_filter(array_column($all['tours'], 'price'), function ($x) { return $x > 0; }));
+        $prices = array_values(array_filter(array_column($allList, 'price'), function ($x) { return $x > 0; }));
         return self::ok([
             'tours' => array_slice($list, $offset, $limit),
             'total' => $total,
-            'all_count' => count($all['tours']),
+            'all_count' => count($allList),
             'offset' => $offset,
             'categories' => array_slice($cats, 0, 14),
             'currency' => 'INR',

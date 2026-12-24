@@ -7398,6 +7398,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             liteapiHandleAction($pdo, (string)$action, is_array($payload) ? $payload : []);
         }
 
+        // Fixed Departures, 3 kinds (no flight / with flight / choose own), hand-typed hotels: admin and super admin
+        if (strpos($action, 'fdx_') === 0) {
+            require_once __DIR__ . '/fixed_departure_v2.php';
+            wgFdxHandle($pdo, (string)$action, is_array($payload) ? $payload : []);
+        }
+
+        // Fixed Departure packages (Air IQ flight + Goa hotel in Deluxe / Premium / VIP), admin and super admin
+        if (strpos($action, 'fd_') === 0) {
+            require_once __DIR__ . '/fixed_departure.php';
+            wgFdHandle($pdo, (string)$action, is_array($payload) ? $payload : []);
+        }
+
         // Flight bookings: admin list / errors / refunds, and the Razorpay webhook (signature-checked raw body)
         if (strpos($action, 'admin_flight_') === 0 || $action === 'razorpay_webhook') {
             require_once __DIR__ . '/liteapi_actions.php';
