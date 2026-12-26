@@ -53,8 +53,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@300;400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;0,800;0,900;1,600;1,700;1,800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- ================= Brand intro (wowgoa.in) =================
          Plain HTML so it starts playing immediately, while the app bundle
-         loads underneath. Plays once per visit (per browser tab) on the home page (/, /home, /self-drive):
-         going Home or refreshing later in the same tab does not play it again.
+         loads underneath. Plays on every full page load / refresh of the home page (/, /home, /self-drive).
+         Moving around inside the site (no reload) does not play it again.
          Never shown: deep links, native app / WebViews, bots, Save-Data/2G,
          reduced-motion users, or with ?nointro in the URL.
          Assets: /public/intro/ (intro.webm, intro.mp4, intro-poster.jpg) -->
@@ -142,14 +142,7 @@
             n.webdriver || /bot|crawl|spider|slurp|lighthouse|headless|preview/i.test(ua) ||
             conn.saveData || /(^|-)2g$/.test(conn.effectiveType || '') ||
             (w.matchMedia && w.matchMedia('(prefers-reduced-motion: reduce)').matches));
-          if (!skip) {
-            var seen = false;
-            try { seen = w.sessionStorage.getItem('wg_intro_seen') === '1'; } catch (e2) { /* storage blocked */ }
-            if (force || !seen) {
-              document.documentElement.classList.add('wg-intro');
-              try { w.sessionStorage.setItem('wg_intro_seen', '1'); } catch (e3) { /* ignore */ }
-            }
-          }
+          if (!skip) document.documentElement.classList.add('wg-intro');
         } catch (e) { /* storage blocked etc. -> no intro */ }
       })();
     </script>
@@ -176,9 +169,9 @@
         box.setAttribute('role', 'presentation');
         box.innerHTML =
           '<video muted playsinline autoplay preload="auto" disablepictureinpicture disableremoteplayback' +
-          ' aria-hidden="true" tabindex="-1" poster="/intro/intro-poster.jpg?v=2">' +
-          '<source src="/intro/intro-' + q + '.webm?v=3" type="video/webm">' +
-          '<source src="/intro/intro-' + q + '.mp4?v=3" type="video/mp4">' +
+          ' aria-hidden="true" tabindex="-1" poster="/intro/intro-poster.jpg?v=5">' +
+          '<source src="/intro/intro-' + q + '.webm?v=6" type="video/webm">' +
+          '<source src="/intro/intro-' + q + '.mp4?v=6" type="video/mp4">' +
           '</video>' +
           '<button type="button">Skip <span aria-hidden="true">&rsaquo;</span></button>' +
           '<div class="wg-intro-dots" aria-hidden="true"><i></i><i></i><i></i></div>';
@@ -228,8 +221,8 @@
         video.addEventListener('playing', function () {
           if (started) return;
           started = true;
-          // Safety net: video length (6.3s) + generous slack for stutters.
-          timers.push(setTimeout(function () { exit(true); }, 9000));
+          // Safety net: video length (10s) + generous slack for stutters.
+          timers.push(setTimeout(function () { exit(true); }, 13000));
         });
         video.addEventListener('ended', function () { exit(false); });
         video.addEventListener('timeupdate', function () {
@@ -244,7 +237,7 @@
         // Very slow network: if the video hasn't started in 3.5s, move on.
         timers.push(setTimeout(function () { if (!started) exit(false); }, 3500));
         // Absolute safety net from page start.
-        timers.push(setTimeout(leave, 20000));
+        timers.push(setTimeout(leave, 24000));
 
         var pr = video.play && video.play();
         // Autoplay blocked (e.g. iOS Low Power Mode) -> don't leave a still frame on screen.

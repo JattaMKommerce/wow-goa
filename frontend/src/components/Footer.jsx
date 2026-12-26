@@ -175,13 +175,9 @@ export default function Footer({ setActiveTab, compact = false }) {
                 href="/" 
                 onClick={(e) => handleNavClick(e, 'cars')}
               >
-                <div className="rounded-circle p-2 bg-warning text-dark me-2 d-flex align-items-center justify-content-center shadow-xs" style={{ width: '38px', height: '38px' }}>
-                  <Compass size={22} />
-                </div>
-                <div>
-                  <span className="text-white fw-black fs-5 line-height-1 d-block font-heading">Wow Goa</span>
-                  <span className="text-warning text-uppercase fw-bold text-xxs" style={{ letterSpacing: '1px' }}>Goa Travel, Cabs &amp; Stays</span>
-                </div>
+                <span className="wg-brand wg-brand-lg">
+                  <img src="/wowgoa-logo-dark.png" alt="WowGoa.in – Self-Drive Holidays" className="wg-brand-logo" width="168" height="56" loading="lazy" />
+                </span>
               </a>
               <p className="small text-muted mb-3" style={{ lineHeight: '1.6', fontSize: '0.85rem' }}>
                 Wow Goa is Goa’s premier travel &amp; concierge marketplace. Connect directly with certified local hosts for airport cabs, luxury villas, rentals and tours.

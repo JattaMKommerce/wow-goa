@@ -299,16 +299,14 @@ export default function DriverPortalPage({ currentUser, onLogout, onNavigateHome
           <div className="d-flex align-items-center gap-3">
             <div className="d-flex align-items-center gap-2.5" style={{ cursor: 'pointer' }} onClick={onNavigateHome}>
               <img
-                src="/wowgoa-logo-white.png"
-                alt="wowgoa.in"
+                src="/wowgoa-logo-dark.png"
+                alt="WowGoa.in"
                 style={{
-                  height: '38px',
+                  height: '42px',
                   width: 'auto',
                   maxWidth: '165px',
-                  objectFit: 'contain',
-                  filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.3))'
+                  objectFit: 'contain'
                 }}
-                onError={(e) => { e.target.src = '/wowgoa-logo.png'; }}
               />
               <span className="badge rounded-pill bg-warning text-dark fw-bold px-2.5 py-1" style={{ fontSize: '0.68rem', letterSpacing: '0.5px' }}>
                 DRIVER PORTAL

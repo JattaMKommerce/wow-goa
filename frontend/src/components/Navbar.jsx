@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Compass, LogOut, User, ChevronDown, Wallet, Ticket, LifeBuoy, ChevronRight } from 'lucide-react';
+import { LogOut, User, ChevronDown, Wallet, Ticket, LifeBuoy, ChevronRight } from 'lucide-react';
 import { useSiteConfig } from '../context/SiteConfigContext';
 import { fetchCustomerWallet } from '../services/api';
 import './navbarAccount.css';
@@ -149,16 +149,11 @@ export default function Navbar({ activeTab, setActiveTab, currentUser: appUser, 
     <nav className={`navbar navbar-expand-xl navbar-dark premium-navbar ${isOverHero ? "over-hero" : ""} ${isScrolled ? "scrolled" : ""}${flightResults ? " wg-flight-nav" : ""}`}>
       <div className="container-fluid px-xl-5 px-lg-4 px-3" style={{ maxWidth: '1440px' }}>
         <a className="navbar-brand d-flex align-items-center notranslate" translate="no" href="/" onClick={(e) => { e.preventDefault(); setActiveTab('selfdrive'); }}>
-          <div className="me-2 text-warning d-flex align-items-center">
-            <Compass size={22} className="float-animation" />
-          </div>
-          <div>
-            <span className="text-white">WOW </span>
-            <span className="brand-accent">GOA</span>
-            <span className="brand-sub">
-              {(activeTab === 'cabs' || activeTab === 'taxi') ? 'Taxis & Chauffeur' : 'Self Drive Holidays'}
-            </span>
-          </div>
+          <span className="wg-brand">
+            {/* white-letter logo for the navy bar; the original (teal letters) for the white results-page header */}
+            <img src="/wowgoa-logo-dark.png" alt="WowGoa.in – Self-Drive Holidays" className="wg-brand-logo wg-logo-on-dark" width="138" height="46" />
+            <img src="/wowgoa-logo.png" alt="" aria-hidden="true" className="wg-brand-logo wg-logo-on-light" width="138" height="46" />
+          </span>
         </a>
         {flightResults && centerSlot}
         <button className="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">

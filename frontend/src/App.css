@@ -3531,3 +3531,17 @@
   }
 }
 
+
+/* WowGoa.in logo (image). wowgoa-logo-dark.png (white letters) on the navy bars,
+   wowgoa-logo.png (teal letters) on the white results-page header (900px and wider). */
+.wg-brand { display: inline-flex; align-items: center; line-height: 0; }
+.wg-brand-logo { height: 48px; width: auto; display: block; }
+.wg-brand-lg .wg-brand-logo { height: 58px; }
+.wg-logo-on-light { display: none !important; }
+@media (min-width: 900px) {
+  .premium-navbar.wg-flight-nav .wg-logo-on-light { display: block !important; }
+  .premium-navbar.wg-flight-nav .wg-logo-on-dark { display: none !important; }
+}
+@media (max-width: 575px) {
+  .wg-brand-logo { height: 38px; }
+}
