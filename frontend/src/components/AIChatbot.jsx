@@ -13,7 +13,6 @@ import { chatWithAI, createAiLead, updateAiLeadChat, getAIChatbotSettings } from
 import { lockScroll, unlockScroll } from '../utils/scrollLock';
 import { normalizeUrl } from '../utils/bookingImageHelper';
 import { useIntroDone } from '../utils/introGate';
-import { HANNAH_AVATAR } from './HannahLauncher';
 
 const aiMessages = [
   "Hi! I'm Luzia 👋",
@@ -24,8 +23,6 @@ const aiMessages = [
   "Scuba & Water Sports 🌊",
   "Secret Beaches & Resorts 🏖️"
 ];
-// shown 2nd in the speech pill when Hannah (video) is on the page, so visitors know video help exists
-const HANNAH_PILL_MESSAGE = "Chat or Video Call? 🎥";
 // WhatsApp Chat option in the help box (this replaced the old floating green WhatsApp button)
 const WHATSAPP_CHAT_URL = "https://wa.me/917676573476?text=" + encodeURIComponent("Hi Wow Goa Concierge, I would like to inquire about holiday services, airport cabs, and vehicle rentals.");
 
@@ -194,13 +191,11 @@ export default function AIChatbot() {
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [dragDeltaY, setDragDeltaY] = useState(0);
-  // "How would you like help?" box, opened on every page: WhatsApp Chat, Live Interact (Hannah, video)
-  // and Chat with Luzia. Live Interact is listed only when HannahLauncher is on the page (not on staff portals).
-  const [hannahAvailable, setHannahAvailable] = useState(() => typeof window !== 'undefined' && !!window.__wgHannahAvailable);
+  // "How would you like help?" box, opened on every page: WhatsApp Chat and Chat with Luzia
   const [chooserOpen, setChooserOpen] = useState(false);
   const triggerRef = useRef(null);
   const chooserRef = useRef(null);
-  const pillMessages = hannahAvailable ? [aiMessages[0], HANNAH_PILL_MESSAGE, ...aiMessages.slice(1)] : aiMessages;
+  const pillMessages = aiMessages;
   const pillCountRef = useRef(pillMessages.length);
   pillCountRef.current = pillMessages.length;
 
@@ -499,29 +494,7 @@ export default function AIChatbot() {
     };
   }, []);
 
-  // ── Live Interact (Hannah) / Chat choice box ─────────────────────────────
-  // HannahLauncher says whether Hannah is on this page
-  useEffect(() => {
-    const onAvailable = (e) => {
-      const ok = !!e.detail?.available;
-      setHannahAvailable(ok);
-    };
-    window.addEventListener('wg:hannah-available', onAvailable);
-    setHannahAvailable(!!window.__wgHannahAvailable);
-    return () => window.removeEventListener('wg:hannah-available', onAvailable);
-  }, []);
-
-  // tell HannahLauncher whether the Luzia character is on screen (if the admin switches the chatbot off,
-  // HannahLauncher shows its own "Live Interact" button instead)
-  useEffect(() => {
-    const announce = (active) => {
-      window.__wgLuziaChooser = active;
-      window.dispatchEvent(new CustomEvent('wg:luzia-chooser', { detail: { active } }));
-    };
-    announce(isChatbotEnabled);
-    return () => announce(false);
-  }, [isChatbotEnabled]);
-
+  // ── Help choice box (WhatsApp / Chat with Luzia) ─────────────────────────────
   // the box closes when the chat opens, on Escape, or on a click/tap anywhere else
   useEffect(() => { if (isOpen) setChooserOpen(false); }, [isOpen]);
   useEffect(() => {
@@ -551,16 +524,12 @@ export default function AIChatbot() {
   }, [chooserOpen]);
 
   const handleTriggerClick = () => {
-    // the help box opens on every page: WhatsApp + Luzia chat, plus Live Interact where Hannah is on the page
+    // the help box opens on every page: WhatsApp + Luzia chat
     setChooserOpen((open) => !open);
   };
   const chooseChat = () => {
     setChooserOpen(false);
     handleOpenChat();
-  };
-  const chooseLive = () => {
-    setChooserOpen(false);
-    window.dispatchEvent(new CustomEvent('wg:hannah-open'));
   };
 
   // Load available browser voices for TTS
@@ -1461,7 +1430,7 @@ export default function AIChatbot() {
     <>
             {/* ─── FLOATING 3D TARA AI CONCIERGE TRIGGER (WOW GOA) ─────────── */}
 
-      {/* "How would you like help?" box, opened by a click on the Luzia character (when Hannah is on the page) */}
+      {/* "How would you like help?" box, opened by a click on the Luzia character */}
       {chooserOpen && !isOpen && (
         <div className="luzia-chooser" ref={chooserRef} role="dialog" aria-label="How would you like help?" data-testid="luzia-chooser">
           <div className="luzia-chooser-head">
@@ -1491,15 +1460,6 @@ export default function AIChatbot() {
               <span className="luzia-choice-sub">Message our team directly on WhatsApp</span>
             </span>
           </a>
-          {hannahAvailable && (
-            <button type="button" className="luzia-choice is-live" onClick={chooseLive} data-testid="choice-live">
-              <span className="luzia-choice-face"><img src={HANNAH_AVATAR} alt="" width="68" height="68" /><span className="luzia-choice-dot" /></span>
-              <span className="luzia-choice-text">
-                <span className="luzia-choice-title"><span className="luzia-live-dot" aria-hidden="true" />Live Interact</span>
-                <span className="luzia-choice-sub">Video call with Hannah, face to face</span>
-              </span>
-            </button>
-          )}
           <button type="button" className="luzia-choice is-chat" onClick={chooseChat} data-testid="choice-chat">
             <span className="luzia-choice-face"><img src={chatbotAvatar} alt="" width="68" height="68" /><span className="luzia-choice-dot" /></span>
             <span className="luzia-choice-text">
@@ -1516,7 +1476,7 @@ export default function AIChatbot() {
         onClick={handleTriggerClick}
         role="button"
         tabIndex={0}
-        aria-label={hannahAvailable ? 'Get help: WhatsApp, video call with Hannah or chat with Luzia' : 'Get help: WhatsApp or chat with Luzia'}
+        aria-label="Get help: WhatsApp or chat with Luzia"
         aria-haspopup="dialog"
         aria-expanded={chooserOpen}
         className={`sophia-floating-trigger ai-floating-trigger ${isOpen ? 'is-hidden' : 'is-visible'}`}
@@ -2736,7 +2696,12 @@ function ChatCardImage({ src, alt, type }) {
 
 // Photo cards under a chat reply: tap a card to open its page; "See all" opens the full list page
 function ChatItemCards({ cards, more }) {
-  const open = (tab, id, type, title, url) => {
+  const open = (tab, id, type, title, url, direct = false) => {
+    // Nuitee hotels (direct): open the hotel page by its address, so it loads with the dates and the hotel
+    if (direct && url && typeof window !== 'undefined') {
+      window.location.href = url;
+      return;
+    }
     if (typeof window !== 'undefined' && window.sophiaNavigate) {
       window.sophiaNavigate(tab, String(id || ''), type || '', encodeURIComponent(title || ''), url);
     } else if (typeof window !== 'undefined') {
@@ -2755,7 +2720,7 @@ function ChatItemCards({ cards, more }) {
               role="listitem"
               key={`${c.type}-${c.id}`}
               className={`wg-chat-card text-start p-0${single ? ' single' : ''}`}
-              onClick={() => open(c.tab, c.id, c.type, c.title, c.url)}
+              onClick={() => open(c.tab, c.id, c.type, c.title, c.url, Boolean(c.direct))}
               aria-label={`${c.title}${price > 0 ? `, ${c.price_prefix ? `${c.price_prefix} ` : ''}₹${price.toLocaleString('en-IN')}${c.unit || ''}` : ''}. Open photos and details`}
             >
               <div className="wg-chat-card-img"><ChatCardImage src={c.image} alt={c.title} type={c.type} /></div>
@@ -2774,7 +2739,7 @@ function ChatItemCards({ cards, more }) {
         })}
       </div>
       {more && more.url ? (
-        <button type="button" className="wg-chat-more" onClick={() => open(more.tab, '', '', '', more.url)}>
+        <button type="button" className="wg-chat-more" onClick={() => open(more.tab, '', '', '', more.url, Boolean(more.direct))}>
           {more.label} →
         </button>
       ) : null}

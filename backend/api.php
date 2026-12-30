@@ -1424,117 +1424,9 @@ function parseCustomerDobToMonthDay($dob) {
 }
 
 function processDailyBirthdays($pdo) {
-    $todayMonthDay = date('m-d');
-    $currentYear = intval(date('Y'));
-    $sentCount = 0;
-    $skippedCount = 0;
-    $eligibleCount = 0;
-    $logs = [];
-
-    // Collect all users and bookings with a non-empty DOB
-    $allUsers = [];
-    try {
-        $stmt = $pdo->query("SELECT id, name, phone, email, date_of_birth FROM users WHERE date_of_birth IS NOT NULL AND date_of_birth != ''");
-        $allUsers = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    } catch (Exception $e) {}
-
-    $bookingUsers = [];
-    try {
-        $stmtB = $pdo->query("SELECT DISTINCT name, phone, email, date_of_birth FROM bookings WHERE date_of_birth IS NOT NULL AND date_of_birth != ''");
-        $bookingUsers = $stmtB->fetchAll(PDO::FETCH_ASSOC);
-    } catch (Exception $e) {}
-
-    $customerMap = [];
-    foreach (array_merge($allUsers, $bookingUsers) as $u) {
-        $cleanPhone = preg_replace('/\D/', '', $u['phone'] ?? '');
-        if (empty($cleanPhone)) continue;
-        if (!isset($customerMap[$cleanPhone])) {
-            $customerMap[$cleanPhone] = $u;
-        }
-    }
-
-    foreach ($customerMap as $phone => $u) {
-        $dob = trim($u['date_of_birth'] ?? '');
-        $dobMonthDay = parseCustomerDobToMonthDay($dob);
-
-        if (!$dobMonthDay) continue;
-        if ($dobMonthDay !== $todayMonthDay) continue;
-
-        $eligibleCount++;
-
-        // Customer has birthday today!
-        $tiers = calculateCustomerTiers($pdo, $phone);
-        $highestTier = $tiers['highest_tier'] ?? 'Bronze';
-        $custName = !empty(trim($u['name'] ?? '')) ? trim($u['name']) : 'Valued Guest';
-        $custId = !empty($u['id']) ? $u['id'] : ('c_' . $phone);
-        $channel = 'SMS';
-
-        // Check duplicate protection for this year & channel across both customer_id and verified phone
-        $chkLog = $pdo->prepare("SELECT id FROM birthday_message_logs WHERE (customer_id = ? OR phone = ?) AND birthday_year = ? AND channel = ?");
-        $chkLog->execute([$custId, $phone, $currentYear, $channel]);
-        if ($chkLog->fetch()) {
-            $skippedCount++;
-            continue;
-        }
-
-        // Tier-specific birthday message
-        if ($highestTier === 'Platinum') {
-            $msg = "🎉 Happy Birthday, $custName! 🎂💎\n\nWishing you an incredible year ahead from WOW GOA! ❤️\n\nAs our Platinum Member, you have an exclusive VIP birthday offer waiting for you. 🌴✨\n\nEnjoy your special day!";
-        } elseif ($highestTier === 'Gold') {
-            $msg = "🎉 Happy Birthday, $custName! 🎂\n\nWOW GOA wishes you an amazing year ahead! ❤️\n\nAs our Gold Member, enjoy your special birthday offer on your next booking. 🌴✨\n\nThank you for being a valued WOW GOA customer!";
-        } elseif ($highestTier === 'Silver') {
-            $msg = "🎉 Happy Birthday, $custName! 🎂\n\nWarm wishes from WOW GOA! ❤️\n\nEnjoy a special birthday offer on your next booking.\n\nThank you for choosing WOW GOA! 🌴";
-        } else {
-            $msg = "🎉 Happy Birthday, $custName!\n\nWishing you a wonderful birthday from WOW GOA! 🎂\n\nHave an amazing year ahead. 🌴";
-        }
-
-        $logId = 'bday_' . uniqid();
-        $status = 'Sent';
-
-        try {
-            $insLog = $pdo->prepare("INSERT INTO birthday_message_logs (id, customer_id, customer_name, phone, email, birthday_year, birthday_date, highest_tier, message_text, channel, status, sent_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-            $insLog->execute([
-                $logId, $custId, $custName, $phone, $u['email'] ?? '',
-                $currentYear, date('Y-m-d'), $highestTier, $msg, $channel, $status,
-                date('Y-m-d H:i:s'), date('Y-m-d H:i:s')
-            ]);
-            $sentCount++;
-            $logs[] = [
-                'id' => $logId,
-                'customer_name' => $custName,
-                'phone' => $phone,
-                'highest_tier' => $highestTier,
-                'status' => $status
-            ];
-        } catch (Exception $e) {}
-    }
-
-    // If birthday messages were sent, create an Admin In-App Notification
-    if ($sentCount > 0) {
-        try {
-            $notifId = 'notif_bday_' . uniqid();
-            $notifTitle = "🎂 Birthday Automation Executed";
-            $notifMsg = "Automated birthday greetings successfully dispatched to $sentCount customer(s).";
-            $stmtN = $pdo->prepare("INSERT INTO notifications (id, recipient_id, recipient_role, title, message, type, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)");
-            $stmtN->execute([$notifId, 'admin', 'admin', $notifTitle, $notifMsg, 'birthday', date('Y-m-d H:i:s')]);
-        } catch (Exception $ne) {}
-    }
-
-    $message = ($sentCount > 0)
-        ? "Daily Birthday Job Executed: $sentCount birthday message(s) sent successfully, $skippedCount duplicate(s) skipped."
-        : (($eligibleCount > 0 && $skippedCount > 0)
-            ? "All $skippedCount eligible customer birthday greeting(s) for today have already been sent."
-            : "No customer birthdays match today's date (" . date('d/m/Y') . ").");
-
-    return [
-        'success' => true,
-        'date' => date('Y-m-d'),
-        'eligible_count' => $eligibleCount,
-        'sent_count' => $sentCount,
-        'skipped_duplicate_count' => $skippedCount,
-        'message' => $message,
-        'logs' => $logs
-    ];
+    // Birthday emails are really sent now (birthday_core.php); before 30 Dec they were only logged as "Sent".
+    require_once __DIR__ . '/birthday_core.php';
+    return wgBdayRun($pdo);
 }
 
 
@@ -1573,6 +1465,8 @@ function getCustomerWalletSummary($pdo, $phone, $customerId = '') {
             'total_expired' => 0.00,
             'active_credits_count' => 0,
             'nearest_expiring' => null,
+            'normal_balance' => 0.00,
+            'member_credit' => ['available' => 0.00, 'per_booking_cap' => 0.00, 'expires_at' => null],
             'server_time' => date('c'),
             'transactions' => []
         ];
@@ -1580,8 +1474,9 @@ function getCustomerWalletSummary($pdo, $phone, $customerId = '') {
 
     $allTx = [];
     try {
-        $stmt = $pdo->prepare("SELECT * FROM customer_wallet_transactions WHERE (customer_phone LIKE ? OR customer_phone LIKE ? OR customer_id = ?) ORDER BY created_at DESC");
-        $stmt->execute(["%$last10", "%$cleanPhone", $custId]);
+        [$whoSql, $whoArgs] = wgWalletWho($phone, $customerId); // never matches everyone when the phone is empty
+        $stmt = $pdo->prepare("SELECT * FROM customer_wallet_transactions WHERE $whoSql ORDER BY created_at DESC");
+        $stmt->execute($whoArgs);
         $allTx = $stmt->fetchAll(PDO::FETCH_ASSOC);
     } catch (Exception $e) {}
 
@@ -1599,7 +1494,7 @@ function getCustomerWalletSummary($pdo, $phone, $customerId = '') {
         $rem = floatval($tx['remaining_amount'] ?? 0);
         $expTime = !empty($tx['expires_at']) ? strtotime($tx['expires_at']) : 0;
 
-        if (($type === 'CASHBACK_CREDIT' || $type === 'WALLET_REFUND') && $st !== 'REVERSED') {
+        if (($type === 'CASHBACK_CREDIT' || $type === 'WALLET_REFUND' || $type === 'MEMBER_CREDIT') && $st !== 'REVERSED') {
             $totalEarned += $amt;
             if (($st === 'AVAILABLE' || $st === 'PARTIALLY_USED') && $rem > 0 && $expTime > $nowTime) {
                 $availableBalance += $rem;
@@ -1628,6 +1523,7 @@ function getCustomerWalletSummary($pdo, $phone, $customerId = '') {
         return strtotime($a['expires_at']) - strtotime($b['expires_at']);
     });
 
+    $split = wgWalletSplit($pdo, $phone, $customerId);
     $nearestExpiring = null;
     if (!empty($activeCredits)) {
         $first = $activeCredits[0];
@@ -1649,6 +1545,9 @@ function getCustomerWalletSummary($pdo, $phone, $customerId = '') {
         'total_expired' => round($totalExpired, 2),
         'active_credits_count' => count($activeCredits),
         'nearest_expiring' => $nearestExpiring,
+        // normal cashback (max 10% of a booking) and member credit (max per_booking_cap a booking), see wgWalletMaxUse
+        'normal_balance' => $split['normal'],
+        'member_credit' => ['available' => $split['member'], 'per_booking_cap' => $split['member_cap'], 'expires_at' => $split['member_expires_at']],
         'server_time' => date('c'),
         'transactions' => $allTx
     ];
@@ -1735,72 +1634,117 @@ function creditBookingCashback($pdo, $bookingId) {
     ];
 }
 
-function deductCustomerWallet($pdo, $phone, $customerId, $amountToUse, $bookingId) {
-    $amountToUse = round(floatval($amountToUse), 2);
-    if ($amountToUse <= 0) return true;
+/*
+ * Member credit (WOW GOA Membership): a paid membership puts MEMBER_CREDIT rows in this same ledger
+ * (50% of the plan price by default, valid until the membership ends, with a per-booking cap in per_use_cap).
+ * One booking may use: normal cashback up to 10% of the booking + member credit up to its per-booking cap.
+ */
+function wgWalletEnsureMemberCols($pdo) {
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    foreach (['per_use_cap' => 'DECIMAL(10,2) DEFAULT NULL', 'member_part' => 'DECIMAL(10,2) DEFAULT 0'] as $col => $type) {
+        try { $pdo->query("SELECT $col FROM customer_wallet_transactions LIMIT 0"); }
+        catch (Throwable $e) { try { $pdo->exec("ALTER TABLE customer_wallet_transactions ADD COLUMN $col $type"); } catch (Throwable $e2) {} }
+    }
+}
 
+/** WHERE part matching one customer's wallet rows (never matches everyone when phone or id is empty). */
+function wgWalletWho($phone, $customerId) {
     $cleanPhone = preg_replace('/\D/', '', $phone ?? '');
     $last10 = strlen($cleanPhone) >= 10 ? substr($cleanPhone, -10) : $cleanPhone;
-    $custId = !empty($customerId) ? $customerId : ('c_' . $last10);
+    $custId = !empty($customerId) ? $customerId : ($last10 !== '' ? 'c_' . $last10 : '');
+    $parts = []; $args = [];
+    if ($last10 !== '') { $parts[] = 'customer_phone LIKE ?'; $args[] = '%' . $last10; }
+    if ($custId !== '') { $parts[] = 'customer_id = ?'; $args[] = $custId; }
+    return [$parts ? '(' . implode(' OR ', $parts) . ')' : '1 = 0', $args, $cleanPhone ?: $last10, $custId];
+}
 
-    // Auto-expire
+/** Money a customer has right now: normal cashback, and member credit with its per-booking cap. */
+function wgWalletSplit($pdo, $phone, $customerId = '') {
+    wgWalletEnsureMemberCols($pdo);
     processExpiredCashback($pdo);
-
-    // Fetch active credits sorted by EARLIEST EXPIRY FIRST (FIFO consumption)
-    $stmt = $pdo->prepare("SELECT * FROM customer_wallet_transactions WHERE (customer_phone LIKE ? OR customer_phone LIKE ? OR customer_id = ?) AND status IN ('AVAILABLE', 'PARTIALLY_USED') AND remaining_amount > 0 AND expires_at > ? ORDER BY expires_at ASC");
-    $nowStr = date('Y-m-d H:i:s');
-    $stmt->execute(["%$last10", "%$cleanPhone", $custId, $nowStr]);
-    $credits = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-    $totalAvailable = 0.00;
-    foreach ($credits as $c) {
-        $totalAvailable += floatval($c['remaining_amount']);
-    }
-
-    if ($totalAvailable < $amountToUse) {
-        throw new Exception("Insufficient active wallet cashback balance. Available: ₹" . round($totalAvailable, 2));
-    }
-
-    $remainingToDeduct = $amountToUse;
-
-    foreach ($credits as $c) {
-        if ($remainingToDeduct <= 0) break;
-
-        $cRem = floatval($c['remaining_amount']);
-        $cUsed = floatval($c['used_amount']);
-
-        if ($cRem <= $remainingToDeduct) {
-            $deductFromThis = $cRem;
-            $newUsed = $cUsed + $deductFromThis;
-            $upd = $pdo->prepare("UPDATE customer_wallet_transactions SET used_amount = ?, remaining_amount = 0.00, status = 'USED', updated_at = ? WHERE id = ?");
-            $upd->execute([$newUsed, $nowStr, $c['id']]);
-            $remainingToDeduct -= $deductFromThis;
-        } else {
-            $deductFromThis = $remainingToDeduct;
-            $newUsed = $cUsed + $deductFromThis;
-            $newRem = $cRem - $deductFromThis;
-            $upd = $pdo->prepare("UPDATE customer_wallet_transactions SET used_amount = ?, remaining_amount = ?, status = 'PARTIALLY_USED', updated_at = ? WHERE id = ?");
-            $upd->execute([$newUsed, $newRem, $nowStr, $c['id']]);
-            $remainingToDeduct = 0;
+    [$where, $args] = wgWalletWho($phone, $customerId);
+    $out = ['normal' => 0.0, 'member' => 0.0, 'member_cap' => 0.0, 'member_expires_at' => null];
+    try {
+        $st = $pdo->prepare("SELECT transaction_type, remaining_amount, per_use_cap, expires_at FROM customer_wallet_transactions
+            WHERE $where AND transaction_type IN ('CASHBACK_CREDIT', 'WALLET_REFUND', 'MEMBER_CREDIT')
+              AND status IN ('AVAILABLE', 'PARTIALLY_USED') AND remaining_amount > 0 AND expires_at > ?");
+        $st->execute(array_merge($args, [date('Y-m-d H:i:s')]));
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            if ($r['transaction_type'] === 'MEMBER_CREDIT') {
+                $out['member'] += (float)$r['remaining_amount'];
+                $out['member_cap'] = max($out['member_cap'], (float)$r['per_use_cap']);
+                if ($out['member_expires_at'] === null || $r['expires_at'] < $out['member_expires_at']) $out['member_expires_at'] = $r['expires_at'];
+            } else {
+                $out['normal'] += (float)$r['remaining_amount'];
+            }
         }
+    } catch (Throwable $e) {}
+    $out['normal'] = round($out['normal'], 2);
+    $out['member'] = round($out['member'], 2);
+    return $out;
+}
+
+/** Most wallet money one booking of $total may use, and how it splits. */
+function wgWalletMaxUse($pdo, $phone, $customerId, $total) {
+    $s = wgWalletSplit($pdo, $phone, $customerId);
+    $total = max(0, round((float)$total, 2));
+    $normal = round(min($s['normal'], round($total * 0.10, 2)), 2);
+    $member = round(min($s['member'], $s['member_cap'], max(0, $total - $normal)), 2);
+    return ['normal' => $normal, 'member' => $member, 'max' => round($normal + $member, 2)];
+}
+
+function deductCustomerWallet($pdo, $phone, $customerId, $amountToUse, $bookingId, $bookingTotal = null) {
+    $amountToUse = round(floatval($amountToUse), 2);
+    if ($amountToUse <= 0) return true;
+    wgWalletEnsureMemberCols($pdo);
+    processExpiredCashback($pdo);
+    [$where, $args, $cleanPhone, $custId] = wgWalletWho($phone, $customerId);
+
+    // How much comes from normal cashback and how much from member credit
+    if ($bookingTotal !== null) {
+        $lim = wgWalletMaxUse($pdo, $phone, $customerId, $bookingTotal);
+        if ($amountToUse > $lim['max'] + 0.01) {
+            throw new Exception("Wallet can pay at most ₹" . $lim['max'] . " of this booking.");
+        }
+        $normalUse = round(min($amountToUse, $lim['normal']), 2);
+        $memberUse = round(min($amountToUse - $normalUse, $lim['member']), 2);
+    } else {
+        $normalUse = $amountToUse; // old callers: normal cashback only
+        $memberUse = 0.0;
     }
 
-    // Log CASHBACK_USED transaction
+    $nowStr = date('Y-m-d H:i:s');
+    $take = function (array $types, float $need) use ($pdo, $where, $args, $nowStr) {
+        if ($need <= 0) return;
+        $in = implode(',', array_fill(0, count($types), '?'));
+        $stmt = $pdo->prepare("SELECT * FROM customer_wallet_transactions WHERE $where AND transaction_type IN ($in) AND status IN ('AVAILABLE', 'PARTIALLY_USED') AND remaining_amount > 0 AND expires_at > ? ORDER BY expires_at ASC");
+        $stmt->execute(array_merge($args, $types, [$nowStr]));
+        $credits = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $have = 0.0;
+        foreach ($credits as $c) $have += floatval($c['remaining_amount']);
+        if ($have + 0.001 < $need) {
+            throw new Exception("Insufficient active wallet cashback balance. Available: ₹" . round($have, 2));
+        }
+        foreach ($credits as $c) { // earliest expiry first
+            if ($need <= 0) break;
+            $cRem = floatval($c['remaining_amount']);
+            $use = min($cRem, $need);
+            $newRem = round($cRem - $use, 2);
+            $pdo->prepare("UPDATE customer_wallet_transactions SET used_amount = ?, remaining_amount = ?, status = ?, updated_at = ? WHERE id = ?")
+                ->execute([round(floatval($c['used_amount']) + $use, 2), $newRem, $newRem <= 0 ? 'USED' : 'PARTIALLY_USED', $nowStr, $c['id']]);
+            $need = round($need - $use, 2);
+        }
+    };
+    $take(['CASHBACK_CREDIT', 'WALLET_REFUND'], $normalUse);
+    $take(['MEMBER_CREDIT'], $memberUse);
+
+    // Log CASHBACK_USED transaction (member_part = the member credit inside it, so a refund can give it back)
     $usedTxId = 'cwt_' . uniqid();
-    $insUsed = $pdo->prepare("INSERT INTO customer_wallet_transactions (id, customer_id, customer_phone, booking_id, transaction_type, amount, used_amount, remaining_amount, earned_at, expires_at, status, description, created_at, updated_at) VALUES (?, ?, ?, ?, 'CASHBACK_USED', ?, ?, 0.00, ?, ?, 'USED', ?, ?, ?)");
-    $insUsed->execute([
-        $usedTxId,
-        $custId,
-        $cleanPhone ?: $last10,
-        $bookingId,
-        $amountToUse,
-        $amountToUse,
-        $nowStr,
-        $nowStr,
-        "Wallet cashback applied on booking #$bookingId",
-        $nowStr,
-        $nowStr
-    ]);
+    $desc = "Wallet cashback applied on booking #$bookingId" . ($memberUse > 0 ? " (₹$memberUse Member credit)" : '');
+    $insUsed = $pdo->prepare("INSERT INTO customer_wallet_transactions (id, customer_id, customer_phone, booking_id, transaction_type, amount, used_amount, remaining_amount, earned_at, expires_at, status, description, created_at, updated_at, member_part) VALUES (?, ?, ?, ?, 'CASHBACK_USED', ?, ?, 0.00, ?, ?, 'USED', ?, ?, ?, ?)");
+    $insUsed->execute([$usedTxId, $custId, $cleanPhone, $bookingId, $amountToUse, $amountToUse, $nowStr, $nowStr, $desc, $nowStr, $nowStr, $memberUse]);
 
     return true;
 }
@@ -7398,6 +7342,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             liteapiHandleAction($pdo, (string)$action, is_array($payload) ? $payload : []);
         }
 
+        // WOW GOA Membership (plans, verified Razorpay payment, admin) and the members' Community
+        if (strpos($action, 'member_') === 0 || strpos($action, 'community_') === 0) {
+            require_once __DIR__ . '/membership.php';
+            if (strpos($action, 'member_') === 0) wgMemberHandle($pdo, (string)$action, is_array($payload) ? $payload : []);
+            wgCommunityHandle($pdo, (string)$action, is_array($payload) ? $payload : []);
+        }
+
+        // Jenny (video assistant): answer library, clips, new-question queue, Kaggle upload tokens
+        if (strpos($action, 'jenny_') === 0) {
+            require_once __DIR__ . '/jenny.php';
+            wgJennyHandle($pdo, (string)$action, is_array($payload) ? $payload : []);
+        }
+
         // Fixed Departures, 3 kinds (no flight / with flight / choose own), hand-typed hotels: admin and super admin
         if (strpos($action, 'fdx_') === 0) {
             require_once __DIR__ . '/fixed_departure_v2.php';
@@ -12849,41 +12806,30 @@ HTML;
             $cronResult = processDailyBirthdays($pdo);
             echo json_encode($cronResult);
             exit;} elseif ($action === 'send_birthday_wish') {
+            // EMAIL: really sends the birthday email now. WHATSAPP: returns a wa.me link (staff press send in WhatsApp).
+            require_once __DIR__ . '/birthday_core.php';
             $phone = preg_replace('/\D/', '', $payload['phone'] ?? ($payload['mobile'] ?? ''));
-            $custName = trim($payload['name'] ?? ($payload['customer_name'] ?? 'Valued Customer'));
-            $custId = $payload['customer_id'] ?? ('c_' . $phone);
-            $tier = $payload['tier'] ?? ($payload['highest_tier'] ?? 'Bronze');
-            $channel = $payload['channel'] ?? 'SMS';
-            $currentYear = intval(date('Y'));
-
-            if ($tier === 'Platinum') {
-                $msg = "🎉 Happy Birthday, $custName! 🎂💎\n\nWishing you an incredible year ahead from WOW GOA! ❤️\n\nAs our Platinum Member, you have an exclusive VIP birthday offer waiting for you. 🌴✨\n\nEnjoy your special day!";
-            } elseif ($tier === 'Gold') {
-                $msg = "🎉 Happy Birthday, $custName! 🎂\n\nWOW GOA wishes you an amazing year ahead! ❤️\n\nAs our Gold Member, enjoy your special birthday offer on your next booking. 🌴✨\n\nThank you for being a valued WOW GOA customer!";
-            } elseif ($tier === 'Silver') {
-                $msg = "🎉 Happy Birthday, $custName! 🎂\n\nWarm wishes from WOW GOA! ❤️\n\nEnjoy a special birthday offer on your next booking.\n\nThank you for choosing WOW GOA! 🌴";
+            $cust = [
+                'customer_id' => (string)($payload['customer_id'] ?? ('c_' . $phone)),
+                'name' => trim((string)($payload['name'] ?? ($payload['customer_name'] ?? ''))) ?: 'Valued Customer',
+                'phone' => $phone,
+                'email' => (string)($payload['email'] ?? ''),
+                'tier' => (string)($payload['tier'] ?? ($payload['highest_tier'] ?? 'Bronze')),
+            ];
+            $channel = strtoupper((string)($payload['channel'] ?? 'EMAIL'));
+            if ($channel === 'WHATSAPP') {
+                if (strlen($phone) < 8) { echo json_encode(["success" => false, "error" => "No phone number for this customer."]); exit; }
+                $msg = wgBdayMessage(in_array($cust['tier'], ['Silver', 'Gold', 'Platinum'], true) ? $cust['tier'] : 'Bronze', $cust['name']);
+                wgBdayLog($pdo, $cust, 'WHATSAPP', 'WhatsApp opened', $msg);
+                echo json_encode(["success" => true, "wa_link" => wgBdayWhatsAppLink($phone, $msg), "message" => "WhatsApp opened for " . $cust['name'] . ". Press send in WhatsApp."]);
+                exit;
+            }
+            $r = wgBdaySendEmail($pdo, $cust);
+            if ($r['status'] === 'Sent') {
+                echo json_encode(["success" => true, "message" => "Birthday email sent to " . $cust['name'] . "."]);
             } else {
-                $msg = "🎉 Happy Birthday, $custName!\n\nWishing you a wonderful birthday from WOW GOA! 🎂\n\nHave an amazing year ahead. 🌴";
+                echo json_encode(["success" => false, "status" => $r['status'], "error" => $r['error'] . ($r['status'] === 'No email' ? ' Use the WhatsApp button instead.' : '')]);
             }
-
-            $logId = 'bday_' . uniqid();
-            $status = 'Sent';
-
-            // Part 1.2: portable upsert on (customer_id, birthday_year, channel) (was MySQL-only ON DUPLICATE KEY + REPLACE fallback)
-            try {
-                $ins = $pdo->prepare(sqlUpsert($pdo, 'birthday_message_logs',
-                    ['id', 'customer_id', 'customer_name', 'phone', 'email', 'birthday_year', 'birthday_date', 'highest_tier', 'message_text', 'channel', 'status', 'sent_at', 'created_at'],
-                    ['customer_id', 'birthday_year', 'channel'], ['status', 'sent_at', 'message_text']));
-                $ins->execute([
-                    $logId, $custId, $custName, $phone, $payload['email'] ?? '',
-                    $currentYear, date('Y-m-d'), $tier, $msg, $channel, $status,
-                    date('Y-m-d H:i:s'), date('Y-m-d H:i:s')
-                ]);
-            } catch (Exception $e) {
-                error_log('send_birthday_wish log: ' . $e->getMessage());
-            }
-
-            echo json_encode(["success" => true, "message" => "Birthday wish sent successfully to " . $custName, "log_id" => $logId]);
             exit;} elseif ($action === 'save_birthday_offer') {
             $tier = $payload['tier'] ?? '';
             $title = $payload['title'] ?? ($tier . ' Birthday Perk');
@@ -15898,6 +15844,166 @@ HTML;
                 $reply = "What are your dates?\n\nPlease send your start and end date.\nExample: {$wgSampleRange}";
             }
 
+            // ── Hotels: answer from the Nuitee Goa hotel list (the same hotels the Hotels page sells) ──
+            // WOW GOA's own hotels table is small or empty, so without this Luzia said "no hotels" for places like Baga.
+            if (!$reply && empty($activeItem)
+                && preg_match('/\b(hotels?|resorts?|stays?|rooms?|villas?|homestays?|home\s*stays?|accommodations?|lodges?|hostels?|guest\s*houses?|places?\s+to\s+stay)\b|होटल|रिसॉर्ट|रूम/iu', $latestUserMsg)
+                // "I'll stay 3 days, need a car": a car / bike / tour question that only says "stay" is not about hotels
+                && !(preg_match('/\b(cars?|bikes?|scooters?|taxi|cabs?|activit(?:y|ies)|tours?|flights?)\b/iu', $latestUserMsg)
+                     && !preg_match('/\b(hotels?|resorts?|villas?|homestays?|rooms?|accommodations?|hostels?)\b|होटल|रिसॉर्ट/iu', $latestUserMsg))
+                && is_file(__DIR__ . '/LiteApiService.php')) {
+                try {
+                    require_once __DIR__ . '/LiteApiService.php';
+                    $wgList = LiteApiService::isConfigured() ? LiteApiService::goaHotels() : ['success' => false];
+                    $wgAll = !empty($wgList['success']) ? (array)$wgList['hotels'] : [];
+                    if ($wgAll) {
+                        $wgMsgL = mb_strtolower($latestUserMsg);
+                        // 1. Place: any Goa area name from the list, plus North / South Goa
+                        $wgPlace = '';
+                        $wgAreas = [];
+                        foreach ($wgAll as $wgH) { $a = trim((string)($wgH['area'] ?? '')); if ($a !== '' && strcasecmp($a, 'Goa') !== 0) $wgAreas[mb_strtolower($a)] = $a; }
+                        uksort($wgAreas, function ($x, $y) { return mb_strlen($y) <=> mb_strlen($x); }); // "dona paula" before "paula"
+                        foreach ($wgAreas as $al => $a) { if (preg_match('/\b' . preg_quote($al, '/') . '\b/u', $wgMsgL)) { $wgPlace = $a; break; } }
+                        $wgDistrict = '';
+                        if (!$wgPlace && preg_match('/\bnorth\s+goa\b/u', $wgMsgL)) $wgDistrict = 'north';
+                        if (!$wgPlace && preg_match('/\bsouth\s+goa\b/u', $wgMsgL)) $wgDistrict = 'south';
+                        // 2. Stars, budget and amenities
+                        $wgStars = preg_match('/\b([1-5])\s*[- ]?\s*(?:star|★)/u', $wgMsgL, $wgSm) ? (int)$wgSm[1] : 0;
+                        if (!$wgStars && preg_match('/\b(luxury|luxurious|premium|five\s*star)\b/u', $wgMsgL)) $wgStars = 5;
+                        $wgWantAmen = [];
+                        foreach (['pool' => '/\b(pool|swimming)\b/u', 'pets' => '/\b(pets?|dogs?|pet[- ]friendly)\b/u', 'spa' => '/\bspa\b/u',
+                                  'beach' => '/\b(beach\s*front|beachfront|on\s+the\s+beach|sea\s*view|beach\s*side)\b/u', 'family' => '/\b(family|families|kids?|children)\b/u'] as $wgK => $wgRx) {
+                            if (preg_match($wgRx, $wgMsgL)) $wgWantAmen[] = $wgK;
+                        }
+                        $wgPick = array_values(array_filter($wgAll, function ($h) use ($wgPlace, $wgDistrict, $wgStars) {
+                            if ($wgPlace !== '') {
+                                $hay = mb_strtolower(($h['area'] ?? '') . ' | ' . ($h['address'] ?? '') . ' | ' . ($h['name'] ?? ''));
+                                if (mb_strpos($hay, mb_strtolower($wgPlace)) === false) return false;
+                            }
+                            if ($wgDistrict !== '' && stripos((string)($h['district'] ?? ''), $wgDistrict) === false) return false;
+                            if ($wgStars && (int)($h['stars'] ?? 0) !== $wgStars) return false;
+                            return true;
+                        }));
+                        // Amenities are a preference: keep them only if some hotels have them
+                        if ($wgWantAmen) {
+                            $wgWithAmen = array_values(array_filter($wgPick, function ($h) use ($wgWantAmen) {
+                                return !array_diff($wgWantAmen, (array)($h['amenities'] ?? []));
+                            }));
+                            if ($wgWithAmen) $wgPick = $wgWithAmen; else $wgWantAmen = [];
+                        }
+                        // Best first: guest rating weighted by number of reviews, then stars
+                        $wgScore = function ($h) {
+                            $r = (float)($h['rating'] ?? 0); $n = (int)($h['review_count'] ?? 0);
+                            return $r * min(1, log10($n + 1) / 2.5) + (int)($h['stars'] ?? 0) * 0.15 + (!empty($h['photo']) ? 0.2 : 0);
+                        };
+                        usort($wgPick, function ($a, $b) use ($wgScore) { return $wgScore($b) <=> $wgScore($a); });
+
+                        $wgWhere = $wgPlace !== '' ? $wgPlace : ($wgDistrict === 'north' ? 'North Goa' : ($wgDistrict === 'south' ? 'South Goa' : 'Goa'));
+                        $wgExtra = trim(($wgStars ? $wgStars . '-star ' : '') . ($wgWantAmen ? 'with ' . implode(', ', $wgWantAmen) . ' ' : ''));
+                        // Hotel pages need dates: in 7 days, 2 nights (the customer changes them on the page)
+                        $wgIn = date('Y-m-d', strtotime($wgToday . ' +7 days'));
+                        $wgOut = date('Y-m-d', strtotime($wgToday . ' +9 days'));
+                        $wgQs = function ($stay = '') use ($wgIn, $wgOut, $wgPlace) {
+                            $q = ['in' => $wgIn, 'out' => $wgOut, 'ad' => 2];
+                            if ($wgPlace !== '') $q['area'] = $wgPlace;
+                            if ($stay !== '' && preg_match('/^[A-Za-z0-9_-]{2,40}$/', $stay)) $q['stay'] = $stay;
+                            return '/hotels?' . http_build_query($q);
+                        };
+                        // WOW GOA's own hotels (hotels table) that match go first, with their own page and price
+                        $wgOwnH = array_values(array_filter($dbHotels, function ($h) use ($wgPlace, $wgDistrict, $wgStars) {
+                            $hay = mb_strtolower(($h['name'] ?? '') . ' | ' . ($h['location'] ?? '') . ' | ' . ($h['address'] ?? '') . ' | ' . ($h['city'] ?? ''));
+                            if ($wgPlace !== '' && mb_strpos($hay, mb_strtolower($wgPlace)) === false) return false;
+                            if ($wgDistrict !== '' && mb_strpos($hay, $wgDistrict) === false) return false;
+                            if ($wgStars && (int)($h['stars'] ?? 0) !== $wgStars) return false;
+                            return true;
+                        }));
+                        if ($wgPick || $wgOwnH) {
+                            $cards = $wgCardsFor(array_slice($wgOwnH, 0, 3), 'hotel');
+                            foreach (array_slice($wgPick, 0, 8 - count($cards)) as $h) {
+                                $st = (int)($h['stars'] ?? 0);
+                                $rt = isset($h['rating']) && $h['rating'] !== null ? round((float)$h['rating'], 1) : 0;
+                                $cards[] = [
+                                    'type' => 'hotel', 'id' => (string)$h['id'], 'title' => $wgClean($h['name'] ?? 'Hotel', 70),
+                                    'subtitle' => implode(' · ', array_filter([$st ? $st . '★' : '', $wgClean($h['area'] ?? '', 30), $rt ? '⭐ ' . $rt . ((int)($h['review_count'] ?? 0) ? ' (' . (int)$h['review_count'] . ')' : '') : ''])),
+                                    'image' => (string)($h['photo'] ?? ''), 'price' => 0, 'price_prefix' => '', 'unit' => '',
+                                    'url' => $wgQs((string)$h['id']), 'tab' => 'hotels', 'direct' => true,
+                                ];
+                            }
+                            $cardsMore = ['label' => 'See all ' . (count($wgPick) + count($wgOwnH)) . ' ' . ($wgExtra !== '' ? $wgExtra : '') . 'stays in ' . $wgWhere, 'url' => $wgQs(), 'tab' => 'hotels', 'direct' => true];
+                            $reply = "🏨 Here are the top-rated " . ($wgExtra !== '' ? "**{$wgExtra}** " : '') . "stays in **{$wgWhere}** — "
+                                . (count($wgPick) + count($wgOwnH)) . " found.\n\nTap a hotel to see photos, rooms and **live prices**. Change the dates and guests on the hotel page.";
+                            $chips = array_values(array_filter([
+                                $wgStars ? '' : "5-star hotels in {$wgWhere}",
+                                in_array('pool', $wgWantAmen, true) ? '' : "Hotels with pool in {$wgWhere}",
+                                $wgPlace !== '' ? 'Hotels in North Goa' : 'Hotels in Baga',
+                                'Hotels in South Goa',
+                            ]));
+                        } else {
+                            $reply = "I couldn't find " . ($wgExtra !== '' ? "**{$wgExtra}** " : '') . "stays in **{$wgWhere}** right now 🙏\n\n"
+                                . "👉 **[See all hotels in Goa →](" . $wgQs() . ")**";
+                        }
+                    }
+                } catch (\Throwable $wgHe) {
+                    error_log('[Luzia chat] hotel search failed: ' . $wgHe->getMessage());
+                }
+            }
+
+            // ── Tours & activities: WOW GOA's own activities first, then the tours the Activities page sells (Viator / Nuitee) ──
+            if (!$reply && empty($activeItem)
+                && preg_match('/\b(activit(?:y|ies)|tours?|things\s+to\s+do|sightseeing|excursions?|experiences?|water\s*sports?|scuba|diving|snorkel\w*|parasail\w*|jet\s*ski|cruises?|boat\w*|dolphins?|dudhsagar|spice\s+(?:farm|plantation)|kayak\w*|trek\w*|waterfalls?|islands?|casino|night\s*life|party|parties|heritage|old\s+goa|forts?|churches|sunset|bungee|zip\s*line|yoga|cooking|wildlife|crocodile|bird\w*|banana\s+ride)\b/iu', $latestUserMsg)
+                && !preg_match('/\b(guides?|packages?|hotels?|resorts?|cars?|bikes?|scooters?|taxi|cabs?)\b/iu', $latestUserMsg)) {
+                try {
+                    $wgMsgL = mb_strtolower($latestUserMsg);
+                    // The thing they want: the first activity word found (searched on the tour list)
+                    $wgWant = '';
+                    foreach (['dudhsagar', 'scuba', 'snorkel', 'parasail', 'jet ski', 'water sport', 'dolphin', 'cruise', 'kayak', 'spice', 'trek', 'waterfall', 'island', 'casino',
+                              'old goa', 'heritage', 'fort', 'church', 'sunset', 'bungee', 'zipline', 'yoga', 'cooking', 'wildlife', 'crocodile', 'bird', 'banana', 'boat', 'party', 'night'] as $wgW) {
+                        if (mb_strpos($wgMsgL, $wgW) !== false) { $wgWant = $wgW; break; }
+                    }
+                    // 1. WOW GOA's own activities that match
+                    $wgOwn = array_values(array_filter($dbAddons, function ($a) use ($wgWant) {
+                        if ($wgWant === '') return true;
+                        return mb_strpos(mb_strtolower(($a['title'] ?? $a['name'] ?? '') . ' ' . ($a['description'] ?? '') . ' ' . ($a['category'] ?? '')), $wgWant) !== false;
+                    }));
+                    $cards = $wgCardsFor(array_slice($wgOwn, 0, 4), 'activity');
+                    // 2. The tour list (same provider rule as the Activities page)
+                    $wgTours = []; $wgTotal = 0;
+                    if (is_file(__DIR__ . '/liteapi_actions.php')) {
+                        require_once __DIR__ . '/liteapi_actions.php';
+                        require_once __DIR__ . '/LiteApiExperiences.php';
+                        require_once __DIR__ . '/ViatorExperiences.php';
+                        $wgProv = strtolower(trim((string)($_ENV['EXPERIENCES_PROVIDER'] ?? getenv('EXPERIENCES_PROVIDER') ?: '')));
+                        $wgTp = ['limit' => 8];
+                        if ($wgWant !== '') $wgTp['q'] = $wgWant;
+                        if ($wgProv !== 'nuitee' && ViatorExperiences::configured()) {
+                            $wgTr = ViatorExperiences::tours($wgTp);
+                        } else {
+                            $wgSell = function (float $amount, string $currency) use ($pdo) { return liteapiSell($pdo, 'activity', hotelbedsToInr($amount, $currency)); };
+                            $wgTr = LiteApiExperiences::tours($wgTp, $wgSell);
+                        }
+                        if (!empty($wgTr['success'])) { $wgTours = (array)($wgTr['tours'] ?? []); $wgTotal = (int)($wgTr['total'] ?? count($wgTours)); }
+                    }
+                    foreach (array_slice($wgTours, 0, 8 - count($cards)) as $t) {
+                        $rt = round((float)($t['rating'] ?? 0), 1);
+                        $cards[] = [
+                            'type' => 'activity', 'id' => (string)($t['id'] ?? ''), 'title' => $wgClean($t['title'] ?? 'Tour', 70),
+                            'subtitle' => implode(' · ', array_filter([$wgClean($t['area'] ?? '', 30), $rt ? '⭐ ' . $rt . ((int)($t['reviews'] ?? 0) ? ' (' . (int)$t['reviews'] . ')' : '') : ''])),
+                            'image' => (string)(($t['photos'][0] ?? '') ?: ($t['photo'] ?? '')), 'price' => round((float)($t['price'] ?? 0)), 'price_prefix' => 'from', 'unit' => '/person',
+                            'url' => '/activities?tour=' . rawurlencode((string)($t['id'] ?? '')), 'tab' => 'activities', 'direct' => true,
+                        ];
+                    }
+                    if ($cards) {
+                        $wgWhat = $wgWant !== '' ? ucfirst($wgWant) . ' tours & activities' : 'Top tours & activities in Goa';
+                        $wgCount = count($wgOwn) + $wgTotal;
+                        $reply = "🌴 **{$wgWhat}** — {$wgCount} found.\n\nTap one to see photos, what's included, reviews and the dates it runs.";
+                        $cardsMore = ['label' => 'See all ' . ($wgWant !== '' ? $wgWant . ' ' : '') . 'tours & activities', 'url' => '/activities', 'tab' => 'activities', 'direct' => true];
+                        $chips = ['Dudhsagar Falls tours', 'Water sports in Goa', 'Dolphin cruises', 'Old Goa heritage tour'];
+                    }
+                } catch (\Throwable $wgTe) {
+                    error_log('[Luzia chat] tours search failed: ' . $wgTe->getMessage());
+                }
+            }
+
             // Try Groq first if real API key configured
             $groq_api_key = getenv('GROQ_API_KEY') ?: ($_ENV['GROQ_API_KEY'] ?? '');
 
@@ -15908,6 +16014,21 @@ HTML;
                 $inventoryContext .= "Hotels: " . implode(', ', array_map(function($h) use ($wgHotelFrom) { return "{$h['name']} ({$h['stars']}★, rooms from ₹" . round($wgHotelFrom($h)) . "/night room only, in {$h['location']})"; }, $dbHotels)) . "\n";
                 $inventoryContext .= "Sightseeing & Activities: " . implode(', ', array_map(function($a) { return ($a['title'] ?? $a['name']) . " (₹{$a['price']}/person)"; }, $dbAddons)) . "\n";
                 $inventoryContext .= "Trip packages: " . implode(', ', array_map(function($p) { return "{$p['name']} ({$p['duration']}, ₹{$p['price']}/person)"; }, $dbPackages)) . "\n";
+                // Partner inventory the website also sells: Nuitee hotels and the Activities page tours
+                try {
+                    if (is_file(__DIR__ . '/LiteApiService.php')) {
+                        require_once __DIR__ . '/LiteApiService.php';
+                        $wgPL = LiteApiService::isConfigured() ? LiteApiService::goaHotels() : ['success' => false];
+                        if (!empty($wgPL['success'])) {
+                            $wgByArea = [];
+                            foreach ((array)$wgPL['hotels'] as $wgH) { $a = trim((string)($wgH['area'] ?? '')); if ($a !== '') $wgByArea[$a] = ($wgByArea[$a] ?? 0) + 1; }
+                            arsort($wgByArea);
+                            $inventoryContext .= "Partner hotels on the Hotels page (/hotels, live prices for the customer's dates): " . count((array)$wgPL['hotels'])
+                                . " stays across Goa. Stays per area: " . implode(', ', array_map(function ($k, $v) { return "$k $v"; }, array_keys(array_slice($wgByArea, 0, 25, true)), array_slice($wgByArea, 0, 25, true))) . ".\n";
+                        }
+                    }
+                } catch (\Throwable $wgIe) {}
+                $inventoryContext .= "Tours on the Activities page (/activities): hundreds of Goa tours (Dudhsagar Falls, water sports, dolphin cruises, spice farms, Old Goa heritage, island trips and more), with photos, reviews and dates.\n";
                 $inventoryContext .= "Tour guides: " . implode(', ', array_map(function($g) { return "{$g['display_name']} (₹{$g['price_hourly']}/hour, ₹{$g['price_full_day']} full day)"; }, $dbGuides)) . "\n";
 
                 $system_prompt = "You are Luzia, the AI travel assistant for WOW GOA (Goa travel platform). Follow these CRITICAL INTEGRITY & SECURITY RULES:\n"
@@ -15933,31 +16054,60 @@ HTML;
                     . "   - After they name a specific bike/car, show its details and ask for dates to generate the Booking Summary card.\n"
                     . "10. WOW GOA services: self-drive cars (/cars), bikes & scooters (/bikes), taxis & airport cabs with a driver (/cabs), hotels (/hotels), trip packages (/packages), sightseeing & activities (/activities), flights (/flights), local tour guides (/hire-guide), visa assistance (/visa), Craft My Trip (/craft), My Bookings (/customer).\n"
                     . "11. Facts: listed prices are before tax. Cars & bikes add 18% GST + a Rs 250 delivery fee; hotels add 18% GST + a Rs 250 platform fee; activities add 5% GST. Driver add-on: Rs 400 for an airport pickup or drop, Rs 800 per day for a full-day driver. The advance amount depends on the vendor and is shown at checkout. Contact: +91 76765 73476, support@wowgoa.in.\n"
+                    . "12a. WOW GOA sells hotels in every Goa area through partner hotels: never say there are no hotels in a Goa area. Send the customer to the Hotels page (/hotels) to see them with live prices for their dates.\n"
                     . "12. Use ONLY the items and prices in the live inventory below. Never invent items, prices, inclusions or policies. If you don't know, say so and share the contact details.\n\n" . $inventoryContext;
 
-                $groqMessages = $messages;
+                // Only plain user / assistant text, and only the last 12 turns (keeps the request small and fast)
+                $groqMessages = [];
+                foreach (array_slice($messages, -12) as $gm) {
+                    $gr = $gm['role'] ?? '';
+                    $gc = is_string($gm['content'] ?? null) ? trim($gm['content']) : '';
+                    if (($gr === 'user' || $gr === 'assistant') && $gc !== '') $groqMessages[] = ['role' => $gr, 'content' => mb_substr($gc, 0, 2000)];
+                }
                 array_unshift($groqMessages, ["role" => "system", "content" => $system_prompt]);
 
-                $ch = curl_init("https://api.groq.com/openai/v1/chat/completions");
-                curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-                curl_setopt($ch, CURLOPT_POST, true);
-                curl_setopt($ch, CURLOPT_TIMEOUT, 6);
-                curl_setopt($ch, CURLOPT_HTTPHEADER, [
-                    "Authorization: Bearer " . $groq_api_key,
-                    "Content-Type: application/json"
-                ]);
-                curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode([
-                    "model" => "llama-3.1-8b-instant",
-                    "messages" => $groqMessages,
-                    "temperature" => 0.7
-                ]));
-                
-                $response = curl_exec($ch);
-                curl_close($ch);
-                
-                $result = json_decode($response, true);
-                if (isset($result['choices'][0]['message']['content'])) {
-                    $reply = $result['choices'][0]['message']['content'];
+                // The old model (llama-3.1-8b-instant) was retired by Groq, so every answer fell back to the
+                // fixed replies. Use the current model (GROQ_CHAT_MODEL / GROQ_TEXT_MODEL in .env can change it),
+                // and try a second model once if the first one fails.
+                $wgChatModels = array_values(array_unique(array_filter([
+                    getenv('GROQ_CHAT_MODEL') ?: ($_ENV['GROQ_CHAT_MODEL'] ?? ''),
+                    getenv('GROQ_TEXT_MODEL') ?: ($_ENV['GROQ_TEXT_MODEL'] ?? ''),
+                    'openai/gpt-oss-20b',
+                    'openai/gpt-oss-120b',
+                ])));
+                foreach (array_slice($wgChatModels, 0, 2) as $wgModel) {
+                    $wgPayload = [
+                        "model" => $wgModel,
+                        "messages" => $groqMessages,
+                        "temperature" => 0.7,
+                        "max_completion_tokens" => 700,
+                    ];
+                    // gpt-oss thinks before answering: keep the thinking short and leave tokens for the answer
+                    if (strpos($wgModel, 'gpt-oss') !== false) { $wgPayload['reasoning_effort'] = 'low'; $wgPayload['max_completion_tokens'] = 1200; }
+
+                    $ch = curl_init("https://api.groq.com/openai/v1/chat/completions");
+                    $wgOpts = [
+                        CURLOPT_RETURNTRANSFER => true,
+                        CURLOPT_POST => true,
+                        CURLOPT_CONNECTTIMEOUT => 5,
+                        CURLOPT_TIMEOUT => 15,
+                        CURLOPT_HTTPHEADER => ["Authorization: Bearer " . $groq_api_key, "Content-Type: application/json"],
+                        CURLOPT_POSTFIELDS => json_encode($wgPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                    ];
+                    // Windows laptops (php -S) need the system certificate store for HTTPS
+                    if (PHP_OS_FAMILY === 'Windows' && !ini_get('curl.cainfo') && !ini_get('openssl.cafile') && defined('CURLSSLOPT_NATIVE_CA')) {
+                        $wgOpts[CURLOPT_SSL_OPTIONS] = CURLSSLOPT_NATIVE_CA;
+                    }
+                    curl_setopt_array($ch, $wgOpts);
+                    $response = curl_exec($ch);
+                    $wgHttp = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                    $wgCurlErr = curl_error($ch);
+                    curl_close($ch);
+
+                    $result = json_decode((string)$response, true);
+                    $wgText = trim((string)($result['choices'][0]['message']['content'] ?? ''));
+                    if ($wgText !== '') { $reply = $wgText; break; }
+                    error_log('[Luzia chat] Groq ' . $wgModel . ' failed: HTTP ' . $wgHttp . ' ' . ($wgCurlErr ?: substr((string)($result['error']['message'] ?? ''), 0, 200)));
                 }
             }
 
@@ -16710,8 +16860,8 @@ HTML;
                         $refStmt->execute([$payload['id']]);
                         $refRow = $refStmt->fetch(PDO::FETCH_ASSOC);
                         if ($refRow && floatval($refRow['wallet_amount_used'] ?? 0) > 0) {
-                            $chkRef = $pdo->prepare("SELECT id FROM customer_wallet_transactions WHERE booking_id = ? AND transaction_type = 'WALLET_REFUND' LIMIT 1");
-                            $chkRef->execute([$payload['id']]);
+                            $chkRef = $pdo->prepare("SELECT id FROM customer_wallet_transactions WHERE (booking_id = ? AND transaction_type = 'WALLET_REFUND') OR (transaction_type = 'MEMBER_CREDIT' AND description = ?) LIMIT 1");
+                            $chkRef->execute([$payload['id'], 'Member credit back from cancelled booking #' . $payload['id']]);
                             if (!$chkRef->fetch(PDO::FETCH_ASSOC)) {
                                 $refAmt = floatval($refRow['wallet_amount_used']);
                                 $refPhone = preg_replace('/\D/', '', $refRow['phone'] ?? '');
@@ -16719,6 +16869,24 @@ HTML;
                                 $refCustId = !empty($refRow['customer_id']) ? $refRow['customer_id'] : ('c_' . $refLast10);
                                 $refExpiry = date('Y-m-d H:i:s', strtotime('+30 days'));
                                 $refNow = date('Y-m-d H:i:s');
+                                // Member credit used on this booking goes back as member credit while that membership runs
+                                wgWalletEnsureMemberCols($pdo);
+                                $mp = $pdo->prepare("SELECT COALESCE(SUM(member_part), 0) FROM customer_wallet_transactions WHERE booking_id = ? AND transaction_type = 'CASHBACK_USED'");
+                                $mp->execute([$payload['id']]);
+                                $memberBack = min($refAmt, round((float)$mp->fetchColumn(), 2));
+                                if ($memberBack > 0) {
+                                    [$mWhere, $mArgs] = wgWalletWho($refRow['phone'] ?? '', $refRow['customer_id'] ?? '');
+                                    $mc = $pdo->prepare("SELECT * FROM customer_wallet_transactions WHERE $mWhere AND transaction_type = 'MEMBER_CREDIT' AND status != 'REVERSED' AND expires_at > ? ORDER BY expires_at DESC LIMIT 1");
+                                    $mc->execute(array_merge($mArgs, [$refNow]));
+                                    $mRow = $mc->fetch(PDO::FETCH_ASSOC);
+                                    if ($mRow) {
+                                        $pdo->prepare("INSERT INTO customer_wallet_transactions (id, customer_id, customer_phone, booking_id, transaction_type, amount, used_amount, remaining_amount, earned_at, expires_at, status, description, created_at, updated_at, per_use_cap) VALUES (?, ?, ?, ?, 'MEMBER_CREDIT', ?, 0.00, ?, ?, ?, 'AVAILABLE', ?, ?, ?, ?)")
+                                            ->execute(['mref_' . uniqid(), $mRow['customer_id'], $mRow['customer_phone'], $mRow['booking_id'], $memberBack, $memberBack,
+                                                $refNow, $mRow['expires_at'], 'Member credit back from cancelled booking #' . $payload['id'], $refNow, $refNow, $mRow['per_use_cap']]);
+                                    }
+                                    $refAmt = round($refAmt - $memberBack, 2); // membership ended: that part is not refunded
+                                }
+                                if ($refAmt > 0) {
                                 $insRef = $pdo->prepare('INSERT INTO customer_wallet_transactions (id, customer_id, customer_phone, booking_id, transaction_type, amount, used_amount, remaining_amount, earned_at, expires_at, status, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0.00, ?, ?, ?, ?, ?, ?, ?)');
                                 $insRef->execute([
                                     'wref_' . uniqid(), $refCustId, $refLast10, $payload['id'],
@@ -16727,6 +16895,7 @@ HTML;
                                     'Wallet refund for cancelled booking #' . $payload['id'],
                                     $refNow, $refNow
                                 ]);
+                                }
                             }
                         }
                         // Re-evaluate loyalty tier after cancellation
@@ -17056,6 +17225,16 @@ HTML;
                     $leadStmt->execute([$leadId, $payload['customer_name'] ?? 'Customer', $cleanPhone, $custEmail, $leadService, $leadBudget, $leadNotes, $tenant_id, date('Y-m-d H:i:s'), date('Y-m-d H:i:s')]);
                 }
             } catch (Exception $leade) {}
+
+            // Tell admin (bell + sound): one alert per enquiry
+            try {
+                $enqName = $payload['customer_name'] ?? 'Customer';
+                $enqPhone = $payload['phone'] ?? '';
+                $enqDest = $payload['destinations'] ?? 'Goa';
+                $enqType = $payload['trip_type'] ?? 'Holiday Tour';
+                createAuthoritativeNotification($pdo, 'admin', 'admin', 'custom_enquiry', "New Custom Trip Enquiry: $enqName",
+                    "$enqName ($enqPhone) - $enqDest, $enqType. Enquiry #$enquiry_id", 'custom_enquiry', $enquiry_id);
+            } catch (\Throwable $nErr) {}
 
             echo json_encode(["success" => true, "enquiry_id" => $enquiry_id, "message" => "Custom enquiry saved."]);
             exit;
@@ -17883,6 +18062,14 @@ HTML;
             
             $stmt = $pdo->prepare("INSERT INTO leads (id, name, phone, email, source, service, assigned_to, status, budget, notes, admin_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
             $stmt->execute([$id, $name, $phone, $email, $source, $service, $assigned_to, $status, $budget, $notes, $tenant_id, $created_at, date('Y-m-d H:i:s')]);
+
+            // Tell admin (bell + sound) when a lead comes from a website form; staff adding a lead by hand is not announced
+            if (!$wgCreatorIsStaff) {
+                try {
+                    createAuthoritativeNotification($pdo, 'admin', 'admin', 'website_lead', "New Website Lead: $name",
+                        "$name ($phone) - $service" . ($source ? " [from $source]" : ''), 'lead', $id);
+                } catch (\Throwable $nErr) {}
+            }
             
             // Automatically dispatch confirmation email for Tourist Visa applications
             if (!empty($email) && (stripos($source, 'Visa') !== false || !empty($payload['visa_details']))) {

@@ -1292,6 +1292,14 @@ if ($currentAction === 'record_storefront_lead') {
                 VALUES (?, ?, ?, ?, ?, ?, ?, 'WOW500', 500.00, ?, ?, ?, ?)");
             $ins->execute([$name, $phone, $email, $vendorId, $slug, $vendorTitle, $vendorType, $leadStatus, $convBookingId, $nowStr, $nowStr]);
             $leadId = $pdo->lastInsertId();
+
+            // Tell admin (bell + sound) about a new storefront visitor (only the first time per phone and vendor)
+            if (function_exists('createAuthoritativeNotification')) {
+                try {
+                    createAuthoritativeNotification($pdo, 'admin', 'admin', 'storefront_lead', "New Storefront Lead: $name",
+                        "$name ($phone) unlocked the Rs 500 voucher on $vendorTitle.", 'storefront_lead', (string)$leadId);
+                } catch (\Throwable $nErr) {}
+            }
         }
 
         echo json_encode([

@@ -1305,7 +1305,7 @@ final class LiteApiService
 
     // ── AI photo categories ───────────────────────────────────────────────────────────────────
     // Nuitee leaves about half of the hotel photos without a caption. A vision model (Groq, the same
-    // account as Hannah and Luzia) looks at those once per hotel and files each under one category.
+    // account as Luzia) looks at those once per hotel and files each under one category.
     // Results are kept for 180 days in a folder the web server never serves. A daily cap limits cost.
     const PHOTO_CAT_KEYS = ['room', 'pool', 'facade', 'entrance', 'parking', 'garden', 'spa', 'bathroom', 'views', 'reception', 'common', 'gym', 'dining', 'kitchen', 'kids', 'activities', 'meeting', 'other'];
     const PHOTO_AI_PER_IMAGE = 3;      // photos in one request (model limit)
@@ -1336,7 +1336,7 @@ final class LiteApiService
         return is_array($v) ? $v : [];
     }
 
-    /** Groq key: GROQ_API_KEY from the environment, else hannah-secrets.php outside the web folder (as Hannah). */
+    /** Groq key: GROQ_API_KEY from the environment, else hannah-secrets.php outside the web folder (the live server's key file). */
     public static function groqKey(): string
     {
         $k = self::env('GROQ_API_KEY');

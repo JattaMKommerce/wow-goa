@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, BedDouble, CalendarDays, Car, Check, ChevronRight, Loader2, Plane, PlaneLanding, PlaneTakeoff, Users } from 'lucide-react';
 import * as api from '../../services/api';
 import { inr, niceDate, dateBits, city, cityShort } from '../../components/fixeddeparture/fdUi';
@@ -6,6 +6,7 @@ import '../../components/fixeddeparture/fixedDeparture.css';
 import { LEVELS, FlightLine, HotelCard, Gallery, Counter, AddOnPicks, AddOnLines, addOnCost } from '../../components/fixeddeparture/fdxParts';
 import { loadFdxState, saveFdxState, startFdxPick } from '../../components/fixeddeparture/fdxPick';
 import ChooseOwnPage from './FdxChooseOwn';
+import { FdxStepList, FdxStepBar } from '../../components/fixeddeparture/FdxSteps';
 
 /**
  * Customer pages for Fixed Departures (3 kinds, each its own page):
@@ -60,12 +61,20 @@ function Chooser({ go }) {
         </div>
       </div>
       <div className="wfd-wrap">
+        <div className="wfx-how">
+          <div className="it"><span className="n">1</span><span><b>Choose a kind below</b><small>No Flight, With Flight or Choose Own</small></span></div>
+          <ChevronRight className="ar" size={18} />
+          <div className="it"><span className="n">2</span><span><b>Follow its easy steps</b><small>Each kind shows you what to pick next</small></span></div>
+          <ChevronRight className="ar" size={18} />
+          <div className="it"><span className="n">3</span><span><b>Check the total &amp; book</b><small>One clear price for everyone</small></span></div>
+        </div>
         <div className="wfx-kinds">
           {FDX_KINDS.map(({ slug, title, text, Icon }) => (
             <button type="button" key={slug} className="wfx-kind" onClick={() => go(`/fixed-departures/${slug}`)}>
               <span className="ic"><Icon size={26} /></span>
               <b>{title}</b>
               <span>{text}</span>
+              <FdxStepList slug={slug} />
               <em>{!READY.includes(slug) ? 'Coming soon' : slug === 'choose-own' ? <>Start building <ChevronRight size={15} /></> : <>See packages <ChevronRight size={15} /></>}</em>
             </button>
           ))}
@@ -101,6 +110,7 @@ function PackageList({ kind, go }) {
   }, [kind.cat]);
   const list = (res && res.packages) || [];
 
+
   return (
     <>
       <div className="wfd-hero">
@@ -114,6 +124,7 @@ function PackageList({ kind, go }) {
       </div>
       <div className="wfd-wrap">
         <button type="button" className="wfd-btn" onClick={() => go('/fixed-departures')} style={{ marginBottom: 12 }}><ArrowLeft size={14} />All Fixed Departures</button>
+        <FdxStepBar slug={kind.slug} active={0} />
         {!res && <div className="wfd-empty"><Loader2 className="wfd-spin" /> Loading packages…</div>}
         {res && !res.success && <div className="wfd-msg">{res.error || 'Could not load packages.'}</div>}
         {res && res.success && !list.length && (
@@ -218,6 +229,7 @@ function PackagePage({ kind, id, go }) {
   const days = p ? p.nights : 1;
   const extras = addOnCost({ addSight, addDrive, sights, drive, people, days });
   const total = price ? price.total + extras.total : 0;
+
   const pickInfo = p ? { pkgId: id, back: `/fixed-departures/${kind.slug}/${id}`, title: p.title, checkin: p.start_date, checkout: p.end_date, people, days } : null;
 
   if (!res) return <div className="wfd-empty"><Loader2 className="wfd-spin" /> Loading package…</div>;
@@ -236,6 +248,7 @@ function PackagePage({ kind, id, go }) {
   return (
     <div className="wfd-wrap">
       <button type="button" className="wfd-btn" onClick={() => go(`/fixed-departures/${kind.slug}`)} style={{ marginBottom: 12 }}><ArrowLeft size={14} />All {kind.short}</button>
+      <FdxStepBar slug={kind.slug} active={withFlight ? (hotel ? 4 : 2) : (asked ? 4 : hotel ? 3 : 1)} />
       <div className="wfd-det">
         <div>
           {cover.length > 0 && <Gallery photos={cover} big />}

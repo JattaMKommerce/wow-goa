@@ -202,6 +202,11 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
     else setSort((s) => (s === 'ai' ? 'price' : s));
   };
 
+  // Voice assistant: the stay the last answer was about (highlighted card)
+  const [focusId, setFocusId] = useState('');
+  const focusT = useRef(null);
+  useEffect(() => () => clearTimeout(focusT.current), []);
+
   // Voice assistant: what the list shows now, and the results read out after a voice search.
   useEffect(() => {
     setVoiceCtx('list', { count: filtered.length, stays: filtered.slice(0, 8).map((h, i) => voiceStay(h, i, nights)) });
@@ -211,7 +216,8 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
     const turn = sayAfter.current;
     if (!turn) return;
     sayAfter.current = null;
-    voiceSay('results', { found: filtered.length, place: f.address.trim() || 'Goa', top: filtered.slice(0, 3).map((h, i) => voiceStay(h, i, nights)) }, turn);
+    if (turn.agent) return;
+    voiceSay('results', { found: filtered.length, place: f.address.trim() || 'Goa', top: filtered.slice(0, 5).map((h, i) => voiceStay(h, i, nights)) }, turn);
   }, [sayTick]); // eslint-disable-line react-hooks/exhaustive-deps
   useVoiceCmd((a) => {
     if (a.type === 'search') {
@@ -221,7 +227,7 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
       const apply = (aiRes) => {
         setAi(aiRes);
         setSort(a.sort || (aiRes ? 'ai' : 'price'));
-        sayAfter.current = { lang: a.lang, english: a.english };
+        sayAfter.current = { lang: a.lang, english: a.english, agent: a.from === 'jenny' };
         setSayTick((t) => t + 1);
       };
       if (a.query) api.liteapiAiSearch(a.query).then((res) => apply(res && res.success ? aiFromResult(res, a.query) : null));
@@ -240,6 +246,18 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
       else voiceNote('I could not find that stay in the list. Please say its number, like "open the first one".');
     } else if (a.type === 'back' && stayId) {
       closeStay();
+    } else if (a.type === 'focus' && a.n && !stayId) {
+      // The answer is about one stay of the list: scroll to its card and light it up for a few seconds
+      const h = filtered[a.n - 1];
+      if (!h) return;
+      if (a.n > shown) setShown(a.n);
+      setFocusId(h.id);
+      clearTimeout(focusT.current);
+      focusT.current = setTimeout(() => setFocusId(''), 6000);
+      setTimeout(() => {
+        const el = document.getElementById(`wgh-card-${h.id}`);
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 80);
     }
   });
 
@@ -487,7 +505,7 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
                 const easy = (h.amenities || []).includes('easy_checkin');
                 const r = Number(h.rating) || 0;
                 return (
-                  <article key={h.id} className={`wgh-card${homestay ? ' home' : ''}`} style={{ '--i': i % PAGE }}>
+                  <article key={h.id} id={`wgh-card-${h.id}`} className={`wgh-card${homestay ? ' home' : ''}${focusId === h.id ? ' wgv-focus' : ''}`} style={{ '--i': i % PAGE }}>
                     <CardPhotos hotel={h} label={`View ${h.name}`} onOpen={() => openStay(h)} onPhotos={() => openStay(h, { photos: true })}
                       onInfo={(id, x) => { if (x.liked && x.liked.length) setCardInfo((m) => (m[id] ? m : { ...m, [id]: x })); }}
                       extra={<WishHeart hotel={h} />}>

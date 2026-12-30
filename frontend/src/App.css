@@ -3545,3 +3545,35 @@
 @media (max-width: 575px) {
   .wg-brand-logo { height: 38px; }
 }
+/* 30 Dec: the original colour logo on every navbar, no box. On the navy bar a soft white glow keeps the
+   dark-teal "Goa" and "SELF-DRIVE HOLIDAYS" readable, and a light shine sweeps across the logo on a loop. */
+.premium-navbar .wg-logo-on-dark { display: none !important; }
+.premium-navbar .wg-logo-on-light { display: block !important; }
+.premium-navbar .wg-brand { position: relative; }
+.premium-navbar .wg-brand-logo.wg-logo-on-light {
+  height: 58px; /* a little bigger than before (48px) */
+  /* crisp 1px white outline (no grey haze) + a soft shadow below for depth */
+  filter: drop-shadow(1px 0 0 #fff) drop-shadow(-1px 0 0 #fff) drop-shadow(0 1px 0 #fff) drop-shadow(0 -1px 0 #fff)
+          drop-shadow(0 3px 6px rgba(0, 0, 0, 0.55));
+}
+@media (max-width: 575px) {
+  .premium-navbar .wg-brand-logo.wg-logo-on-light { height: 44px; }
+}
+.premium-navbar .wg-brand::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  /* a thin streak (about 1/10 of the logo wide), so the colours never wash out */
+  background: linear-gradient(105deg, transparent 47.5%, rgba(255, 255, 255, 0.35) 49%, rgba(255, 255, 255, 0.8) 50%, rgba(255, 255, 255, 0.35) 51%, transparent 52.5%);
+  background-size: 300% 100%; background-repeat: no-repeat;
+  -webkit-mask: url('/wowgoa-logo.png') center / 100% 100% no-repeat; mask: url('/wowgoa-logo.png') center / 100% 100% no-repeat;
+  animation: wgLogoShine 4.5s linear infinite;
+}
+@keyframes wgLogoShine {
+  0% { background-position: 100% 0; }
+  30%, 100% { background-position: 0% 0; } /* quick sweep, then a calm pause */
+}
+@media (min-width: 900px) {
+  .premium-navbar.wg-flight-nav .wg-brand-logo.wg-logo-on-light { filter: none; height: 48px; } /* white header there: no outline needed */
+}
+@media (prefers-reduced-motion: reduce) {
+  .premium-navbar .wg-brand::after { animation: none; display: none; }
+}

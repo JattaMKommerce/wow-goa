@@ -25,6 +25,8 @@ import VisaApplicationsManager from '../../components/superadmin/VisaApplication
 import TaxiOperationsHub from '../taxi/TaxiOperationsHub';
 import GuideManagementHub from '../../components/guides/GuideManagementHub';
 import TribeDeparturesManager from '../../components/tribe/TribeDeparturesManager';
+import MembershipAdmin from '../../components/superadmin/MembershipAdmin';
+import JennyStudio from '../../components/superadmin/JennyStudio';
 
 // ─── STAT CARD ───────────────────────────────────────────────────────────────
 function StatCard({ label, value, icon, color, trend, sub, onClick }) {
@@ -3597,6 +3599,12 @@ export default function SuperAdminDashboard({
       return <PaymentGatewayTab />;
     case 'subscription_plans':
       return <SubscriptionPlansManager />;
+    case 'memberships':
+      return <MembershipAdmin defaultTab="members" />;
+    case 'community':
+      return <MembershipAdmin defaultTab="community" />;
+    case 'jenny_studio':
+      return <JennyStudio />;
     case 'commission':
       return <CommissionTab vendors={vendors} />;
     case 'reports':

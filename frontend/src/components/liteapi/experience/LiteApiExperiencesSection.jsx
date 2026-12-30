@@ -184,6 +184,7 @@ export default function LiteApiExperiencesSection({ onOpenChange, onStatus, show
   const filtersUsed = f.attraction || f.category || f.duration || f.rating_min || f.free_cancel || f.pickup || f.private || f.price_max || f.q;
   const clearAll = () => { setTyped(''); setF({ ...NO_FILTERS, sort: f.sort, from: f.from, to: f.to }); }; // dates stay: they come from the search box
 
+
   if (!on) return null;
   if (tourId) {
     return (

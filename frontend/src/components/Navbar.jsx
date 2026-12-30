@@ -366,6 +366,26 @@ export default function Navbar({ activeTab, setActiveTab, currentUser: appUser, 
                   </a>
                 </li>
 
+                {/* WOW GOA Membership (more Jenny questions + Community) and the Community */}
+                <li>
+                  <a className="dropdown-item d-flex align-items-center justify-content-between py-2 px-3 text-white" href="/membership">
+                    <span className="d-flex align-items-center gap-2">
+                      <span>👑</span>
+                      <span style={{ fontSize: '13px' }}>Membership</span>
+                    </span>
+                    <span className="badge rounded-pill bg-warning text-dark px-2 py-0.5" style={{ fontSize: '9px', fontWeight: 800 }}>From ₹499</span>
+                  </a>
+                </li>
+                <li>
+                  <a className="dropdown-item d-flex align-items-center justify-content-between py-2 px-3 text-white" href="/community">
+                    <span className="d-flex align-items-center gap-2">
+                      <span>💬</span>
+                      <span style={{ fontSize: '13px' }}>Community</span>
+                    </span>
+                    <span className="badge rounded-pill bg-light text-dark px-2 py-0.5" style={{ fontSize: '9px', fontWeight: 800 }}>Travellers</span>
+                  </a>
+                </li>
+
                 <li><hr className="dropdown-divider my-1 border-secondary opacity-25" /></li>
 
                 {/* Goa Tourist Visa */}
@@ -645,12 +665,10 @@ export default function Navbar({ activeTab, setActiveTab, currentUser: appUser, 
                       <a 
                         className="dropdown-item d-flex align-items-center gap-2 py-2 fw-bold text-primary" 
                         style={{ fontSize: '13px' }}
-                        href="/dashboard"
+                        href="/customer"
                         onClick={(e) => {
                           e.preventDefault();
-                          setActiveTab('dashboard');
-                          window.history.pushState(null, '', '/dashboard');
-                          window.dispatchEvent(new PopStateEvent('popstate'));
+                          setActiveTab('customer');
                         }}
                       >
                         <span>👤 Customer Dashboard</span>

@@ -4,7 +4,7 @@ import {
   Building, Car, Hotel, Plane, CalendarDays, Wallet, CreditCard,
   Percent, BarChart2, Globe, ChevronDown, ChevronRight,
   Bell, Menu, X, UserCog, CheckCircle, Map as MapIcon,
-  Briefcase, Clock, Gift, Tag, AlertCircle, FileText, Star, MapPin
+  Briefcase, Clock, Gift, Tag, AlertCircle, FileText, Star, MapPin, Crown, MessagesSquare
 } from 'lucide-react';
 import SuperAdminDashboard from './SuperAdminDashboard';
 import AdminReviewsManagement from '../admin/AdminReviewsManagement';
@@ -105,6 +105,9 @@ const SIDEBAR_GROUPS = [
     label: 'Finance & Monetization',
     items: [
       { id: 'subscription_plans', label: 'Subscription Plans', icon: <CreditCard size={15} /> },
+      { id: 'memberships', label: 'Customer Membership', icon: <Crown size={15} /> },
+      { id: 'community', label: 'Community', icon: <MessagesSquare size={15} /> },
+      { id: 'jenny_studio', label: 'Jenny Studio', icon: <MessagesSquare size={15} /> },
       { id: 'payment_gateway', label: 'Payment Gateways', icon: <Globe size={15} /> },
       { id: 'wallet', label: 'Wallet & Approvals', icon: <Wallet size={15} /> },
       { id: 'commission', label: 'Commission Rules', icon: <Percent size={15} /> },
@@ -168,6 +171,9 @@ const PAGE_TITLES = {
   wallet: 'Wallet & Approvals',
   payment_gateway: 'Payment Gateways',
   subscription_plans: 'Subscription Plans',
+  memberships: 'Customer Membership (Community)',
+  community: 'Community Moderation',
+  jenny_studio: 'Jenny Studio (video assistant)',
   commission: 'Commission Rules',
   reports: 'Reports & Analytics',
   global_settings: 'Global Settings',

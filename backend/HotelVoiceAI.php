@@ -60,6 +60,23 @@ class HotelVoiceAI
         return null;
     }
 
+    // For Jenny (jenny.php): the same switch, daily budget, Whisper and chat fallbacks as the hotel assistant.
+    public static function jennyReady(): ?array { return self::ready(); }
+    public static function jennyListen(string $b64, string $mime): array { return self::transcribe($b64, $mime); }
+    public static function jennyChat(string $system, string $user, int $maxTokens): ?array { return self::chat($system, $user, $maxTokens); }
+    /** Whisper's language name ("russian") -> its 2-letter code ("ru"), or '' when unknown. */
+    public static function jennyLangCode(string $name): string
+    {
+        $name = strtolower(trim($name));
+        if (isset(self::LANGS[$name])) return strtolower(explode('-', self::LANGS[$name])[0]);
+        return preg_match('/^[a-z]{2,3}$/', $name) ? $name : '';
+    }
+    public static function jennyLangName(string $code): string
+    {
+        foreach (self::LANGS as $name => $c) if (strtolower(explode('-', $c)[0]) === $code) return ucfirst($name);
+        return $code;
+    }
+
     /** One spoken or typed turn: what was heard, the page action and the reply. */
     public static function turn(array $p): array
     {
@@ -99,6 +116,43 @@ class HotelVoiceAI
         if ($english === '' && !preg_match('/[^\x00-\x7F]/u', $heard)) $english = $heard;
         $reply = self::shortReply((string)($out['reply'] ?? ''), $action['type'] === 'room_info' ? 40 : self::REPLY_WORDS);
         if ($action['type'] === 'scroll') $reply = ''; // just move the page, no talking
+        $focus = self::cleanFocus(is_array($out['focus'] ?? null) ? $out['focus'] : []);
+        if (in_array($action['type'], ['search', 'open', 'back', 'scroll', 'book', 'guest', 'confirm', 'confirm_ask'], true)) $focus = null;
+
+        // Photos: say what is opening. Rooms: no line here, the rooms tour follows (one line per room).
+        if ($action['type'] === 'photos') {
+            $hn = trim((string)($ctx['hotel']['name'] ?? ''));
+            $reply = 'Opening the photos' . ($hn !== '' ? ' of ' . $hn : '') . '.';
+            if ($replyLang !== '') $reply = self::inLang($reply, $replyLang);
+        }
+        if ($action['type'] === 'rooms') $reply = '';
+
+        // Starting a booking: always ask for the details the booking form needs
+        if ($action['type'] === 'book' && isset($ctx['hotel']['booking_open']) && $ctx['hotel']['booking_open'] === false) {
+            $action = ['type' => 'none'];
+            $reply = 'Online booking is not open on this site yet. Please call or WhatsApp WOW GOA to book.';
+            if ($replyLang !== '') $reply = self::inLang($reply, $replyLang);
+        } elseif ($action['type'] === 'book') {
+            $reply = 'Sure. To book, please tell me your full name, mobile number and email.';
+            if ($replyLang !== '') $reply = self::inLang($reply, $replyLang);
+        }
+
+        // Guest details: say exactly what is still missing (worked out here from the form, not left to the model)
+        if ($action['type'] === 'guest') {
+            $bk = is_array($ctx['booking'] ?? null) ? $ctx['booking'] : [];
+            $filled = is_array($bk['form_filled'] ?? null) ? $bk['form_filled'] : [];
+            $now = ['first name' => !empty($filled['first_name']) || $action['first_name'] !== '', 'last name' => !empty($filled['last_name']) || $action['last_name'] !== '',
+                'mobile number' => !empty($filled['phone']) || $action['phone'] !== '', 'email' => !empty($filled['email']) || $action['email'] !== ''];
+            $rawA = is_array($out['action'] ?? null) ? $out['action'] : [];
+            $badEmail = trim((string)($rawA['email'] ?? '')) !== '' && $action['email'] === '';
+            $badPhone = trim((string)($rawA['phone'] ?? '')) !== '' && $action['phone'] === '';
+            $missing = array_keys(array_filter($now, function ($v) { return !$v; }));
+            if ($badEmail) $reply = 'I did not get the email right. Please say it slowly, like raj at gmail dot com.';
+            elseif ($badPhone) $reply = 'I did not get the mobile number. Please say all 10 digits slowly.';
+            elseif ($missing) $reply = 'Thank you. Now please tell me your ' . implode(', ', $missing) . '.';
+            else $reply = 'Thank you, I have all your details. Say book it and I will read the booking back to you.';
+            if ($replyLang !== '') $reply = self::inLang($reply, $replyLang);
+        }
 
         // Booking is confirmed only after the booking was read back and the customer said yes: enforced here,
         // not left to the model. "confirm" without the read-back just before becomes the read-back.
@@ -136,6 +190,7 @@ class HotelVoiceAI
             'lang' => self::langCode((string)($out['lang'] ?? ''), $lang),
             'reply' => $reply,
             'action' => $action,
+            'focus' => $focus,
         ];
     }
 
@@ -143,25 +198,71 @@ class HotelVoiceAI
     public static function say(array $p): array
     {
         if ($bad = self::ready()) return $bad;
-        $kind = in_array($p['kind'] ?? '', ['results', 'hotel'], true) ? $p['kind'] : 'results';
+        $kind = in_array($p['kind'] ?? '', ['results', 'hotel', 'rooms', 'intro'], true) ? $p['kind'] : 'results';
         $lang = 'en-IN';
         $replyLang = self::replyLang($p);
+        // Call opened: the assistant introduces itself (fixed words for the page, put into the site's language)
+        if ($kind === 'intro') {
+            $page = (string)((is_array($p['facts'] ?? null) ? $p['facts'] : [])['page'] ?? 'list');
+            $t = self::introText($page);
+            if ($replyLang !== '') $t = self::inLang($t, $replyLang);
+            return ['success' => true, 'reply' => $t, 'lines' => [['text' => $t, 'n' => 0, 'room' => 0, 'section' => '']], 'lang' => $lang];
+        }
         $facts = self::cleanCtx(is_array($p['facts'] ?? null) ? $p['facts'] : []);
         $ask = mb_substr(trim((string)($p['english'] ?? '')), 0, 200);
+        // A guided tour: one short line per stay (results) or per part of the hotel page (hotel). The page scrolls
+        // to each stay / part and lights it up while that line is spoken.
         $how = $kind === 'results'
-            ? 'Say how many stays were found and name only the top 2 with their price per night, then ask "Shall I open the first one?". '
-              . 'If none were found, say so in one sentence and suggest changing the wish.'
-            : 'In ONE sentence say the stars, guest rating and area. In a second short sentence give the cheapest room name and its price per night, '
-              . 'and ask "Want to hear the rooms or book it?".';
+            ? 'Make a short guided tour of the search results. Lines, in order: '
+              . '1) n 0: how many stays were found and where. '
+              . '2) ONE line for EACH stay in FACTS.top, n = its n: its name, stars, guest rating, price per night, and the beach distance if given. '
+              . '3) a last line, n 0: "Which one shall I open? Say its number, like the first one." '
+              . 'If none were found: one line (n 0) saying so and suggesting a change to the search.'
+            : ($kind === 'rooms'
+            ? 'Make a short guided tour of the rooms of this hotel. ONE line for EACH room in FACTS.rooms (at most 6), room = its n: '
+              . 'its name, then the facts that are given: size, view, beds, how many people it sleeps, price per night, meal plan, free cancellation. '
+              . 'Last line, room 0: "Which room shall I book? Say its number, like the first room."'
+            : 'Make a short guided tour of this hotel page. One line per part, in this order, and SKIP a part that has no facts: '
+              . 'overview (stars, guest rating, area), amenities (the 3 or 4 main facilities), food (restaurant, bar or breakfast if in the facilities), '
+              . 'rooms (how many room types and the cheapest room name with its price per night), location (beach distance or address), '
+              . 'rules (check-in and check-out time), reviews (what guests liked). '
+              . 'Last line, section "": "Shall I show you the rooms, or book one?".');
+        $shape = $kind === 'results'
+            ? '{"lines": [{"n": 0, "text": "..."}, {"n": 1, "text": "..."}]}'
+            : ($kind === 'rooms'
+            ? '{"lines": [{"room": 1, "text": "..."}, {"room": 2, "text": "..."}, {"room": 0, "text": "..."}]}'
+            : '{"lines": [{"section": "overview", "text": "..."}, {"section": "amenities", "text": "..."}]}');
         $sys = 'You are the WOW GOA hotel voice assistant. Write what you will SAY out loud, '
             . ($replyLang !== ''
                 ? 'in simple ' . $replyLang . ' (the language the customer picked on the website; keep hotel names, place names and numbers as they are). '
                 : 'in simple English (always English, whatever language the customer used). ') . $how . ' '
             . 'Use only the FACTS given, never invent anything. Prices are Indian rupees: say "rupees" (in the reply language). '
-            . 'STRICT: at most 2 short sentences and 35 words in total. No lists, no markdown, no emojis. Reply as JSON: {"reply": "..."}';
-        $out = self::chat($sys, "CUSTOMER ASKED: " . $ask . "\nFACTS: " . json_encode($facts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 200);
+            . 'STRICT: every line is ONE short sentence of at most 22 words. No lists, no markdown, no emojis. Reply as JSON: ' . $shape;
+        $out = self::chat($sys, "CUSTOMER ASKED: " . $ask . "\nFACTS: " . json_encode($facts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 900);
         if ($out === null) return self::err('The assistant could not answer just now.', 502);
-        return ['success' => true, 'reply' => self::shortReply((string)($out['reply'] ?? ''), 40), 'lang' => $lang];
+
+        $sections = ['overview', 'amenities', 'food', 'rooms', 'location', 'rules', 'reviews'];
+        $maxN = $kind === 'results' ? count((array)($facts['top'] ?? [])) : 0;
+        $maxRoom = $kind === 'rooms' ? count((array)($facts['rooms'] ?? [])) : 0;
+        $lines = [];
+        foreach (array_slice((array)($out['lines'] ?? []), 0, 9) as $l) {
+            if (!is_array($l)) continue;
+            $t = self::shortReply((string)($l['text'] ?? ''), 30);
+            if ($t === '') continue;
+            $n = (int)($l['n'] ?? 0);
+            $sec = (string)($l['section'] ?? '');
+            $rm = (int)($l['room'] ?? 0);
+            $lines[] = [
+                'text' => $t,
+                'room' => ($kind === 'rooms' && $rm >= 1 && $rm <= $maxRoom) ? $rm : 0,
+                'n' => ($kind === 'results' && $n >= 1 && $n <= $maxN) ? $n : 0,
+                'section' => ($kind === 'hotel' && in_array($sec, $sections, true)) ? $sec : '',
+            ];
+        }
+        // Older answer shape (one "reply"): still works, as a single line
+        if (!$lines && trim((string)($out['reply'] ?? '')) !== '') $lines[] = ['text' => self::shortReply((string)$out['reply'], 40), 'n' => 0, 'section' => ''];
+        if (!$lines) return self::err('The assistant could not answer just now.', 502);
+        return ['success' => true, 'reply' => implode(' ', array_column($lines, 'text')), 'lines' => $lines, 'lang' => $lang];
     }
 
     private static function turnPrompt(string $replyLang = ''): string
@@ -172,7 +273,14 @@ Answer ONLY with one JSON object:
 {"english": "what the customer asked, in short plain English",
  "lang": "language code of the language the customer spoke, e.g. hi-IN, mr-IN, en-IN, ru-RU",
  "reply": "what you say back, ALWAYS in simple English (even when the customer spoke another language). ONE short sentence, at most 20 words (room_info: at most 2 short sentences). No lists, no markdown, no emojis",
- "action": { ... one action ... }}
+ "action": { ... one action ... },
+ "focus": {"n": 0, "room": 0, "section": ""}}
+
+focus = what your reply is about, so the page can scroll to it and show it to the customer:
+- n: on the list page, the number (CONTEXT.list n) of the ONE stay your reply talks about, else 0.
+- room: on the hotel page, the number (CONTEXT.hotel.rooms n) of the ONE room your reply talks about, else 0.
+- section: on the hotel page, the part your reply is about: "about", "amenities", "food", "rooms", "location", "rules", "reviews", "photos"; else "".
+  e.g. "does it have a pool?" -> "amenities"; "is breakfast included?" -> "food"; "how far is the beach?" -> "location"; "check-in time?" -> "rules"; "what do guests say?" -> "reviews".
 
 Actions (pick exactly one):
 - {"type":"search","query":"","stars":[],"sort":"","amenities":[],"meals":[],"area":""}  find stays in Goa.
@@ -206,6 +314,10 @@ Rules:
 - You never pay and never cancel. If CONTEXT.booking.payment_needed is true and utr_filled is false, the customer must first
   pay with the UPI QR and type the UTR number themselves: tell them that instead of confirming.
 - Booking flow: book -> guest details -> confirm_ask (read back) -> customer says yes -> confirm.
+- For book, the reply asks for the details: "Sure. To book, please tell me your full name, mobile number and email."
+- On the booking page (CONTEXT.page = "booking"), when the customer says a name, a mobile number or an email, ALWAYS use guest and fill
+  every field you heard. Spoken email: "at" = @, "dot" = ., no spaces, lower case ("raj at gmail dot com" -> raj@gmail.com).
+  Spoken mobile: digits only ("nine eight seven..." -> 987...). A single name: first_name only. "Raj Kumar Sharma": first_name "Raj Kumar", last_name "Sharma".
 - Be brief: it is spoken aloud. One short sentence. Always reply in English.
 TXT;
         if ($replyLang === '') return $t;
@@ -328,6 +440,24 @@ TXT;
         }
         if (is_bool($v) || is_int($v) || is_float($v) || $v === null) return $v;
         return mb_substr(trim((string)$v), 0, 240);
+    }
+
+    /** The greeting when a call opens, for the page the customer is on (English; the same words as the page's own). */
+    public static function introText(string $page): string
+    {
+        $hello = "Namaste! I'm the WOW GOA hotel assistant. ";
+        if ($page === 'booking') return $hello . "Tell me your name, mobile number and email, and I'll fill in the booking for you.";
+        if ($page === 'hotel') return $hello . "I can tell you about this hotel, show you the photos and rooms, or book a room for you. What would you like?";
+        return $hello . "Tell me where in Goa you want to stay, your budget, or what you are looking for, and I'll show you the best hotels.";
+    }
+
+    /** What the reply is about (a stay on the list, a room, or a part of the hotel page), or null. */
+    private static function cleanFocus(array $f): ?array
+    {
+        $n = max(0, min(50, (int)($f['n'] ?? 0)));
+        $room = max(0, min(30, (int)($f['room'] ?? 0)));
+        $sec = in_array($f['section'] ?? '', ['about', 'amenities', 'food', 'rooms', 'location', 'rules', 'reviews', 'photos'], true) ? $f['section'] : '';
+        return ($n || $room || $sec !== '') ? ['n' => $n, 'room' => $room, 'section' => $sec] : null;
     }
 
     /** Only known action types and fields, with safe values, reach the page. */

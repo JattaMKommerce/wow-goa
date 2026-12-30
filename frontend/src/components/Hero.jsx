@@ -854,6 +854,8 @@ export default function Hero({
     goResults();
   };
 
+  const searchFormRef = useRef(null);
+
   const currentWord = TYPEWRITER_WORDS[wordIdx] || 'Baga Beach';
 
   return (
@@ -2543,7 +2545,7 @@ export default function Hero({
                 </button>
               </div>
             ) : (
-            <form onSubmit={handleSearchClick} className={`hero-search-fields-grid${searchTab === 'packages' ? ' three-fields' : ''}${searchTab === 'selfdrive' ? ' sd-fields' : ''}${searchTab === 'hotels' ? ' ht-fields' : ''}${searchTab === 'activities' ? ' act-fields' : ''}${searchTab === 'flights' ? (flMulti ? ' four-fields' : flShowDuration ? ' six-fields' : ' five-fields') : ''}`}>
+            <form ref={searchFormRef} onSubmit={handleSearchClick} className={`hero-search-fields-grid${searchTab === 'packages' ? ' three-fields' : ''}${searchTab === 'selfdrive' ? ' sd-fields' : ''}${searchTab === 'hotels' ? ' ht-fields' : ''}${searchTab === 'activities' ? ' act-fields' : ''}${searchTab === 'flights' ? (flMulti ? ' four-fields' : flShowDuration ? ' six-fields' : ' five-fields') : ''}`}>
               
               {/* TAB: FLIGHTS (Nuitee) */}
               {searchTab === 'flights' && (

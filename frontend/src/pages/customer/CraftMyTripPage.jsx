@@ -25,6 +25,7 @@ import {
 } from '../../utils/taxiHelper';
 import DobPicker from '../../components/common/DobPicker';
 import { AMENITY_LABELS, MEAL_LABELS, enrichHotel } from '../../components/liteapi/LiteApiHotelFilters';
+import { walletMaxUse } from '../../utils/walletLimit';
 
 // Nuitee (LiteAPI) search works for up to 6 adults in 1 room / 6 adult flight passengers.
 const NUITEE_MAX_ADULTS = 6;
@@ -2195,6 +2196,7 @@ function Step5ReviewPay({ selectedVehicle, selectedTaxi, selectedHotel, selected
   const [booking, setBooking] = useState(false);
   const [error, setError] = useState('');
   const [walletBalance, setWalletBalance] = useState(0);
+  const [walletInfo, setWalletInfo] = useState(null); // wallet answer: normal cashback + member credit
   const [useWalletCashback, setUseWalletCashback] = useState(false);
   const [loyaltyInfo, setLoyaltyInfo] = useState(null);
 
@@ -2229,6 +2231,7 @@ function Step5ReviewPay({ selectedVehicle, selectedTaxi, selectedHotel, selected
       }).catch(() => {});
 
       api.fetchCustomerWallet(clean).then(w => {
+        setWalletInfo(w || null);
         if (w && w.available_balance > 0) {
           setWalletBalance(w.available_balance);
         } else {
@@ -2287,7 +2290,7 @@ function Step5ReviewPay({ selectedVehicle, selectedTaxi, selectedHotel, selected
   }
 
   const grandTotal = Math.max(0, rawGrandTotal - tierDiscount);
-  const maxWalletBenefit = Math.round(grandTotal * 0.10);
+  const maxWalletBenefit = walletMaxUse(walletInfo, grandTotal).max;
   const appliedWalletAmount = (useWalletCashback && walletBalance > 0) ? Math.min(walletBalance, maxWalletBenefit) : 0;
   const finalPayableTotal = Math.max(0, grandTotal - appliedWalletAmount);
 

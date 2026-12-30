@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { 
   Users, Search, Eye, Wallet, Calendar, Star, Filter, ChevronRight, X, Download, 
   UserPlus, Shield, Plus, CheckCircle, AlertCircle, RefreshCw, Key, Phone, Mail, MapPin, 
-  UserCheck, ToggleLeft, ToggleRight, Cake, Send, Gift, Crown, History, Settings, Sparkles, CheckCircle2, Car, Hotel, Compass, Building2, Tag, Edit2
+  UserCheck, ToggleLeft, ToggleRight, Cake, Send, Gift, Crown, History, Settings, Sparkles, CheckCircle2, Car, Hotel, Compass, Building2, Tag, Edit2, MessageCircle
 } from 'lucide-react';
 import * as api from '../../services/api';
 import { calculateLoyaltyTiers, formatBirthdayDisplay } from '../../utils/loyaltyHelper';
@@ -432,9 +432,9 @@ export default function AdminCustomerManagement({ usersList = [], bookings = [],
         phone: cust.phone,
         email: cust.email,
         tier: cust.highest_tier || 'Bronze',
-        channel: 'SMS'
+        channel: 'EMAIL'
       });
-      setActionAlert({ type: 'success', text: `Birthday wishes sent successfully to ${cust.name}!` });
+      setActionAlert({ type: 'success', text: `Birthday email sent to ${cust.name}!` });
       await loadBirthdaysData();
       setTimeout(() => setActionAlert(null), 4000);
     } catch (e) {
@@ -443,6 +443,24 @@ export default function AdminCustomerManagement({ usersList = [], bookings = [],
     } finally {
       setWishSendingPhone(null);
     }
+  };
+
+  // WhatsApp: opens WhatsApp with the birthday message typed in; staff press send there (free, no SMS provider)
+  const handleWhatsAppWish = async (cust) => {
+    const win = window.open('', '_blank'); // opened on the click itself, so the browser does not block it
+    try {
+      const res = await api.sendBirthdayWish({
+        customer_id: cust.customer_id || cust.id, name: cust.name, phone: cust.phone, email: cust.email,
+        tier: cust.highest_tier || 'Bronze', channel: 'WHATSAPP'
+      });
+      if (win) win.location.href = res.wa_link; else window.open(res.wa_link, '_blank');
+      setActionAlert({ type: 'success', text: res.message || 'WhatsApp opened. Press send there.' });
+      await loadBirthdaysData();
+    } catch (e) {
+      if (win) win.close();
+      setActionAlert({ type: 'error', text: e.message || 'Could not open WhatsApp' });
+    }
+    setTimeout(() => setActionAlert(null), 5000);
   };
 
   const handleRunBirthdayCron = async () => {
@@ -992,6 +1010,10 @@ export default function AdminCustomerManagement({ usersList = [], bookings = [],
                               <span className="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 px-2.5 py-1 rounded-pill fw-bold d-inline-flex align-items-center gap-1">
                                 <CheckCircle2 size={12} /> Sent ({b.sent_at ? String(b.sent_at).slice(11,16) : 'Today'})
                               </span>
+                            ) : b.status ? (
+                              <span className={`badge ${b.status === 'WhatsApp opened' ? 'bg-success text-success border-success' : 'bg-danger text-danger border-danger'} bg-opacity-10 border border-opacity-25 px-2.5 py-1 rounded-pill fw-bold`}>
+                                {b.status === 'WhatsApp opened' ? '💬 WhatsApp opened' : b.status === 'No email' ? '✉️ No email - use WhatsApp' : '⚠️ ' + b.status}
+                              </span>
                             ) : (
                               <span className="badge bg-warning bg-opacity-10 text-warning border border-warning border-opacity-25 px-2.5 py-1 rounded-pill fw-bold">
                                 ⚠️ Pending Send
@@ -1005,7 +1027,16 @@ export default function AdminCustomerManagement({ usersList = [], bookings = [],
                               className={`btn btn-sm rounded-pill px-3 py-1 text-xs fw-bold ${isSent ? 'btn-light border text-muted' : 'btn-warning text-dark'}`}
                             >
                               <Send size={12} className={`me-1 inline ${wishSendingPhone === b.phone ? 'animate-spin' : ''}`} />
-                              {wishSendingPhone === b.phone ? 'Sending...' : (isSent ? 'Resend Wish' : 'Send Birthday Wishes')}
+                              {wishSendingPhone === b.phone ? 'Sending...' : (isSent ? 'Resend Email' : 'Send Birthday Email')}
+                            </button>
+                            <button
+                              onClick={() => handleWhatsAppWish(b)}
+                              disabled={!b.phone}
+                              className="btn btn-sm rounded-pill px-3 py-1 text-xs fw-bold ms-2 text-white"
+                              style={{ background: '#25D366' }}
+                              title="Opens WhatsApp with the birthday message ready. Press send in WhatsApp."
+                            >
+                              <MessageCircle size={12} className="me-1 inline" />WhatsApp
                             </button>
                           </td>
                         </tr>

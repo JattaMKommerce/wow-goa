@@ -12,7 +12,8 @@ import DobPicker from '../common/DobPicker';
 import TourDatePicker from '../common/TourDatePicker';
 import BookingVoucher from '../common/BookingVoucher';
 import BookingConfirmationCard from '../common/BookingConfirmationCard';
-import { lockScroll, unlockScroll } from '../../utils/scrollLock';
+import { lockScroll, unlockScroll } from '../../utils/scrollLock';
+import { walletMaxUse } from '../../utils/walletLimit';
 
 const filterActiveActivities = (items) => (Array.isArray(items) ? items : [])
   .filter(item => item.is_active !== 0 && item.is_active !== '0' && item.is_active !== false);
@@ -66,6 +67,7 @@ export default function CustomerActivitiesTab({
   const [isDobSaved, setIsDobSaved] = useState(Boolean(currentUser?.date_of_birth));
   const [dobChecking, setDobChecking] = useState(false);
   const [walletBalance, setWalletBalance] = useState(0);
+  const [walletInfo, setWalletInfo] = useState(null); // wallet answer: normal cashback + member credit
   const [useWalletCashback, setUseWalletCashback] = useState(false);
   const [loyaltyInfo, setLoyaltyInfo] = useState(null);
 
@@ -138,6 +140,7 @@ export default function CustomerActivitiesTab({
 
       // Fetch customer wallet balance & loyalty tier
       api.fetchCustomerWallet(clean).then(w => {
+        setWalletInfo(w || null);
         if (w && w.available_balance > 0) {
           setWalletBalance(w.available_balance);
         } else {
@@ -414,7 +417,7 @@ export default function CustomerActivitiesTab({
       }
 
       const postTierTotal = Math.max(0, rawTotalCost - tierDiscount);
-      const maxWalletBenefit = Math.round(postTierTotal * 0.10);
+      const maxWalletBenefit = walletMaxUse(walletInfo, postTierTotal).max;
       const appliedWalletAmount = (useWalletCashback && walletBalance > 0) ? Math.min(walletBalance, maxWalletBenefit) : 0;
       const finalPayable = Math.max(0, postTierTotal - appliedWalletAmount);
 
@@ -862,7 +865,7 @@ export default function CustomerActivitiesTab({
         else if (isPlatinumEligible) tierDiscount = 1000;
 
         const postTierTotal = Math.max(0, rawTotal - tierDiscount);
-        const maxWalletBenefit = Math.round(postTierTotal * 0.10);
+        const maxWalletBenefit = walletMaxUse(walletInfo, postTierTotal).max;
         const appliedWalletAmount = (useWalletCashback && walletBalance > 0) ? Math.min(walletBalance, maxWalletBenefit) : 0;
         const finalTotal = Math.max(0, postTierTotal - appliedWalletAmount);
         const projectedCashback = Math.round(finalTotal * 0.10);

@@ -238,6 +238,15 @@ export default function HotelDetailsPage({
       .slice(0, 10);
   }, [d, similarPool, best]);
 
+  // Voice assistant: light up the part of the page the answer is about for a few seconds
+  const flash = (el) => {
+    if (!el) return;
+    el.classList.remove('wgv-focus');
+    void el.offsetWidth; // restart the glow when the same part is asked about again
+    el.classList.add('wgv-focus');
+    setTimeout(() => el.classList.remove('wgv-focus'), 6000);
+  };
+
   const goTo = (k) => {
     setActiveTab(k);
     const el = document.getElementById(`wghd-${k}`);
@@ -307,7 +316,7 @@ export default function HotelDetailsPage({
       beach: geo && geo.beach ? `${formatDistance(geo.beach.km)} from ${geo.beach.name}` : '',
       checkin_time: d.checkin_time || '', checkout_time: d.checkout_time || '',
       facilities: (d.facilities || []).slice(0, 25), guests_liked: (d.pros || []).slice(0, 4),
-      nights, rooms_available: roomGroups.length,
+      nights, rooms_available: roomGroups.length, booking_open: Boolean(bookingEnabled),
       rooms: roomGroups.slice(0, 8).map((g, i) => {
         const t = g.type || {};
         return {
@@ -330,7 +339,24 @@ export default function HotelDetailsPage({
       const g = roomGroups[(a.n || 1) - 1];
       const el = g && document.getElementById(`wghd-rt-${g.id}`);
       setGallery(null);
-      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); else goTo('rooms');
+      if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); flash(el); } else goTo('rooms');
+    } else if (a.type === 'focus' && !pre) {
+      // The answer is about one room or one part of this hotel page: scroll there and light it up
+      if (a.room) {
+        const g = roomGroups[a.room - 1];
+        const el = g && document.getElementById(`wghd-rt-${g.id}`);
+        setGallery(null);
+        if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); flash(el); }
+        return;
+      }
+      if (a.section === 'photos') { if (photoGroups.length) setGallery({ title: name, groups: photoGroups, startAt: null }); return; }
+      const id = { overview: 'wghd-overview', about: 'wghd-about', amenities: 'wghd-amenities', food: 'wghd-food', rooms: 'wghd-rooms', location: 'wghd-location', rules: 'wghd-rules', reviews: 'wghd-reviews' }[a.section];
+      const el = id && document.getElementById(id);
+      if (!el) return;
+      setGallery(null);
+      if (TABS.some(([k]) => `wghd-${k}` === id)) setActiveTab(id.replace('wghd-', ''));
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      flash(el);
     } else if (a.type === 'book' && !pre) {
       if (!bookingEnabled) { voiceNote('Online booking is not open on this site yet. Please call or WhatsApp WOW GOA to book.'); return; }
       const g = a.n ? roomGroups[a.n - 1] : null;
@@ -410,7 +436,7 @@ export default function HotelDetailsPage({
                   </button>
                 ))}
               </div>
-              <h2 className="wghd-h">About Property</h2>
+              <h2 className="wghd-h" id="wghd-about">About Property</h2>
               {about ? (
                 <p className="wghd-about">{moreAbout || about.length <= 260 ? about : `${about.slice(0, 260)}…`}
                   {about.length > 260 && <button type="button" className="wghd-link ms-1" onClick={() => setMoreAbout((x) => !x)}>{moreAbout ? 'Show less' : 'Read more'}</button>}
@@ -423,7 +449,7 @@ export default function HotelDetailsPage({
                       <button key={g.key} type="button" onClick={() => setAmenAt(g.key)}><g.Icon size={14} /> {g.label}</button>
                     ))}
                   </div>
-                  <h2 className="wghd-h">Amenities</h2>
+                  <h2 className="wghd-h" id="wghd-amenities">Amenities</h2>
                   <ul className="wghd-amen">
                     {facilities.slice(0, 8).map((f) => <li key={f}><Check size={14} /> {f}</li>)}
                   </ul>

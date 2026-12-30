@@ -614,8 +614,15 @@ function wgRazorpayWebhook(PDO $pdo, string $raw): void
         $st = $pdo->prepare("SELECT * FROM payment_orders WHERE provider = 'razorpay' AND provider_order_id = ? LIMIT 1");
         $st->execute([(string)$pay['order_id']]);
         $order = $st->fetch(PDO::FETCH_ASSOC);
-        if ($order && $order['status'] === 'created' && (int)($pay['amount'] ?? 0) === (int)round((float)$order['amount'] * 100) && ($pay['status'] ?? '') === 'captured') {
-            wgFlightFinalize($pdo, $order, (string)$pay['id'], 'Razorpay');
+        if ($order && $order['status'] === 'created' && (int)($pay['amount'] ?? 0) === (int)round((float)$order['amount'] * 100) && ($pay['status'] ?? '') === 'captured'
+            && strtoupper((string)($pay['currency'] ?? '')) === strtoupper((string)$order['currency'])) {
+            if ($order['product'] === 'membership') {
+                // WOW GOA Membership whose browser closed before it was verified
+                require_once __DIR__ . '/membership.php';
+                wgMemFinalize($pdo, $order, (string)$pay['id']);
+            } else {
+                wgFlightFinalize($pdo, $order, (string)$pay['id'], 'Razorpay');
+            }
         }
     } elseif ($event === 'payment.failed' && !empty($pay['order_id'])) {
         $pdo->prepare("UPDATE payment_orders SET last_error = ?, updated_at = ? WHERE provider = 'razorpay' AND provider_order_id = ? AND status = 'created'")

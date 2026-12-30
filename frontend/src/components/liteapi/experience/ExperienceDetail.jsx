@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, Star, Clock, MapPin, Car, ShieldCheck, Check, X, ChevronLeft, ChevronRight, Minus, Plus,
   Users, CalendarDays, Languages, Info, MessageCircle, Images, Smartphone, Zap, ExternalLink, Ticket,
@@ -33,6 +33,7 @@ export default function ExperienceDetail({ id, onBack, onTour }) {
     return () => { live = false; };
   }, [id]);
   useEffect(() => { if (onTour) onTour(t); }, [t, onTour]);
+
 
   if (err) {
     return (
@@ -298,6 +299,7 @@ function BookingBox({ t, onCheckout }) {
   };
 
   const whoText = types.filter((x) => people[x.key]).map((x) => `${people[x.key]} ${x.name}`).join(', ');
+
   const waText = pick ? [
     'Hi WOW GOA, I want to book this experience:',
     `• ${t.title}`,

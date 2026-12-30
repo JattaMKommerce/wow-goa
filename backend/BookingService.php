@@ -766,9 +766,13 @@ class BookingService {
                 }
             }
 
-            // 9b. Customer Wallet Deduction (D2C - strictly 10% of post-tier-discount total)
+            // 9b. Customer Wallet Deduction (D2C): normal cashback up to 10% of the post-tier-discount total
+            //     + member credit up to its per-booking cap (wgWalletMaxUse in api.php)
             $walletAmountUsed = max(0, round(floatval($payload['wallet_amount_used'] ?? 0), 2));
             $maxAllowedWalletBenefit = round($totalAmount * 0.10, 2);
+            if (function_exists('wgWalletMaxUse') && $last10 !== '') {
+                $maxAllowedWalletBenefit = wgWalletMaxUse($pdo, $rawPhone, 'c_' . $last10, $totalAmount)['max'];
+            }
             if ($walletAmountUsed > $maxAllowedWalletBenefit) {
                 $walletAmountUsed = $maxAllowedWalletBenefit;
             }
@@ -783,7 +787,7 @@ class BookingService {
             $cashbackEarned = 0;
             $cashbackStatus = 'Pending';
             if ($walletAmountUsed > 0 && function_exists('deductCustomerWallet')) {
-                deductCustomerWallet($pdo, $rawPhone, 'c_' . $last10, $walletAmountUsed, $bookingId);
+                deductCustomerWallet($pdo, $rawPhone, 'c_' . $last10, $walletAmountUsed, $bookingId, $totalAmount);
             }
             if (!$isB2B) {
                 $eligiblePaidAmt = max(0, $totalAmount - $walletAmountUsed);
@@ -1852,9 +1856,13 @@ class BookingService {
         // Authoritative Total Amount
         $authoritativeTotal = $roomTotalWithMarkup + $gst + $platformFee + $driverCharge;
 
-        // 10. Customer Wallet Benefit (strictly capped at 10% of authoritative total)
+        // 10. Customer Wallet Benefit: normal cashback up to 10% of the total + member credit up to its per-booking cap
         $clientWalletRequested = floatval($payload['wallet_amount_used'] ?? 0);
         $maxAllowedWallet = round($authoritativeTotal * 0.10, 2);
+        $walletPhone = (string)($payload['phone'] ?? ($payload['customer_phone'] ?? ($payload['guest_phone'] ?? '')));
+        if (function_exists('wgWalletMaxUse') && preg_replace('/\D/', '', $walletPhone) !== '') {
+            $maxAllowedWallet = wgWalletMaxUse($pdo, $walletPhone, '', $authoritativeTotal)['max'];
+        }
         $appliedWallet = min($clientWalletRequested, $maxAllowedWallet);
         if ($appliedWallet < 0) $appliedWallet = 0;
 

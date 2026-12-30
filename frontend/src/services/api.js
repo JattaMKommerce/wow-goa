@@ -1881,7 +1881,7 @@ export async function setVendorPassword(id, password) {
 }
 
 // options.email: also save the visitor's email; options.assistant: name shown in the notification
-// (Sophia chatbot by default, 'Hannah' for the video receptionist).
+// (Sophia chatbot by default, 'Jenny' for the video assistant).
 export async function createAiLead(name, phone, message = '', options = {}) {
   const { email = '', assistant = 'Sophia' } = options;
   const res = await apiFetch(`${API_BASE}?action=create_ai_lead`, {
@@ -5026,3 +5026,80 @@ export const voucherPropertyInfo = ({ hotelId = '', hbCode = 0 } = {}) =>
 
 // Re-export unified Taxi B2B operations client as default export
 export { default } from './taxiApiClient';
+
+// ── WOW GOA Membership + Community (backend/membership.php) ─────────────────────
+// Customer pages send the customer's own sign-in first (a staff login in the same browser must not take over).
+async function memberCall(action, params = {}) {
+  try {
+    const res = await apiFetch(API_BASE, {
+      method: 'POST',
+      token: getCustomerToken() || getAuthToken(),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, ...params }),
+    });
+    const data = await res.json().catch(() => null);
+    if (data && typeof data === 'object') return data;
+    return { success: false, error: `Server error (HTTP ${res.status}).` };
+  } catch (err) {
+    return { success: false, error: 'Cannot reach the server. Is the backend running?' };
+  }
+}
+export const memberPlans = () => memberCall('member_plans');
+export const memberMe = () => memberCall('member_me');
+export const memberPayOrder = (params) => memberCall('member_pay_order', params);           // plan_id, name, email, phone
+export const memberPayVerify = (params) => memberCall('member_pay_verify', params);         // order_id + razorpay_* fields
+export const memberPayFailed = (orderId, reason) => memberCall('member_pay_failed', { order_id: orderId, reason });
+export const memberAdminList = (q = '') => hotelbedsCall('member_admin_list', { q });
+export const memberAdminPlanSave = (plan) => hotelbedsCall('member_admin_plan_save', plan);
+export const memberAdminSettingsSave = (settings) => hotelbedsCall('member_admin_settings_save', settings);
+export const memberAdminGrant = (params) => hotelbedsCall('member_admin_grant', params);       // phone, plan_id, name, note
+export const memberAdminCancel = (id, note) => hotelbedsCall('member_admin_cancel', { id, note });
+
+// ── Jenny, the video assistant (backend/jenny.php) ─────────────────────────────
+export const jennyManifest = (lang) => hotelbedsCall('jenny_manifest', { lang });
+export const jennyQuestionAdd = (params) => hotelbedsCall('jenny_question_add', params);       // question, lang, page
+export const jennyAdminList = () => hotelbedsCall('jenny_admin_list');
+export const jennyAdminLineSave = (line) => hotelbedsCall('jenny_admin_line_save', line);      // id, topic, ask, note, texts{lang}, checked{lang}, from_question
+export const jennyAdminLineHide = (id) => hotelbedsCall('jenny_admin_line_hide', { id });
+export const jennyAdminCheck = (lineId, lang, checked) => hotelbedsCall('jenny_admin_check', { line_id: lineId, lang, checked: checked ? 1 : 0 });
+export const jennyAdminImportCsv = (csv) => hotelbedsCall('jenny_admin_import_csv', { csv });
+export const jennyAdminExportCsv = () => hotelbedsCall('jenny_admin_export_csv');
+export const jennyAdminJobs = (lang = '') => hotelbedsCall('jenny_admin_jobs', { lang, limit: 500 });
+export const jennyAdminLangsSave = (langs) => hotelbedsCall('jenny_admin_langs_save', { langs });
+export const jennyAdminQuestionSet = (id, status, lineId = '') => hotelbedsCall('jenny_admin_question_set', { id, status, line_id: lineId });
+export const jennyAdminClipReset = (lineId, lang) => hotelbedsCall('jenny_admin_clip_reset', { line_id: lineId, lang });
+export const jennyAdminTokenCreate = (name) => hotelbedsCall('jenny_admin_token_create', { name });
+export const jennyAdminTokenRevoke = (id) => hotelbedsCall('jenny_admin_token_revoke', { id });
+export async function jennyAdminClipUpload(lineId, lang, version, file) {
+  const form = new FormData();
+  form.append('action', 'jenny_admin_clip_upload');
+  form.append('line_id', lineId);
+  form.append('lang', lang);
+  form.append('version', String(version));
+  form.append('clip', file);
+  try {
+    const res = await apiFetch(API_BASE, { method: 'POST', body: form });
+    const data = await res.json().catch(() => null);
+    if (data && typeof data === 'object') return data;
+    return { success: false, error: `Server error (HTTP ${res.status}).` };
+  } catch (err) {
+    return { success: false, error: 'Cannot reach the server. Is the backend running?' };
+  }
+}
+/** Full link for a clip path from the server ("uploads/jenny/en/...mp4"). */
+export const jennyClipUrl = (path) => (path ? API_BASE.replace(/api\.php$/, '') + path : '');
+
+export const communityMe = () => memberCall('community_me');
+export const communityList = (params = {}) => memberCall('community_list', params);         // topic, q, page, mine
+export const communityGet = (id) => memberCall('community_get', { id });
+export const communitySetName = (displayName) => memberCall('community_set_name', { display_name: displayName });
+export const communityPost = (params) => memberCall('community_post', params);               // topic, title, body
+export const communityReply = (postId, body) => memberCall('community_reply', { post_id: postId, body });
+export const communityLike = (postId) => memberCall('community_like', { post_id: postId });
+export const communityReport = (kind, id, reason) => memberCall('community_report', { kind, id, reason });
+export const communityDeleteOwn = (kind, id) => memberCall('community_delete_own', { kind, id });
+export const communityAdminReports = (status = 'open') => hotelbedsCall('community_admin_reports', { status });
+export const communityAdminSetStatus = (kind, id, status) => hotelbedsCall('community_admin_set_status', { kind, id, status });
+export const communityAdminReportClose = (id) => hotelbedsCall('community_admin_report_close', { id });
+export const communityAdminPin = (id, pinned) => hotelbedsCall('community_admin_pin', { id, pinned });
+export const communityAdminBlock = (params) => hotelbedsCall('community_admin_block', params);  // user_id, blocked, reason, hide_all

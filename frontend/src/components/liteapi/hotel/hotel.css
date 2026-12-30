@@ -534,7 +534,7 @@
   .wgv-stay { margin-right: 0; }
 }
 
-/* ── Voice call mini screen (mic on): small, bottom-left (Hannah is bottom-right), rendered into <body> ── */
+/* ── Voice call mini screen (mic on): small, bottom-left (the chat helper is bottom-right), rendered into <body> ── */
 .wgvc {
   position: fixed; left: 20px; bottom: 20px; top: auto; right: auto; z-index: 2100; width: 300px; height: auto; max-width: calc(100vw - 24px);
   padding: 12px 12px 12px 14px; border-radius: 20px; color: #fff; box-sizing: border-box;
@@ -590,3 +590,20 @@
   .wgvc-pill { left: 10px; bottom: 10px; }
 }
 
+
+/* Voice assistant: the stay / room / part of the hotel page the last answer was about lights up for a few seconds */
+.wgv-focus {
+  position: relative;
+  border-radius: 12px;
+  animation: wgvFocus 6s ease-out 1;
+  scroll-margin-top: 120px;
+}
+h2.wgv-focus { border-radius: 6px; }
+@keyframes wgvFocus {
+  0%, 70% { box-shadow: 0 0 0 3px #FF6333, 0 0 22px rgba(255, 99, 51, 0.55); }
+  100% { box-shadow: 0 0 0 0 rgba(255, 99, 51, 0); }
+}
+.wghd-sec, .wghd-room, #wghd-about, #wghd-amenities, #wghd-food { scroll-margin-top: 120px; }
+@media (prefers-reduced-motion: reduce) {
+  .wgv-focus { animation: none; box-shadow: 0 0 0 3px #FF6333; }
+}

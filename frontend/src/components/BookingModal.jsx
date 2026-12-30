@@ -13,7 +13,8 @@ import { lockScroll, unlockScroll } from '../utils/scrollLock';
 import InternationalPhoneInput, { CountryFlag } from './common/InternationalPhoneInput';
 import CurrencyPriceDisplay from './common/CurrencyPriceDisplay';
 import { useCustomerCurrency } from '../context/CustomerCurrencyContext';
-import { parsePhoneNumber, extractPhoneString } from '../utils/countryCurrencyData';
+import { parsePhoneNumber, extractPhoneString } from '../utils/countryCurrencyData';
+import { walletMaxUse } from '../utils/walletLimit';
 
 // Helper to normalize time strings (e.g. '10:00' -> '10:00 AM') so dropdown options match cleanly
 function normalizeTimeStr(t) {
@@ -84,6 +85,7 @@ export default function BookingModal({
 
   // Customer Wallet Cashback & Loyalty State
   const [walletBalance, setWalletBalance] = useState(0);
+  const [walletInfo, setWalletInfo] = useState(null); // wallet answer: normal cashback + member credit
   const [useWalletCashback, setUseWalletCashback] = useState(false);
   const [loyaltyInfo, setLoyaltyInfo] = useState(null);
   const [platinumPerkChoice, setPlatinumPerkChoice] = useState('discount');
@@ -221,6 +223,7 @@ export default function BookingModal({
 
       // Fetch customer wallet & loyalty tier
       api.fetchCustomerWallet(clean).then(w => {
+        setWalletInfo(w || null);
         if (w && w.available_balance > 0) {
           setWalletBalance(w.available_balance);
         } else {
@@ -532,7 +535,7 @@ export default function BookingModal({
   const postTierTotal = Math.max(0, total - tierDiscount);
 
   // Wallet Deduction (Strictly 10% Discount/Benefit on post-tier net) & 10% Cashback Calculations
-  const maxWalletBenefit = Math.round(postTierTotal * 0.10);
+  const maxWalletBenefit = walletMaxUse(walletInfo, postTierTotal).max;
   const appliedWalletAmount = (useWalletCashback && walletBalance > 0) ? Math.min(walletBalance, maxWalletBenefit) : 0;
   const finalPayable = Math.max(0, postTierTotal - appliedWalletAmount);
   const projectedCashback = Math.round(finalPayable * 0.10);

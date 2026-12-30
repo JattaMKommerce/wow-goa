@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BellRing, CheckCircle2, Handshake, Loader2, Rocket, X } from 'lucide-react';
 import * as api from '../../services/api';
@@ -54,8 +54,9 @@ export function LaunchingSoonAd({ onNotify }) {
 }
 
 /* Popup when a vehicle (or "Notify me") is clicked: leave name + phone -> saved as a lead. */
-export function LaunchingSoonModal({ vehicle, onClose }) {
-  const [form, setForm] = useState({ name: '', phone: '', email: '' });
+export function LaunchingSoonModal({ vehicle, onClose, prefill }) {
+  // prefill (from Jenny): the name / phone / email the visitor gave her; auto = send it straight away
+  const [form, setForm] = useState({ name: prefill?.name || '', phone: prefill?.phone || '', email: prefill?.email || '' });
   const [state, setState] = useState({ busy: false, done: false, error: '' });
 
   useEffect(() => {
@@ -66,7 +67,7 @@ export function LaunchingSoonModal({ vehicle, onClose }) {
   }, [onClose]);
 
   const submit = async (e) => {
-    e.preventDefault();
+    if (e) e.preventDefault();
     const name = form.name.trim();
     const phone = form.phone.replace(/[^\d+]/g, '');
     if (!name) return setState({ busy: false, done: false, error: 'Please enter your name.' });
@@ -79,9 +80,9 @@ export function LaunchingSoonModal({ vehicle, onClose }) {
         email: form.email.trim(),
         source: 'Self Drive Launch',
         service: vehicle ? `Self Drive - ${vehicle.name}` : 'Self Drive - Launch updates',
-        notes: vehicle
+        notes: (vehicle
           ? `Wants to be notified when self drive launches. Interested in: ${vehicle.name} (${vehicle.category || ''}).`
-          : 'Wants to be notified when self drive launches.',
+          : 'Wants to be notified when self drive launches.') + (prefill?.auto ? ' (Given to Jenny, the video assistant.)' : ''),
       });
       try { window.dispatchEvent(new CustomEvent('realtime-lead-created')); } catch (err) { /* ignore */ }
       setState({ busy: false, done: true, error: '' });
@@ -89,6 +90,12 @@ export function LaunchingSoonModal({ vehicle, onClose }) {
       setState({ busy: false, done: false, error: 'Could not save right now. Please try again.' });
     }
   };
+
+  // Jenny already has their details: send them now (once), so the visitor sees the confirmation
+  const autoSent = useRef(false);
+  useEffect(() => {
+    if (prefill?.auto && !autoSent.current) { autoSent.current = true; submit(); }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return createPortal(
     <div className="sdl-modal-bg" onClick={onClose} role="dialog" aria-modal="true" aria-label="Self Drive launching soon">

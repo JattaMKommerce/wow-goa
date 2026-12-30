@@ -51,6 +51,7 @@ export default function ViatorCheckout({ t, sel, onBack }) {
     note.trim() ? `Special requests: ${note.trim()}` : '',
   ].filter((x) => x !== '').join('\n');
 
+
   const send = (e) => {
     if (!ready) { e.preventDefault(); setTried(true); }
   };

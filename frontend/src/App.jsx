@@ -16,7 +16,6 @@ import BookingModal from './components/BookingModal';
 import HotelBookingModal from './components/HotelBookingModal';
 import PackageDetailsModal from './components/PackageDetailsModal';
 import AIChatbot from './components/AIChatbot';
-import HannahLauncher from './components/HannahLauncher';
 import FlightResultsBar from './components/liteapi/flight/FlightResultsBar';
 import HotelResultsBar from './components/liteapi/hotel/HotelResultsBar';
 import ActivityResultsBar from './components/liteapi/experience/ActivityResultsBar';
@@ -42,7 +41,6 @@ import { AuthProvider } from './context/TaxiAuthContext';
 const CarsPage = lazyPage(() => import('./pages/customer/CarsPage'));
 const BikesPage = lazyPage(() => import('./pages/customer/BikesPage'));
 const HotelsPage = lazyPage(() => import('./pages/customer/HotelsPage'));
-const HotelbedsTestPage = lazyPage(() => import('./pages/customer/HotelbedsTestPage'));
 const FlightsPage = lazyPage(() => import('./pages/customer/FlightsPage'));
 const CarDetailsPage = lazyPage(() => import('./pages/customer/CarDetailsPage'));
 const BikeDetailsPage = lazyPage(() => import('./pages/customer/BikeDetailsPage'));
@@ -85,7 +83,9 @@ const HireGuidePage = lazyPage(() => import('./pages/guide/HireGuidePage'));
 const MyGuideBookingsPage = lazyPage(() => import('./pages/guide/MyGuideBookingsPage'));
 const TribePage = lazyPage(() => import('./pages/tribe/TribePage'));
 const FixedDeparturesPage = lazyPage(() => import('./pages/fixeddeparture/FixedDeparturesPage'));
-const FdxPages = lazyPage(() => import('./pages/fixeddeparture/FdxPages'));   // the 3 kinds (no flight / with flight / choose own)
+const FdxPages = lazyPage(() => import('./pages/fixeddeparture/FdxPages'));
+const MembershipPage = lazyPage(() => import('./pages/membership/MembershipPage'));   // WOW GOA Membership plans
+const CommunityPage = lazyPage(() => import('./pages/membership/CommunityPage'));     // members' Community   // the 3 kinds (no flight / with flight / choose own)
 // /fixed-departures and the 3 kinds' pages; any other /fixed-departures/{id} is an older package page.
 const isFdxPath = (p) => p === '/fixed-departures' || p === '/fixed-departures/' || /^\/fixed-departures\/(no-flight|with-flight|choose-own)(\/|$)/.test(p);
 const FdHeaderBar = React.lazy(() => import('./components/fixeddeparture/FdHeaderBar'));
@@ -121,6 +121,46 @@ import {
 import * as api from './services/api';
 import { getTodayDateStr, addDays, validateBookingDates } from './utils/dateUtils';
 import { normalizeVehicleType } from './utils/vehicleHelper';
+
+// Every first part of an address the site can show (website pages, portals, logins, and the
+// page names the site itself writes into the address bar). Anything else gets "Page not found".
+const KNOWN_SITE_SEGMENTS = new Set([
+  '', 'index.html', 'account', 'activities', 'activity', 'activity-vendor', 'admin', 'app', 'b2b', 'bikes',
+  'cabs', 'cars', 'chauffer', 'chauffeur', 'community', 'craft', 'craftmytrip', 'custom-trip', 'customer',
+  'dashboard', 'download', 'download-app', 'driver', 'fixed-departures', 'flight', 'flight-vendor', 'flights',
+  'get-app', 'guide', 'guide-portal', 'guides', 'hire-a-guide', 'hire-guide', 'hotel', 'hotel-pms',
+  'hotel-vendor', 'hotels', 'membership', 'my-guide-bookings', 'packages', 'portal', 'register', 'sales',
+  'self-drive', 'selfdrive', 'set-password', 'sightseeing', 'sightseeing-activities', 'storefront',
+  'stranger-trips', 'sub-admin', 'subadmin', 'super-admin', 'superadmin', 'taxi', 'tribe', 'v', 'vehicle',
+  'vehicles', 'vendor', 'visa',
+  // page names the site puts in the address bar itself
+  'activity-details', 'bike-details', 'car-details', 'customize', 'download-apk', 'explore', 'ai-planner',
+  'flight-booking', 'flight-details', 'hotel-details', 'package-details', 'vehicle-details', 'vendor-storefront'
+]);
+function isKnownSitePath(pathname) {
+  const first = String(pathname || '/').replace(/^\/+/, '').split('/')[0].toLowerCase();
+  if (KNOWN_SITE_SEGMENTS.has(first)) return true;
+  if (first.startsWith('taxi')) return true; // taxi portal pages: /taxi-portal, /taxi-fleet, ...
+  return false;
+}
+
+function PageNotFound({ onHome }) {
+  return (
+    <div className="d-flex align-items-center justify-content-center px-3" style={{ minHeight: '100vh', background: 'linear-gradient(135deg,#0D1B2E 0%,#1a3050 100%)' }}>
+      <div className="text-center" style={{ maxWidth: 440 }}>
+        <img src="/wowgoa-logo.png" alt="WOW GOA" style={{ height: 64, marginBottom: 24 }} />
+        <div className="fw-bold" style={{ fontSize: '4rem', lineHeight: 1, color: '#FF6333' }}>404</div>
+        <h2 className="fw-bold text-white mt-2 mb-2" style={{ fontSize: '1.5rem' }}>Page not found</h2>
+        <p className="mb-4" style={{ color: 'rgba(255,255,255,0.65)' }}>
+          The page you opened does not exist or has moved. Please check the address, or go back to the home page.
+        </p>
+        <button type="button" className="btn px-5 py-2 fw-bold text-white rounded-pill" style={{ background: 'linear-gradient(90deg,#FF6333,#FF8A00)' }} onClick={onHome}>
+          Go to Home
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export default function App() {
   const { liveConfig } = useSiteConfig();
@@ -166,6 +206,7 @@ export default function App() {
         return 'activities';
       }
       if (p.startsWith('/craft')) return 'craftmytrip';
+      if (p === '/custom-trip') return 'custom-trip';
       if (p.startsWith('/hotels')) {
         const savedTab = sessionStorage.getItem('tg_activeTab');
         if (savedTab === 'hotel-details' && sessionStorage.getItem('tg_selectedDetailItem')) {
@@ -226,6 +267,13 @@ export default function App() {
     return 'selfdrive';
   });
   const [currentPath, setCurrentPath] = useState(() => (typeof window !== 'undefined' ? window.location.pathname.toLowerCase() : '/'));
+  // "Page not found": only for an address typed or opened from a link that the site does not have.
+  // Kept as the address it was found on, so it goes away as soon as the visitor moves to another page.
+  const [notFoundPath] = useState(() => {
+    if (typeof window === 'undefined') return null;
+    const p = window.location.pathname.toLowerCase();
+    return isKnownSitePath(p) ? null : p;
+  });
   const path = currentPath;
   const customerCurrency = useCustomerCurrency();
   useDisplayCurrency(); // redraw prices when the customer changes currency in the top bar
@@ -1313,9 +1361,12 @@ export default function App() {
           setSearchQuery(itemName);
         }
         try { sessionStorage.setItem('tg_activeTab', resolved); } catch (_) {}
-        setTimeout(() => {
-          document.getElementById('results-section')?.scrollIntoView({ behavior: 'smooth' });
-        }, 80);
+        // The assistant (detail.top) opens the page at its search box, like a menu click; the chatbot shows the results
+        if (!e?.detail?.top) {
+          setTimeout(() => {
+            document.getElementById('results-section')?.scrollIntoView({ behavior: 'smooth' });
+          }, 80);
+        }
       }
 
       // Scroll to top
@@ -1342,6 +1393,12 @@ export default function App() {
     } else if (user.role === 'customer' || user.role === 'user') {
       targetTab = 'dashboard';
       targetPath = '/dashboard';
+      // Membership / Community asked the visitor to sign in: bring them back there
+      try {
+        const back = sessionStorage.getItem('wg_after_login') || '';
+        sessionStorage.removeItem('wg_after_login');
+        if (/^\/(membership|community)(\/[a-z0-9-]+)?$/i.test(back)) { targetTab = 'membership'; targetPath = back; }
+      } catch (e) {}
     } else if (user.role === 'sales_head' || user.role === 'sales_executive') {
       targetTab = 'portal';
       targetPath = '/sales';
@@ -1977,18 +2034,6 @@ export default function App() {
     );
   }
 
-  // ─── HOTELBEDS TEST BOOKING FLOW (test environment, no real reservations) ──
-  if (path === '/hotelbeds-test') {
-    return (
-      <HotelbedsTestPage
-        onNavigateHome={() => {
-          handleTabChange('selfdrive');
-          window.history.pushState(null, '', '/');
-        }}
-      />
-    );
-  }
-
   // ─── DIRECT APK DOWNLOAD / INSTALLATION PAGE ──────────────────────────────
   if (path.startsWith('/download') || path === '/download-app' || path === '/get-app' || path === '/app' || activeTab === 'download-apk') {
     return (
@@ -2009,6 +2054,29 @@ export default function App() {
   //     /stranger-trips/{slug}) — always render even when opened from Instagram/social WebViews ───
   if (path === '/stranger-trips' || path.startsWith('/stranger-trips/') || path === '/tribe' || path.startsWith('/tribe/')) {
     return <TribePage path={path} />;
+  }
+
+  // ─── WOW GOA Membership (/membership) and the Community (/community, /community/{post}) ───
+  if (path === '/membership' || path === '/community' || path.startsWith('/community/')) {
+    const goPath = (p) => { window.history.pushState({}, '', p); setCurrentPath(p.toLowerCase()); window.scrollTo(0, 0); };
+    return (
+      <>
+        <Navbar
+          activeTab="membership"
+          setActiveTab={handleTabChange}
+          currentUser={currentUser}
+          triggerOpenLogin={() => setShowLoginModal(true)}
+          onOpenLogin={() => setShowLoginModal(true)}
+          onLogout={handleLogout}
+          isOverHero={false}
+          flightResults
+        />
+        {path === '/membership'
+          ? <MembershipPage currentUser={currentUser} onOpenLogin={() => setShowLoginModal(true)} onNavigate={goPath} />
+          : <CommunityPage key={currentUser ? currentUser.id || 'in' : 'out'} onOpenLogin={() => setShowLoginModal(true)} onNavigate={goPath} />}
+        <LoginModal isOpen={showLoginModal} onClose={() => setShowLoginModal(false)} onLogin={handleLogin} />
+      </>
+    );
   }
 
   // ─── Fixed Departures: flight on a set date + Goa hotel (Deluxe / Premium / VIP) ───
@@ -2080,6 +2148,11 @@ export default function App() {
         isNativeApp={isNativeApp}
       />
     );
+  }
+
+  // ─── PAGE NOT FOUND ────────────────────────────────────────────────────────
+  if (notFoundPath && path === notFoundPath) {
+    return <PageNotFound onHome={() => { window.location.href = '/'; }} />;
   }
 
   // ─── B2B TRAVEL AGENT / PARTNER PORTAL ROUTING ────────────────────────────
@@ -3582,7 +3655,6 @@ export default function App() {
       />
 
       {/* Floating AI Chatbot & Widgets */}
-      {activeTab !== 'portal' && <HannahLauncher />}
       <AIChatbot />
       <PopupRenderer popups={liveConfig?.popups || []} onAction={() => {}} />
 

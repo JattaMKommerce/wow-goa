@@ -44,7 +44,7 @@ import AdminDriverManagement from './AdminDriverManagement';
 import AdminReviewsManagement from './AdminReviewsManagement';
 import TripPackagesManagementView from '../../components/admin/TripPackagesManagementView';
 import NotificationSoundToggle from '../../components/common/NotificationSoundToggle';
-import { handleIncomingNotifications, registerSeenNotifications, getRelativeTimeString, parseNotificationTitleAndStatus } from '../../utils/notificationSound';
+import { handleIncomingNotifications, registerSeenNotifications, getRelativeTimeString, parseNotificationTitleAndStatus, parseNotificationDate } from '../../utils/notificationSound';
 
 const SIDEBAR_GROUPS = [
   {
@@ -668,34 +668,86 @@ export default function AdminPortalPage({
     }
   });
 
+  // Live Notifications: tidy list (newest first, no duplicates, only recent bookings, with a kind for the filter tabs)
+  const [notifFilter, setNotifFilter] = useState('all');
+  const [notifShowCount, setNotifShowCount] = useState(20);
+
+  const wgNotifKind = (title, message, type) => {
+    const t = `${title} ${message}`.toLowerCase();
+    if (String(type || '').includes('lead') || String(type || '').includes('enquiry') || /\blead\b|enquiry|inquir/.test(t)) return 'lead';
+    if (/payment|verify|utr|refund|paid|wallet/.test(t)) return 'payment';
+    return 'booking';
+  };
+
+  // The old assistant was called Hannah; show it with the new name
+  const wgNotifText = (s) => String(s || '').replace(/Hannah \(video receptionist\)/gi, 'Jenny (AI assistant)').replace(/\bHannah\b/g, 'Jenny');
+
   const mergedAdminNotifications = React.useMemo(() => {
     const notifMap = new Map();
+    const seen = new Set();
+    const backendText = [];
 
-    // 1. Authoritative Backend Notifications from database
+    // 1. Backend notifications (one row is saved per admin user, so the same alert can come more than once)
     (backendNotifs || []).forEach(n => {
+      const title = wgNotifText(n.title || 'System Notification');
+      const message = wgNotifText(n.message || '');
+      const dupKey = `${n.type || ''}|${n.reference_id || ''}|${title}|${message}`;
+      if (seen.has(dupKey)) {
+        // keep it unread if any copy is unread
+        if (!n.is_read) {
+          for (const v of notifMap.values()) {
+            if (v.dupKey === dupKey) { v.isActionable = true; v.is_read = 0; }
+          }
+        }
+        for (const v of notifMap.values()) {
+          if (v.dupKey === dupKey) v.ids.push(String(n.id));
+        }
+        return;
+      }
+      seen.add(dupKey);
       const isB2B = n.type?.includes('b2b') || n.b2b_partner_id;
+      const kind = wgNotifKind(title, message, n.type);
+      const type = String(n.type || '');
+      let tab = 'bookings';
+      if (isB2B) tab = 'b2b_commission_bookings';
+      else if (type.includes('tribe')) tab = 'tribe_departures';
+      else if (type === 'storefront_lead') tab = 'storefront_leads';
+      else if (type === 'custom_enquiry') tab = 'enquiries';
+      else if (kind === 'lead') tab = 'leads';
+      backendText.push(`${title} ${message}`);
       notifMap.set(String(n.id), {
         id: String(n.id),
-        title: n.title || 'System Notification',
-        message: n.message || '',
+        ids: [String(n.id)],
+        dupKey,
+        kind,
+        title,
+        message,
         time: n.created_at ? String(n.created_at).slice(0, 16) : 'Recent',
-        color: isB2B ? '#3b82f6' : '#FF6333',
-        tab: isB2B ? 'b2b_commission_bookings' : 'bookings',
+        color: isB2B ? '#3b82f6' : (kind === 'lead' ? '#a855f7' : kind === 'payment' ? '#22c55e' : '#FF6333'),
+        tab,
         isActionable: !n.is_read,
         is_read: n.is_read
       });
     });
 
-    // 2. Real-time bookings from live sync
+    // 2. Bookings from live sync: only the last 7 days, and not when a backend alert already covers the same booking
+    const weekAgo = Date.now() - 7 * 86400000;
     (liveBookings || []).forEach(b => {
+      const created = parseNotificationDate(b.created_at);
+      if (!created || created.getTime() < weekAgo) return;
+      const bid = String(b.id || '');
+      if (bid && backendText.some(t => t.includes(bid))) return;
       const cat = getAdminBookingCategory(b);
       const isActionable = b.status === 'Draft' || b.status === 'Pending' || b.status === 'Payment Verification Pending' || b.status === 'New' || b.status === 'CONFIRMED' || b.status === 'Confirmed';
       const bKey = `b-${b.id}`;
       if (!notifMap.has(bKey)) {
+        const title = `${cat.type} #${b.id}`;
+        const message = `${b.name || b.customer_name || 'Customer'} — ${b.item_name || 'Item'} (${b.status || 'Enquiry'} • ₹${parseFloat(b.total_paid || b.total_amount || b.amount_paid || 0).toLocaleString('en-IN')})`;
         notifMap.set(bKey, {
           id: bKey,
-          title: `${cat.type} #${b.id}`,
-          message: `${b.name || b.customer_name || 'Customer'} — ${b.item_name || 'Item'} (${b.status || 'Enquiry'} • ₹${parseFloat(b.total_paid || b.total_amount || b.amount_paid || 0).toLocaleString('en-IN')})`,
+          kind: b.status === 'Payment Verification Pending' ? 'payment' : 'booking',
+          title,
+          message,
           time: b.created_at ? String(b.created_at).slice(0, 16) : 'Recent',
           color: cat.color,
           tab: cat.tab,
@@ -705,53 +757,57 @@ export default function AdminPortalPage({
       }
     });
 
-    return Array.from(notifMap.values());
+    // 3. Newest first
+    const ts = (n) => parseNotificationDate(n.time)?.getTime() || 0;
+    return Array.from(notifMap.values()).sort((a, b) => ts(b) - ts(a));
   }, [backendNotifs, liveBookings, readNotifIds]);
 
   const activeAdminNotifications = mergedAdminNotifications.filter(n => !clearedNotifIds.includes(n.id));
-  const adminUnreadCount = activeAdminNotifications.filter(n => n.isActionable && !readNotifIds.includes(n.id) && !n.is_read).length;
+  const isAdminNotifUnread = (n) => n.isActionable && !readNotifIds.includes(n.id) && !n.is_read;
+  const adminUnreadCount = activeAdminNotifications.filter(isAdminNotifUnread).length;
+  const adminNotifCounts = {
+    all: activeAdminNotifications.length,
+    booking: activeAdminNotifications.filter(n => n.kind === 'booking').length,
+    lead: activeAdminNotifications.filter(n => n.kind === 'lead').length,
+    payment: activeAdminNotifications.filter(n => n.kind === 'payment').length
+  };
+  const filteredAdminNotifications = notifFilter === 'all' ? activeAdminNotifications : activeAdminNotifications.filter(n => n.kind === notifFilter);
+
+  // Keep the saved read / cleared lists small (the newest 500 ids)
+  const wgSaveIds = (key, ids) => {
+    const trimmed = Array.from(new Set(ids)).slice(-500);
+    try { localStorage.setItem(key, JSON.stringify(trimmed)); } catch (err) {}
+    return trimmed;
+  };
 
   const handleAdminMarkAllRead = async (e) => {
     if (e) e.stopPropagation();
-    const allIds = activeAdminNotifications.map(n => n.id);
-    setReadNotifIds(allIds);
-    try {
-      localStorage.setItem('admin_read_notifs', JSON.stringify(allIds));
-    } catch (err) {}
+    setReadNotifIds(wgSaveIds('admin_read_notifs', activeAdminNotifications.map(n => n.id)));
     await api.markNotificationRead(null, { role: 'admin', userId: currentUser?.id || 'admin', all: true });
     loadAllAdminData();
   };
 
   const handleAdminClearAll = async (e) => {
     if (e) e.stopPropagation();
-    const allIds = [...clearedNotifIds, ...mergedAdminNotifications.map(n => n.id)];
-    setClearedNotifIds(allIds);
-    try {
-      localStorage.setItem('admin_cleared_notifs', JSON.stringify(allIds));
-    } catch (err) {}
+    if (!window.confirm('Clear all notifications from this list?')) return;
+    setClearedNotifIds(wgSaveIds('admin_cleared_notifs', [...clearedNotifIds, ...mergedAdminNotifications.map(n => n.id)]));
     await api.clearNotifications({ role: 'admin', userId: currentUser?.id || 'admin' });
     loadAllAdminData();
   };
 
   const handleAdminDismissNotification = (e, id) => {
     e.stopPropagation();
-    const updated = [...clearedNotifIds, id];
-    setClearedNotifIds(updated);
-    try {
-      localStorage.setItem('admin_cleared_notifs', JSON.stringify(updated));
-    } catch (err) {}
+    setClearedNotifIds(wgSaveIds('admin_cleared_notifs', [...clearedNotifIds, id]));
   };
 
   const handleAdminNotificationClick = async (n) => {
     if (!readNotifIds.includes(n.id)) {
-      const updated = [...readNotifIds, n.id];
-      setReadNotifIds(updated);
-      try {
-        localStorage.setItem('admin_read_notifs', JSON.stringify(updated));
-      } catch (err) {}
+      setReadNotifIds(wgSaveIds('admin_read_notifs', [...readNotifIds, n.id]));
     }
     if (!String(n.id).startsWith('b-')) {
-      await api.markNotificationRead(n.id, { role: 'admin', userId: currentUser?.id || 'admin' });
+      for (const nid of (n.ids || [n.id])) {
+        await api.markNotificationRead(nid, { role: 'admin', userId: currentUser?.id || 'admin' });
+      }
     }
     setAdminActiveTab(n.tab);
     setShowNotificationDropdown(false);
@@ -1178,75 +1234,145 @@ export default function AdminPortalPage({
                     </div>
                   </div>
 
-                  <div style={{ maxHeight: '320px', overflowY: 'auto', paddingRight: '4px' }}>
-                    {activeAdminNotifications.length === 0 ? (
+                  {/* Filter tabs */}
+                  <div className="d-flex gap-1 px-3 py-2 flex-wrap" style={{ borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+                    {[
+                      { key: 'all', label: 'All' },
+                      { key: 'booking', label: 'Bookings' },
+                      { key: 'lead', label: 'Leads' },
+                      { key: 'payment', label: 'Payments' }
+                    ].map(f => {
+                      const on = notifFilter === f.key;
+                      return (
+                        <button
+                          key={f.key}
+                          type="button"
+                          className="btn btn-sm rounded-pill border-0 fw-semibold"
+                          style={{
+                            fontSize: '0.68rem',
+                            padding: '0.2rem 0.6rem',
+                            background: on ? '#FF6333' : 'rgba(255,255,255,0.07)',
+                            color: on ? '#fff' : 'rgba(255,255,255,0.7)'
+                          }}
+                          onClick={() => { setNotifFilter(f.key); setNotifShowCount(20); }}
+                        >
+                          {f.label} <span style={{ opacity: 0.75 }}>{adminNotifCounts[f.key]}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div style={{ maxHeight: '380px', overflowY: 'auto', paddingRight: '4px' }}>
+                    {filteredAdminNotifications.length === 0 ? (
                       <div className="p-4 text-center text-white-50 small">
-                        No active notifications
+                        <CheckCircle2 size={22} className="mb-2 opacity-50" />
+                        <div>You're all caught up</div>
                       </div>
                     ) : (
-                      activeAdminNotifications.slice(0, 7).map((n) => {
-                        const isUnread = !readNotifIds.includes(n.id) && n.isActionable;
-                        const { cleanTitle, status, badgeStyle } = parseNotificationTitleAndStatus(n.title, n.message);
-                        return (
-                          <div
-                            key={n.id}
-                            className="px-3 py-2.5 border-bottom border-secondary border-opacity-10 cursor-pointer d-flex align-items-start justify-content-between gap-2"
-                            style={{ background: isUnread ? 'rgba(255,99,51,0.08)' : 'transparent', transition: 'background 0.15s' }}
-                            onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,255,255,0.06)'}
-                            onMouseLeave={e => e.currentTarget.style.background = isUnread ? 'rgba(255,99,51,0.08)' : 'transparent'}
-                            onClick={() => handleAdminNotificationClick(n)}
-                          >
-                            <div className="d-flex align-items-start gap-2 flex-grow-1 overflow-hidden pe-1">
-                              <div className="rounded-circle mt-1 flex-shrink-0" style={{ width: '8px', height: '8px', background: n.color || '#FF6333' }}></div>
-                              <div className="flex-grow-1 overflow-hidden">
-                                <div className="d-flex flex-wrap align-items-center gap-1.5 mb-0.5">
-                                  <span
-                                    className="fw-bold text-white"
-                                    style={{
-                                      fontSize: '0.80rem',
-                                      display: '-webkit-box',
-                                      WebkitLineClamp: 2,
-                                      WebkitBoxOrient: 'vertical',
-                                      overflow: 'hidden',
-                                      lineHeight: 1.3
-                                    }}
-                                  >
-                                    {cleanTitle}
-                                  </span>
-                                  {status && (
-                                    <span
-                                      className="badge px-1.5 py-0.5 rounded-1 fw-semibold"
-                                      style={{
-                                        fontSize: '0.60rem',
-                                        background: badgeStyle?.bg || 'rgba(255,255,255,0.1)',
-                                        color: badgeStyle?.text || '#fff',
-                                        border: `1px solid ${badgeStyle?.border || 'rgba(255,255,255,0.2)'}`
-                                      }}
-                                    >
-                                      {status}
-                                    </span>
-                                  )}
+                      (() => {
+                        const startToday = new Date(); startToday.setHours(0, 0, 0, 0);
+                        const startYesterday = startToday.getTime() - 86400000;
+                        const groupOf = (n) => {
+                          const d = parseNotificationDate(n.time);
+                          if (!d) return 'Today';
+                          if (d.getTime() >= startToday.getTime()) return 'Today';
+                          if (d.getTime() >= startYesterday) return 'Yesterday';
+                          return 'Earlier';
+                        };
+                        const KindIcon = { lead: UserPlus, payment: Wallet, booking: Briefcase };
+                        let lastGroup = null;
+                        return filteredAdminNotifications.slice(0, notifShowCount).map((n) => {
+                          const isUnread = isAdminNotifUnread(n);
+                          const { cleanTitle, status, badgeStyle } = parseNotificationTitleAndStatus(n.title, n.message);
+                          const group = groupOf(n);
+                          const showHeader = group !== lastGroup;
+                          lastGroup = group;
+                          const Icon = KindIcon[n.kind] || Bell;
+                          return (
+                            <React.Fragment key={n.id}>
+                              {showHeader && (
+                                <div className="px-3 pt-2 pb-1 text-uppercase fw-bold" style={{ fontSize: '0.6rem', letterSpacing: '0.08em', color: 'rgba(255,255,255,0.4)', background: 'rgba(0,0,0,0.12)' }}>
+                                  {group}
                                 </div>
-                                <div className="text-white-50" style={{ fontSize: '0.72rem', lineHeight: 1.35, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                                  {n.message}
+                              )}
+                              <div
+                                className="px-3 py-2.5 border-bottom border-secondary border-opacity-10 cursor-pointer d-flex align-items-start justify-content-between gap-2"
+                                style={{
+                                  background: isUnread ? 'rgba(255,99,51,0.08)' : 'transparent',
+                                  borderLeft: `3px solid ${isUnread ? (n.color || '#FF6333') : 'transparent'}`,
+                                  opacity: isUnread ? 1 : 0.7,
+                                  transition: 'background 0.15s'
+                                }}
+                                onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,255,255,0.06)'}
+                                onMouseLeave={e => e.currentTarget.style.background = isUnread ? 'rgba(255,99,51,0.08)' : 'transparent'}
+                                onClick={() => handleAdminNotificationClick(n)}
+                                title="Click to open"
+                              >
+                                <div className="d-flex align-items-start gap-2 flex-grow-1 overflow-hidden pe-1">
+                                  <div className="rounded-circle flex-shrink-0 d-flex align-items-center justify-content-center" style={{ width: '26px', height: '26px', marginTop: '1px', background: `${n.color || '#FF6333'}26`, color: n.color || '#FF6333' }}>
+                                    <Icon size={13} />
+                                  </div>
+                                  <div className="flex-grow-1 overflow-hidden">
+                                    <div className="d-flex flex-wrap align-items-center gap-1.5 mb-0.5">
+                                      <span
+                                        className={isUnread ? 'fw-bold text-white' : 'fw-semibold text-white'}
+                                        style={{
+                                          fontSize: '0.80rem',
+                                          display: '-webkit-box',
+                                          WebkitLineClamp: 2,
+                                          WebkitBoxOrient: 'vertical',
+                                          overflow: 'hidden',
+                                          lineHeight: 1.3
+                                        }}
+                                      >
+                                        {cleanTitle}
+                                      </span>
+                                      {status && (
+                                        <span
+                                          className="badge px-1.5 py-0.5 rounded-1 fw-semibold"
+                                          style={{
+                                            fontSize: '0.60rem',
+                                            background: badgeStyle?.bg || 'rgba(255,255,255,0.1)',
+                                            color: badgeStyle?.text || '#fff',
+                                            border: `1px solid ${badgeStyle?.border || 'rgba(255,255,255,0.2)'}`
+                                          }}
+                                        >
+                                          {status}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-white-50" style={{ fontSize: '0.72rem', lineHeight: 1.35, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                                      {n.message}
+                                    </div>
+                                    <div className="text-white-50 opacity-50 mt-1" style={{ fontSize: '0.65rem' }}>
+                                      {getRelativeTimeString(n.time)}
+                                    </div>
+                                  </div>
                                 </div>
-                                <div className="text-white-50 opacity-50 mt-1" style={{ fontSize: '0.65rem' }}>
-                                  {getRelativeTimeString(n.time || n.created_at)}
-                                </div>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm p-0 text-white-50 border-0 flex-shrink-0 ms-1 opacity-75"
+                                  style={{ background: 'transparent' }}
+                                  title="Remove from list"
+                                  onClick={(e) => handleAdminDismissNotification(e, n.id)}
+                                >
+                                  <X size={13} />
+                                </button>
                               </div>
-                            </div>
-                            <button
-                              type="button"
-                              className="btn btn-sm p-0 text-white-50 border-0 flex-shrink-0 ms-1 opacity-75"
-                              style={{ background: 'transparent' }}
-                              title="Dismiss notification"
-                              onClick={(e) => handleAdminDismissNotification(e, n.id)}
-                            >
-                              <X size={13} />
-                            </button>
-                          </div>
-                        );
-                      })
+                            </React.Fragment>
+                          );
+                        });
+                      })()
+                    )}
+                    {filteredAdminNotifications.length > notifShowCount && (
+                      <button
+                        type="button"
+                        className="btn btn-sm w-100 border-0 text-white-50 py-2"
+                        style={{ fontSize: '0.72rem', background: 'transparent' }}
+                        onClick={() => setNotifShowCount(c => c + 20)}
+                      >
+                        Show more ({filteredAdminNotifications.length - notifShowCount} left)
+                      </button>
                     )}
                   </div>
 
@@ -1256,11 +1382,11 @@ export default function AdminPortalPage({
                       className="btn btn-sm w-100 text-warning fw-bold py-1 border-0"
                       style={{ fontSize: '0.75rem', background: 'rgba(255,159,28,0.08)' }}
                       onClick={() => {
-                        setAdminActiveTab('bookings');
+                        setAdminActiveTab(notifFilter === 'lead' ? 'leads' : 'bookings');
                         setShowNotificationDropdown(false);
                       }}
                     >
-                      View All Bookings ({activeAdminNotifications.length}) →
+                      {notifFilter === 'lead' ? 'Open Lead Management →' : 'Open Bookings page →'}
                     </button>
                   </div>
                 </div>

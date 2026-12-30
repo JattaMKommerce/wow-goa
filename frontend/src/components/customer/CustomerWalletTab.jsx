@@ -37,6 +37,7 @@ const TRANSACTION_TYPE_CONFIG = {
   CASHBACK_REVERSED: { label: 'Cashback Reversed',  icon: <ArrowDownLeft size={14} />,  color: '#dc2626', bg: '#fee2e2' },
   CASHBACK_EXPIRED:  { label: 'Cashback Expired',   icon: <Clock size={14} />,          color: '#6b7280', bg: '#f3f4f6' },
   WALLET_REFUND:     { label: 'Wallet Refund',       icon: <CheckCircle2 size={14} />,   color: '#0891b2', bg: '#cffafe' },
+  MEMBER_CREDIT:     { label: 'Member Credit',       icon: <Gift size={14} />,           color: '#b45309', bg: '#fef3c7' },
 };
 
 function fmtCurrency(v) { return '₹' + Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -116,7 +117,7 @@ export default function CustomerWalletTab({ currentUser, onNavigateTab, onNaviga
 
   const filteredTx = (wallet.transactions || []).filter(tx => {
     if (filterType === 'ALL') return true;
-    if (filterType === 'EARNED') return tx.transaction_type === 'CASHBACK_CREDIT' || tx.transaction_type === 'WALLET_REFUND';
+    if (filterType === 'EARNED') return tx.transaction_type === 'CASHBACK_CREDIT' || tx.transaction_type === 'WALLET_REFUND' || tx.transaction_type === 'MEMBER_CREDIT';
     if (filterType === 'USED')    return tx.transaction_type === 'CASHBACK_USED';
     if (filterType === 'EXPIRED') return tx.transaction_type === 'CASHBACK_EXPIRED' || tx.transaction_type === 'CASHBACK_REVERSED';
     return true;
@@ -343,7 +344,7 @@ export default function CustomerWalletTab({ currentUser, onNavigateTab, onNaviga
           <div>
             {filteredTx.map((tx, idx) => {
               const cfg = TRANSACTION_TYPE_CONFIG[tx.transaction_type] || TRANSACTION_TYPE_CONFIG['CASHBACK_CREDIT'];
-              const isCredit = tx.transaction_type === 'CASHBACK_CREDIT' || tx.transaction_type === 'WALLET_REFUND';
+              const isCredit = tx.transaction_type === 'CASHBACK_CREDIT' || tx.transaction_type === 'WALLET_REFUND' || tx.transaction_type === 'MEMBER_CREDIT';
               return (
                 <div
                   key={tx.id || idx}

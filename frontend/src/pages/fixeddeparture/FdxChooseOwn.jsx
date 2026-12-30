@@ -6,6 +6,7 @@ import { FlightLine, Counter, AddOnPicks, AddOnLines, addOnCost } from '../../co
 import { loadFdxState, saveFdxState, startFdxPick } from '../../components/fixeddeparture/fdxPick';
 import { startFdPick } from '../../components/fixeddeparture/fdPick';
 import '../../components/fixeddeparture/fixedDeparture.css';
+import { FdxStepBar } from '../../components/fixeddeparture/FdxSteps';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -209,6 +210,7 @@ export default function ChooseOwnPage({ kind, go }) {
   const fromName = nameOf(fromCity) || cityShort(origin) || origin;
   const demo = (cities && cities.demo) || (dates && dates.demo);
 
+
   // calendar of the month on screen
   const cells = [];
   if (month) {
@@ -255,6 +257,7 @@ export default function ChooseOwnPage({ kind, go }) {
       </div>
       <div className="wfd-wrap">
         <button type="button" className="wfd-btn" onClick={() => go('/fixed-departures')} style={{ marginBottom: 12 }}><ArrowLeft size={14} />All Fixed Departures</button>
+        <FdxStepBar slug="choose-own" active={!origin ? 0 : !flightOk ? 1 : !hotelOk ? 2 : 4} />
 
         {demo && (
           <div className="wfd-demo" style={{ margin: '0 0 14px' }}>

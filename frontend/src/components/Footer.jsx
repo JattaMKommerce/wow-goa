@@ -263,6 +263,18 @@ export default function Footer({ setActiveTab, compact = false }) {
                     <span>Goa Tourist e-Visa</span>
                   </a>
                 </li>
+                <li className="mb-2">
+                  <a href="/membership" className="footer-link d-flex align-items-center gap-1.5 text-decoration-none">
+                    <Globe size={13} className="text-warning" />
+                    <span>WOW GOA Membership</span>
+                  </a>
+                </li>
+                <li className="mb-2">
+                  <a href="/community" className="footer-link d-flex align-items-center gap-1.5 text-decoration-none">
+                    <Globe size={13} className="text-warning" />
+                    <span>Travellers' Community</span>
+                  </a>
+                </li>
               </ul>
             </div>
 

@@ -849,12 +849,13 @@ export default function SelfDriveCategoryShowcase({
 
   const hasAnyMatches = twoWheelers.length > 0 || fourWheelers.length > 0 || luxuryCars.length > 0;
 
+
   return (
     <section className="sd-category-showcase-section" id="self-drive-categories" ref={sectionRef}>
       <div className="container px-md-3">
         {fdx && <FdxPickBar pick={fdx} add={fdxCar} onCancel={() => { setFdx(null); setFdxCar(null); }} />}
         {SELF_DRIVE_LAUNCHING_SOON && !fdx && <LaunchingSoonAd onNotify={() => setNotify({ vehicle: null })} />}
-        {notify && <LaunchingSoonModal vehicle={notify.vehicle} onClose={() => setNotify(null)} />}
+        {notify && <LaunchingSoonModal vehicle={notify.vehicle} prefill={notify.prefill} onClose={() => setNotify(null)} />}
         {gridCat ? (
           <SelfDriveGrid
             category={gridCat}

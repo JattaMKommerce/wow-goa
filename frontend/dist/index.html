@@ -53,7 +53,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@300;400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;0,800;0,900;1,600;1,700;1,800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- ================= Brand intro (wowgoa.in) =================
          Plain HTML so it starts playing immediately, while the app bundle
-         loads underneath. Plays on every load/refresh of the home page (/, /home, /self-drive).
+         loads underneath. Plays on every full page load / refresh of the home page (/, /home, /self-drive).
+         Moving around inside the site (no reload) does not play it again.
          Never shown: deep links, native app / WebViews, bots, Save-Data/2G,
          reduced-motion users, or with ?nointro in the URL.
          Assets: /public/intro/ (intro.webm, intro.mp4, intro-poster.jpg) -->
@@ -147,16 +148,17 @@
     </script>
     <!-- ALL-IN-ONE hub: device id + exact login location (only if the person allows it in the browser) -->
     <script src="https://hub.jattamkommerce.com/sdk/geo.js" defer></script>
-    <script type="module" crossorigin src="/assets/index-CnXEslDA.js"></script>
+    <script type="module" crossorigin src="/assets/index-fp7A387e.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-aKtaBQYM.js">
-    <link rel="modulepreload" crossorigin href="/assets/vendor-react-DpZHknTo.js">
+    <link rel="modulepreload" crossorigin href="/assets/vendor-react-CPWm1Wuh.js">
     <link rel="modulepreload" crossorigin href="/assets/vendor-ui-D1CsKERz.js">
-    <link rel="modulepreload" crossorigin href="/assets/mockData-CYHhSCIL.js">
-    <link rel="modulepreload" crossorigin href="/assets/api-Z8H4zwn3.js">
-    <link rel="modulepreload" crossorigin href="/assets/CustomerCurrencyContext-DOWuvjFj.js">
+    <link rel="modulepreload" crossorigin href="/assets/mockData-D62Ipopw.js">
+    <link rel="modulepreload" crossorigin href="/assets/api-DcHH_2oY.js">
+    <link rel="modulepreload" crossorigin href="/assets/currencyService-Bo-e7cif.js">
+    <link rel="modulepreload" crossorigin href="/assets/CustomerCurrencyContext-aHeGPKsD.js">
     <link rel="modulepreload" crossorigin href="/assets/dateUtils-DO0FYfHK.js">
     <link rel="stylesheet" crossorigin href="/assets/vendor-ui-DTmGzt_1.css">
-    <link rel="stylesheet" crossorigin href="/assets/index-C11sHRMJ.css">
+    <link rel="stylesheet" crossorigin href="/assets/index-CigOFJID.css">
   </head>
   <body>
     <script>
@@ -178,9 +180,9 @@
         box.setAttribute('role', 'presentation');
         box.innerHTML =
           '<video muted playsinline autoplay preload="auto" disablepictureinpicture disableremoteplayback' +
-          ' aria-hidden="true" tabindex="-1" poster="/intro/intro-poster.jpg?v=2">' +
-          '<source src="/intro/intro-' + q + '.webm?v=3" type="video/webm">' +
-          '<source src="/intro/intro-' + q + '.mp4?v=3" type="video/mp4">' +
+          ' aria-hidden="true" tabindex="-1" poster="/intro/intro-poster.jpg?v=5">' +
+          '<source src="/intro/intro-' + q + '.webm?v=6" type="video/webm">' +
+          '<source src="/intro/intro-' + q + '.mp4?v=6" type="video/mp4">' +
           '</video>' +
           '<button type="button">Skip <span aria-hidden="true">&rsaquo;</span></button>' +
           '<div class="wg-intro-dots" aria-hidden="true"><i></i><i></i><i></i></div>';
@@ -230,8 +232,8 @@
         video.addEventListener('playing', function () {
           if (started) return;
           started = true;
-          // Safety net: video length (6.3s) + generous slack for stutters.
-          timers.push(setTimeout(function () { exit(true); }, 9000));
+          // Safety net: video length (10s) + generous slack for stutters.
+          timers.push(setTimeout(function () { exit(true); }, 13000));
         });
         video.addEventListener('ended', function () { exit(false); });
         video.addEventListener('timeupdate', function () {
@@ -246,7 +248,7 @@
         // Very slow network: if the video hasn't started in 3.5s, move on.
         timers.push(setTimeout(function () { if (!started) exit(false); }, 3500));
         // Absolute safety net from page start.
-        timers.push(setTimeout(leave, 20000));
+        timers.push(setTimeout(leave, 24000));
 
         var pr = video.play && video.play();
         // Autoplay blocked (e.g. iOS Low Power Mode) -> don't leave a still frame on screen.

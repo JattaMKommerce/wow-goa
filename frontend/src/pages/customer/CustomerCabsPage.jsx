@@ -760,7 +760,7 @@ export default function CustomerCabsPage({ onBookCab, isNativeApp = false, cabUs
 
     if (!saved) {
       setBookingError(saveError || 'Sorry, we could not book your cab right now. Nothing was booked. Please try again.');
-      return;
+      return false;
     }
 
     setActiveConfirmedRide({
@@ -812,6 +812,7 @@ export default function CustomerCabsPage({ onBookCab, isNativeApp = false, cabUs
     } catch (err) {}
 
     setCurrentView('confirmed');
+    return true;
   };
 
   const handleReDispatch = async () => {
@@ -850,6 +851,7 @@ export default function CustomerCabsPage({ onBookCab, isNativeApp = false, cabUs
       setIsBooking(false);
     }
   };
+
 
 
 

@@ -63,6 +63,7 @@ export default function FareSelectPanel({ journey, query, bookingEnabled, onClos
     } finally { setBusy(''); }
   };
 
+
   const yes = (txt) => <li><Check size={15} color="#0F7B54" /><span>{txt}</span></li>;
   const no = (txt) => <li><X size={15} color="#B42318" /><span>{txt}</span></li>;
   // Airline rule lines: green = allowed, orange = allowed with a fee, red = not allowed, grey = note.

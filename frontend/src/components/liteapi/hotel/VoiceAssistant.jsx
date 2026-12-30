@@ -43,6 +43,21 @@ function scrollPage(dir) {
 }
 
 const NAMES = Object.fromEntries(LANGS);
+
+// The greeting when a call opens (same words as the server's introText). English and Hindi are built in so the
+// greeting starts at once; other languages are put into the site's language by the server.
+const INTRO = {
+  en: {
+    list: "Namaste! I'm the WOW GOA hotel assistant. Tell me where in Goa you want to stay, your budget, or what you are looking for, and I'll show you the best hotels.",
+    hotel: "Namaste! I'm the WOW GOA hotel assistant. I can tell you about this hotel, show you the photos and rooms, or book a room for you. What would you like?",
+    booking: "Namaste! I'm the WOW GOA hotel assistant. Tell me your name, mobile number and email, and I'll fill in the booking for you.",
+  },
+  hi: {
+    list: 'नमस्ते! मैं WOW GOA होटल असिस्टेंट हूँ। बताइए आप गोवा में कहाँ रुकना चाहते हैं, आपका बजट क्या है, या आपको कैसा होटल चाहिए, मैं आपको सबसे अच्छे होटल दिखाऊँगी।',
+    hotel: 'नमस्ते! मैं WOW GOA होटल असिस्टेंट हूँ। मैं आपको इस होटल के बारे में बता सकती हूँ, फ़ोटो और रूम दिखा सकती हूँ, या आपके लिए रूम बुक कर सकती हूँ। आप क्या चाहेंगे?',
+    booking: 'नमस्ते! मैं WOW GOA होटल असिस्टेंट हूँ। अपना नाम, मोबाइल नंबर और ईमेल बताइए, मैं आपकी बुकिंग भर दूँगी।',
+  },
+};
 // Google's language codes -> the codes browser voices use.
 const TTS_CODE = { iw: 'he', jw: 'jv', gom: 'kok', 'mni-Mtei': 'mni', pt: 'pt-BR' };
 // Most browsers have no voice for these: a Hindi voice reads Devanagari well enough.
@@ -129,7 +144,10 @@ export function useVoiceAssistant(ready = true) {
   const listenRef = useRef(null);
 
   const add = (m) => setMsgs((old) => [...old.slice(-30), m]);
-  const stopSpeaking = () => { try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { /* ignore */ } };
+  const tourRef = useRef(0);       // the guided tour now playing (a new question or Stop ends it)
+  const tourT = useRef(null);
+  const stopTour = () => { tourRef.current += 1; clearTimeout(tourT.current); };
+  const stopSpeaking = () => { stopTour(); try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { /* ignore */ } };
 
   const releaseMic = () => {
     if (stream.current) stream.current.getTracks().forEach((t) => t.stop());
@@ -194,12 +212,42 @@ export function useVoiceAssistant(ready = true) {
     });
   };
 
-  // Summaries the pages ask for (results found, the hotel now open).
+  /**
+   * Guided tour: speaks the lines one after another. Before each line the page scrolls to the stay (n) or the
+   * part of the hotel page (section) it is about and lights it up. With the voice off, each line shows for a
+   * few seconds. A new question, Stop or End call ends the tour.
+   */
+  const sayLines = (lines) => {
+    stopTour();
+    const id = tourRef.current;
+    let i = 0;
+    const next = () => {
+      if (tourRef.current !== id) return;
+      if (i >= lines.length) { setStatus('idle'); return; }
+      const line = lines[i];
+      i += 1;
+      if (line.n || line.room || line.section) sendVoiceCmd({ type: 'focus', n: line.n || 0, room: line.room || 0, section: line.section || '' });
+      add({ role: 'ai', text: line.text, act: i === lines.length ? 'tour_end' : 'tour' });
+      setStatus('speaking');
+      if (!speakRef.current || !window.speechSynthesis) {
+        tourT.current = setTimeout(next, Math.min(7000, 1800 + line.text.length * 45));
+        return;
+      }
+      speakOut(line.text, () => {
+        if (tourRef.current !== id) return;
+        tourT.current = setTimeout(next, 300);
+      });
+    };
+    next();
+  };
+
+  // Summaries the pages ask for (results found, the hotel now open): a guided tour when the server sends lines.
   const summarise = (kind, facts, turn) => {
     if (rec.current && !rec.current.spoke) abortListen();
     setStatus('thinking');
     api.liteapiVoiceSay({ kind, facts, english: (turn && turn.english) || '', reply_lang: replyLang() }).then((res) => {
-      if (res && res.success && res.reply) say(res.reply);
+      if (res && res.success && Array.isArray(res.lines) && res.lines.length) sayLines(res.lines);
+      else if (res && res.success && res.reply) say(res.reply);
       else setStatus('idle');
     });
   };
@@ -251,6 +299,7 @@ export function useVoiceAssistant(ready = true) {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const ask = (payload) => {
+    stopTour();
     setStatus('thinking'); setErr('');
     const history = msgsRef.current.filter((m) => m.role !== 'note').slice(-6).map((m) => ({ role: m.role === 'ai' ? 'ai' : 'customer', text: m.text, act: m.act || '' }));
     api.liteapiVoice({ ...payload, ctx: pageContext(), history, reply_lang: replyLang() }).then((res) => {
@@ -273,6 +322,13 @@ export function useVoiceAssistant(ready = true) {
       if (a.type === 'open') waitHotel.current = turn;
       say(res.reply, a.type);
       if (a.type !== 'none') sendVoiceCmd({ ...a, ...turn });
+      // "Show the rooms": the page goes to the rooms, then a tour reads each room while it is lit up
+      if (a.type === 'rooms') {
+        const h = voiceCtx().hotel;
+        if (h && h.rooms && h.rooms.length) setTimeout(() => summarise('rooms', { name: h.name, nights: h.nights, rooms: h.rooms }, turn), 400);
+      }
+      // The stay, room or part of the hotel page the answer is about: the page scrolls to it and highlights it
+      if (res.focus && (res.focus.n || res.focus.room || res.focus.section)) sendVoiceCmd({ type: 'focus', ...res.focus });
     });
   };
 
@@ -374,8 +430,14 @@ export function useVoiceAssistant(ready = true) {
     setMuted(false);
     setCallStart(Date.now());
     lastVoice.current = Date.now();
-    if (statusRef.current === 'idle' || statusRef.current === 'speaking') { statusRef.current = 'idle'; listen(); }
-    // Thinking: it listens again once the answer has been given.
+    if (statusRef.current === 'thinking') return; // it listens again once the answer has been given
+    // Introduce itself first (in the site's language, for the page the customer is on), then listen.
+    statusRef.current = 'idle';
+    const page = pageContext().page;
+    const lang = replyLang();
+    const built = INTRO[lang ? lang.code : 'en'];
+    if (built) { sayLines([{ text: built[page] || built.list }]); return; }
+    summarise('intro', { page });
   };
 
   /** Call screen: Mute stops listening (the call stays on); Unmute listens again. */
