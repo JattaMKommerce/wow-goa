@@ -6,6 +6,7 @@ import {
   ShieldCheck, AlertTriangle, Trash2
 } from 'lucide-react';
 import * as api from '../../services/api';
+import TopScrollTable from '../../components/shared/TopScrollTable';
 
 function DriverStatusBadge({ status }) {
   const s = (status || 'pending').toLowerCase();
@@ -499,7 +500,7 @@ export default function AdminDriverManagement({ currentUser, bookings = [], onRe
 
       {/* Drivers Table */}
       <div className="card border-0 shadow-sm rounded-3 overflow-hidden" style={{ background: '#fff' }}>
-        <div className="table-responsive">
+        <TopScrollTable>
           <table className="table table-hover align-middle mb-0" style={{ fontSize: '0.83rem' }}>
             <thead className="table-light text-muted fw-semibold" style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
               <tr>
@@ -682,7 +683,7 @@ export default function AdminDriverManagement({ currentUser, bookings = [], onRe
               )}
             </tbody>
           </table>
-        </div>
+        </TopScrollTable>
       </div>
 
       {/* ───────────────────────────────────────────────────────────────────────── */}

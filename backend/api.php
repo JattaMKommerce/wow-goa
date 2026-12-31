@@ -6529,6 +6529,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                     $stmt->execute([$tenant_id, $tenant_id, $tenant_id]);
                     $data = $stmt->fetchAll(PDO::FETCH_ASSOC);
                 }
+                // Latest update = the newest message a person wrote in the lead's discussion box (not system notes).
+                if ($data) {
+                    try {
+                        $latest = [];
+                        $cq = $pdo->query("SELECT lead_id, user_name, user_role, comment, created_at FROM lead_comments WHERE LOWER(user_role) <> 'system' AND user_id <> 'system' ORDER BY created_at ASC");
+                        foreach (($cq ? $cq->fetchAll(PDO::FETCH_ASSOC) : []) as $c) $latest[(string)$c['lead_id']] = $c;
+                        foreach ($data as &$ld) {
+                            $c = $latest[(string)$ld['id']] ?? null;
+                            $ld['latest_update'] = $c ? (string)$c['comment'] : '';
+                            $ld['latest_update_by'] = $c ? (string)$c['user_name'] : '';
+                            $ld['latest_update_role'] = $c ? (string)$c['user_role'] : '';
+                            $ld['latest_update_at'] = $c ? (string)$c['created_at'] : '';
+                        }
+                        unset($ld);
+                    } catch (Exception $e) { /* the list still loads without it */ }
+                }
                 echo json_encode($data ?: []);
             } catch (Exception $e) {
                 echo json_encode([]);
@@ -18041,6 +18057,11 @@ HTML;
                 unset($payload['id'], $payload['assigned_to'], $payload['assignedTo'], $payload['status'], $payload['created_at'], $payload['createdAt']);
             } elseif (!in_array(wgActorRole($wgLeadCreator), ['superadmin', 'super_admin'], true)) {
                 unset($payload['assigned_to'], $payload['assignedTo']); // only Super Admin assigns leads
+                // A Sub-Admin / agent adding a lead by hand keeps it in their own queue (never someone else's).
+                if (in_array(wgActorRole($wgLeadCreator), ['subadmin', 'sub_admin', 'agent'], true)) {
+                    $wgSelf = trim((string)($wgLeadCreator['username'] ?? '')) ?: trim((string)($wgLeadCreator['name'] ?? ''));
+                    if ($wgSelf !== '') { $payload['assigned_to'] = $wgSelf; $payload['assigned_at'] = date('Y-m-d H:i:s'); }
+                }
             }
             $id = !empty($payload['id']) ? (string)$payload['id'] : ('LD-' . strtoupper(bin2hex(random_bytes(6))));
             $name = trim($payload['name'] ?? '');

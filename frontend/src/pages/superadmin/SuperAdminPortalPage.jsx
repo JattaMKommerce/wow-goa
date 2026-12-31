@@ -139,6 +139,8 @@ const PAGE_TITLES = {
   online_sales: 'Online Sales: Departments & Sales Heads',
   business_metrics: 'Business Metrics',
   customer_360: 'Customer 360',
+  storefront_leads: 'Storefront Visitor Leads',
+  taxi_crm: 'Taxi Dispatch & Fleet CRM',
   lost_business: 'Lost Business (all departments)',
   audit_log: 'Audit Log',
   two_step_login: 'Two-Step Login',

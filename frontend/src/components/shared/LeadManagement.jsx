@@ -224,6 +224,15 @@ function getCustomItineraryDays(numDays, enq = {}, lead = {}) {
   return days;
 }
 
+// "31 Dec, 15:40" from "2026-12-31 15:40:12"
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const fmtWhen = (ts) => {
+  const t = String(ts || '').replace('T', ' ');
+  const m = Number(t.slice(5, 7));
+  return t.length >= 16 && m >= 1 && m <= 12 ? `${Number(t.slice(8, 10))} ${MON[m - 1]}, ${t.slice(11, 16)}` : t;
+};
+const roleWord = (r) => ({ subadmin: 'Sub-Admin', sub_admin: 'Sub-Admin', agent: 'Agent', admin: 'Admin', superadmin: 'Super Admin', super_admin: 'Super Admin' }[String(r || '').toLowerCase()] || r || '');
+
 export default function LeadManagement({ usersList = [], currentUser }) {
   const [leads, setLeads] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -670,9 +679,9 @@ export default function LeadManagement({ usersList = [], currentUser }) {
       email: newLead.email.trim(),
       source: newLead.source,
       service: newLead.service.trim() || 'General Trip Consultation',
-      assigned_to: newLead.assignedTo || 'Unassigned',
+      assigned_to: isSubAdmin ? (currentUser?.username || currentUser?.name || currentUserName) : (newLead.assignedTo || 'Unassigned'),
       assigned_by: currentUserName,
-      assigned_at: newLead.assignedTo !== 'Unassigned' ? new Date().toISOString().replace('T', ' ').slice(0, 19) : null,
+      assigned_at: (isSubAdmin || newLead.assignedTo !== 'Unassigned') ? new Date().toISOString().replace('T', ' ').slice(0, 19) : null,
       status: newLead.status || 'New',
       budget: newLead.budget.trim() || 'Not specified',
       notes: newLead.notes.trim(),
@@ -929,6 +938,17 @@ export default function LeadManagement({ usersList = [], currentUser }) {
               </button>
             </>
           )}
+
+          {/* Sub-Admin: add a lead from a phone call / walk-in; it goes straight into their own queue */}
+          {isSubAdmin && (
+            <button
+              onClick={() => setShowAddModal(true)}
+              className="btn px-3 py-2 rounded-3 fw-bold d-flex align-items-center gap-2 shadow-sm text-white"
+              style={{ background: 'linear-gradient(135deg, #FF6333 0%, #FF8A00 100%)', fontSize: '0.82rem', border: 'none' }}
+            >
+              <Plus size={16} /> Add Manual Lead
+            </button>
+          )}
         </div>
       </div>
 
@@ -1055,7 +1075,7 @@ export default function LeadManagement({ usersList = [], currentUser }) {
                 <th className="px-2.5 py-2.5 fw-bold" style={{ color: '#475569', fontSize: '0.68rem', textTransform: 'uppercase', border: 'none', borderBottom: '1px solid rgba(0,0,0,0.07)', whiteSpace: 'nowrap', width: '140px', minWidth: '130px' }}>Customer Contact</th>
                 <th className="px-2.5 py-2.5 fw-bold" style={{ color: '#475569', fontSize: '0.68rem', textTransform: 'uppercase', border: 'none', borderBottom: '1px solid rgba(0,0,0,0.07)', width: '180px', minWidth: '150px', maxWidth: '210px' }}>Source & Requirement</th>
                 <th className="px-2.5 py-2.5 fw-bold" style={{ color: '#475569', fontSize: '0.68rem', textTransform: 'uppercase', border: 'none', borderBottom: '1px solid rgba(0,0,0,0.07)', whiteSpace: 'nowrap', width: '145px', minWidth: '135px' }}>Assignment State</th>
-                <th className="px-2.5 py-2.5 fw-bold" style={{ color: '#475569', fontSize: '0.68rem', textTransform: 'uppercase', border: 'none', borderBottom: '1px solid rgba(0,0,0,0.07)', width: '140px', minWidth: '125px', maxWidth: '165px' }}>Next Action</th>
+                <th className="px-2.5 py-2.5 fw-bold" style={{ color: '#475569', fontSize: '0.68rem', textTransform: 'uppercase', border: 'none', borderBottom: '1px solid rgba(0,0,0,0.07)', width: '140px', minWidth: '125px', maxWidth: '165px' }}>Latest Update</th>
                 <th className="px-2.5 py-2.5 fw-bold" style={{ color: '#475569', fontSize: '0.68rem', textTransform: 'uppercase', border: 'none', borderBottom: '1px solid rgba(0,0,0,0.07)', whiteSpace: 'nowrap', width: '115px', minWidth: '110px' }}>Pipeline Status</th>
                 <th className="px-2.5 py-2.5 fw-bold text-center" style={{ color: '#475569', fontSize: '0.68rem', textTransform: 'uppercase', border: 'none', borderBottom: '1px solid rgba(0,0,0,0.07)', whiteSpace: 'nowrap', width: '125px', minWidth: '125px' }}>Actions</th>
               </tr>
@@ -1170,15 +1190,15 @@ export default function LeadManagement({ usersList = [], currentUser }) {
                       )}
                     </td>
 
-                    {/* Next Actionable Step */}
-                    <td className="px-2.5 py-2" style={{ width: '140px', minWidth: '125px', maxWidth: '165px' }}>
-                      {nextAct ? (
-                        <div className="d-inline-flex align-items-center gap-1 px-2 py-0.5 rounded-pill" style={{ background: '#fffbeb', border: '1px solid #fde68a', color: '#b45309', fontSize: '0.7rem', fontWeight: 600, maxWidth: '155px' }}>
-                          <Clock size={11} className="flex-shrink-0 text-amber-600" />
-                          <span className="text-truncate" title={nextAct}>{nextAct}</span>
+                    {/* Latest Update: newest message from the discussion box, with who wrote it */}
+                    <td className="px-2.5 py-2" style={{ width: '160px', minWidth: '140px', maxWidth: '190px' }}>
+                      {item.latest_update ? (
+                        <div style={{ maxWidth: '185px' }} title={`${item.latest_update_by}: ${item.latest_update}`}>
+                          <div className="text-truncate fw-semibold" style={{ fontSize: '0.72rem', color: '#1e293b' }}>{item.latest_update}</div>
+                          <div className="text-truncate text-muted" style={{ fontSize: '0.64rem' }}>{item.latest_update_by} · {fmtWhen(item.latest_update_at)}</div>
                         </div>
                       ) : (
-                        <span className="text-muted fst-italic" style={{ fontSize: '0.7rem' }}>None</span>
+                        <span className="text-muted fst-italic" style={{ fontSize: '0.7rem' }}>No update yet</span>
                       )}
                     </td>
 
@@ -1275,15 +1295,13 @@ export default function LeadManagement({ usersList = [], currentUser }) {
                 ? (isSubAdmin ? 'When an administrator assigns incoming leads to you, they will appear here in real-time.' : 'Your lead pipeline is clean. Inbound inquiries from hotel bookings, fleet rentals, custom packages, and AI chatbot chats will appear here in real-time.')
                 : 'No leads matched your current search or filter criteria.'}
             </p>
-            {!isSubAdmin && (
-              <button 
-                onClick={() => setShowAddModal(true)}
-                className="btn btn-sm px-4 py-2 rounded-pill fw-bold text-white shadow-sm"
-                style={{ background: 'linear-gradient(135deg, #FF6333 0%, #FF8A00 100%)' }}
-              >
-                + Create First Lead
-              </button>
-            )}
+            <button 
+              onClick={() => setShowAddModal(true)}
+              className="btn btn-sm px-4 py-2 rounded-pill fw-bold text-white shadow-sm"
+              style={{ background: 'linear-gradient(135deg, #FF6333 0%, #FF8A00 100%)' }}
+            >
+              {isSubAdmin ? '+ Add a Lead' : '+ Create First Lead'}
+            </button>
           </div>
         )}
       </div>
@@ -1552,70 +1570,31 @@ export default function LeadManagement({ usersList = [], currentUser }) {
               )}
             </div>
 
-            {/* 3. NEXT ACTIONABLE STEP SECTION */}
-            <div className="p-3 rounded-3 mb-3" style={{ background: '#fffbeb', border: '1px solid #fef3c7' }}>
-              <div className="d-flex align-items-center justify-content-between mb-2">
-                <span className="fw-bold text-warning text-uppercase d-flex align-items-center gap-1.5" style={{ fontSize: '0.72rem', letterSpacing: '0.5px' }}>
-                  <Clock size={13} className="text-warning" /> NEXT ACTIONABLE STEP
-                </span>
-                {!editingNextAction ? (
-                  <button 
-                    onClick={() => { setEditingNextAction(true); setNextActionDraft(selectedLead.next_action || selectedLead.nextAction || ''); }}
-                    className="btn btn-sm btn-link p-0 text-decoration-none fw-bold"
-                    style={{ fontSize: '0.72rem', color: '#b45309' }}
-                  >
-                    Edit Action
-                  </button>
-                ) : (
-                  <div className="d-flex gap-2">
-                    <button onClick={() => setEditingNextAction(false)} className="btn btn-sm btn-link p-0 text-secondary text-decoration-none" style={{ fontSize: '0.72rem' }}>
-                      Cancel
-                    </button>
-                    <button onClick={handleSaveNextAction} disabled={savingNextAction} className="btn btn-sm btn-warning py-0 px-2 fw-bold" style={{ fontSize: '0.72rem' }}>
-                      <Save size={11} className="me-1" /> Save
-                    </button>
+            {/* 3. LATEST UPDATE: the newest message in the discussion box below, with who wrote it and when */}
+            {(() => {
+              const people = comments.filter(c => !(c.user_role === 'system' || c.user_id === 'system'));
+              const last = people.length ? people[people.length - 1] : null;
+              return (
+                <div className="p-3 rounded-3 mb-3" style={{ background: '#fffbeb', border: '1px solid #fef3c7' }}>
+                  <div className="d-flex align-items-center justify-content-between mb-2">
+                    <span className="fw-bold text-warning text-uppercase d-flex align-items-center gap-1.5" style={{ fontSize: '0.72rem', letterSpacing: '0.5px' }}>
+                      <Clock size={13} className="text-warning" /> LATEST UPDATE
+                    </span>
+                    {last && <span style={{ fontSize: '0.68rem', color: '#92400e' }}>{fmtWhen(last.created_at)}</span>}
                   </div>
-                )}
-              </div>
-
-              {editingNextAction ? (
-                <div>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm mb-2"
-                    placeholder="e.g. Call customer to confirm travel dates..."
-                    value={nextActionDraft}
-                    onChange={e => setNextActionDraft(e.target.value)}
-                    style={{ fontSize: '0.8rem' }}
-                  />
-                  <div className="mb-1" style={{ fontSize: '0.68rem', fontWeight: 600, color: '#92400e' }}>
-                    QUICK PRESETS (Click to select):
-                  </div>
-                  <div className="d-flex flex-wrap gap-1.5">
-                    {NEXT_ACTION_PRESETS.map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => setNextActionDraft(preset)}
-                        className="btn btn-xs rounded-pill px-2 py-0.5 border text-start"
-                        style={{
-                          fontSize: '0.68rem',
-                          background: nextActionDraft === preset ? '#f59e0b' : '#fff',
-                          color: nextActionDraft === preset ? '#fff' : '#78350f',
-                          borderColor: nextActionDraft === preset ? '#f59e0b' : '#fde68a'
-                        }}
-                      >
-                        {preset}
-                      </button>
-                    ))}
-                  </div>
+                  {last ? (
+                    <>
+                      <p className="mb-1 text-dark fw-semibold" style={{ fontSize: '0.82rem', whiteSpace: 'pre-wrap' }}>{last.comment}</p>
+                      <div style={{ fontSize: '0.7rem', color: '#92400e' }}>by <strong>{last.user_name}</strong>{last.user_role ? ` (${roleWord(last.user_role)})` : ''}</div>
+                    </>
+                  ) : (
+                    <p className="mb-0 text-muted fst-italic" style={{ fontSize: '0.8rem' }}>
+                      {loadingComments ? 'Loading…' : 'No update yet. Write in the discussion box below; the newest message shows here.'}
+                    </p>
+                  )}
                 </div>
-              ) : (
-                <p className="mb-0 text-dark fw-semibold" style={{ fontSize: '0.82rem' }}>
-                  {selectedLead.next_action || selectedLead.nextAction || <span className="text-muted fw-normal fst-italic">No next action set. Click 'Edit Action' to define next step.</span>}
-                </p>
-              )}
-            </div>
+              );
+            })()}
 
             {/* 3. FIELD DETAILS & STATUS */}
             <div className="p-3 rounded-3 mb-3" style={{ background: '#f8fafc', border: '1px solid rgba(0,0,0,0.06)' }}>
@@ -1765,7 +1744,7 @@ export default function LeadManagement({ usersList = [], currentUser }) {
             <div className="px-4 py-3 d-flex align-items-center justify-content-between" style={{ background: '#0D1B2E', color: '#fff' }}>
               <div className="d-flex align-items-center gap-2">
                 <UserCheck size={18} style={{ color: '#FF6333' }} />
-                <h6 className="mb-0 fw-bold">Assign Lead to Team Member</h6>
+                <h6 className="mb-0 fw-bold" style={{ color: '#fff' }}>Assign Lead to Team Member</h6>
               </div>
               <button className="btn p-0 text-white-50 border-0" onClick={() => setAssignModalLead(null)}><X size={18} /></button>
             </div>
@@ -1871,7 +1850,7 @@ export default function LeadManagement({ usersList = [], currentUser }) {
             <div className="px-4 py-3 d-flex align-items-center justify-content-between" style={{ background: '#0D1B2E', color: '#fff' }}>
               <div className="d-flex align-items-center gap-2">
                 <Plus size={18} style={{ color: '#FF6333' }} />
-                <h6 className="mb-0 fw-bold">Add New Multi-Channel Lead</h6>
+                <h6 className="mb-0 fw-bold" style={{ color: '#fff' }}>Add New Multi-Channel Lead</h6>
               </div>
               <button className="btn p-0 text-white-50 border-0" onClick={() => setShowAddModal(false)}><X size={18} /></button>
             </div>
@@ -1953,6 +1932,9 @@ export default function LeadManagement({ usersList = [], currentUser }) {
                 </div>
                 <div className="col-md-6">
                   <label className="form-label fw-bold" style={{ fontSize: '0.78rem', color: '#475569' }}>Assign To</label>
+                  {isSubAdmin ? (
+                    <input type="text" className="form-control bg-light" readOnly value={`You (${currentUserName})`} style={{ fontSize: '0.85rem' }} />
+                  ) : (
                   <select
                     className="form-select"
                     value={newLead.assignedTo}
@@ -1966,6 +1948,7 @@ export default function LeadManagement({ usersList = [], currentUser }) {
                       </option>
                     ))}
                   </select>
+                  )}
                 </div>
                 <div className="col-md-12">
                   <label className="form-label fw-bold" style={{ fontSize: '0.78rem', color: '#475569' }}>Next Actionable Step</label>
@@ -2015,7 +1998,7 @@ export default function LeadManagement({ usersList = [], currentUser }) {
             <div className="px-4 py-3 d-flex align-items-center justify-content-between" style={{ background: '#0D1B2E', color: '#fff' }}>
               <div className="d-flex align-items-center gap-2">
                 <UserPlus size={18} style={{ color: '#FF8A00' }} />
-                <h6 className="mb-0 fw-bold">Create Sub-Admin Login Credentials</h6>
+                <h6 className="mb-0 fw-bold" style={{ color: '#fff' }}>Create Sub-Admin Login Credentials</h6>
               </div>
               <button className="btn p-0 text-white-50 border-0" onClick={() => setShowSubAdminModal(false)}><X size={18} /></button>
             </div>
@@ -2240,7 +2223,7 @@ export default function LeadManagement({ usersList = [], currentUser }) {
                   <div className="p-3 bg-white rounded-3 shadow-xs border h-100" style={{ borderLeft: '4px solid #f59e0b' }}>
                     <div className="d-flex align-items-center justify-content-between mb-1">
                       <span className="text-muted text-uppercase fw-bold d-flex align-items-center gap-1" style={{ fontSize: '0.68rem', color: '#b45309' }}>
-                        <Clock size={12} className="text-warning" /> NEXT ACTIONABLE STEP
+                        <Clock size={12} className="text-warning" /> LATEST UPDATE
                       </span>
                       {previewLead.budget && (
                         <span className="badge rounded-pill bg-success-subtle text-success border border-success-subtle px-2 py-0.5 fw-bold" style={{ fontSize: '0.66rem' }}>
@@ -2249,8 +2232,11 @@ export default function LeadManagement({ usersList = [], currentUser }) {
                       )}
                     </div>
                     <h6 className="fw-bold text-dark mb-1" style={{ fontSize: '0.92rem', color: '#b45309' }}>
-                      {previewLead.next_action || previewLead.nextAction || <span className="text-muted fw-normal fst-italic">No next action set</span>}
+                      {previewLead.latest_update || <span className="text-muted fw-normal fst-italic">No update yet</span>}
                     </h6>
+                    {previewLead.latest_update && (
+                      <div className="text-muted mb-1" style={{ fontSize: '0.72rem' }}>by {previewLead.latest_update_by} · {fmtWhen(previewLead.latest_update_at)}</div>
+                    )}
                     <span className="text-muted small" style={{ fontSize: '0.74rem' }}>
                       Assigned to: <strong className="text-dark">{previewLead.assigned_to || previewLead.assignedTo || 'Unassigned'}</strong>
                     </span>

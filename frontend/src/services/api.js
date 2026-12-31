@@ -4584,10 +4584,11 @@ export async function fetchStorefrontLeads() {
   try {
     const res = await apiFetch(`${API_BASE}?action=get_storefront_leads`);
     const data = await res.json();
-    return data?.success ? (data.leads || []) : [];
+    if (!data?.success) throw new Error(data?.error || 'Could not load storefront leads.');
+    return data.leads || [];
   } catch (err) {
     console.warn('[API] fetchStorefrontLeads error:', err.message);
-    return [];
+    throw err; // the page shows the reason instead of a silent "no leads"
   }
 }
 

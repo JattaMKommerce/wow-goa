@@ -208,21 +208,21 @@ export default function AdminStorefrontLeadsTab() {
             <div className="d-inline-flex gap-1">
               <button 
                 type="button" 
-                className={`btn btn-sm rounded-pill px-2.5 py-1 text-xs fw-semibold ${typeFilter === 'ALL' ? 'btn-secondary text-white' : 'btn-outline-secondary'}`}
+                className={`btn btn-sm rounded-pill px-2.5 py-1 text-xs fw-semibold ${typeFilter === 'ALL' ? 'btn-dark text-white' : 'btn-light text-secondary border'}`}
                 onClick={() => setTypeFilter('ALL')}
               >
-                All Fleet
+                All Types
               </button>
               <button 
                 type="button" 
-                className={`btn btn-sm rounded-pill px-2.5 py-1 text-xs fw-semibold ${typeFilter === 'vehicle' ? 'btn-secondary text-white' : 'btn-outline-secondary'}`}
+                className={`btn btn-sm rounded-pill px-2.5 py-1 text-xs fw-semibold ${typeFilter === 'vehicle' ? 'btn-dark text-white' : 'btn-light text-secondary border'}`}
                 onClick={() => setTypeFilter('vehicle')}
               >
                 🚗 Vehicles
               </button>
               <button 
                 type="button" 
-                className={`btn btn-sm rounded-pill px-2.5 py-1 text-xs fw-semibold ${typeFilter === 'hotel' ? 'btn-secondary text-white' : 'btn-outline-secondary'}`}
+                className={`btn btn-sm rounded-pill px-2.5 py-1 text-xs fw-semibold ${typeFilter === 'hotel' ? 'btn-dark text-white' : 'btn-light text-secondary border'}`}
                 onClick={() => setTypeFilter('hotel')}
               >
                 🏨 Hotels
@@ -231,6 +231,12 @@ export default function AdminStorefrontLeadsTab() {
           </div>
         </div>
       </div>
+
+      {error && !loading && (
+        <div className="alert alert-danger d-flex align-items-center gap-2 small" role="alert">
+          <AlertCircle size={16} className="flex-shrink-0" /> {error}
+        </div>
+      )}
 
       {/* ─── Leads Table / Cards ─── */}
       {loading ? (
@@ -421,7 +427,7 @@ export default function AdminStorefrontLeadsTab() {
             </table>
           </div>
         </div>
-      ) : (
+      ) : error ? null : (
         <div className="text-center py-5 bg-white rounded-4 border p-4">
           <Users size={42} className="text-muted mb-2" />
           <h5 className="fw-bold text-dark">No Storefront Inquiries Found</h5>

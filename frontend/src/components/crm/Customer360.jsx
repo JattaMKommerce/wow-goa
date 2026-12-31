@@ -54,7 +54,7 @@ function CustomerDetail({ phone, onBack }) {
         <div>
           <h2 className="h4 mb-1" data-testid="crm-customer-name">{c.name || 'Name not given'}</h2>
           <div className="d-flex flex-wrap gap-3 small text-secondary">
-            <span className="d-inline-flex align-items-center gap-1"><Phone size={14} /> {c.phone}</span>
+            <span className="d-inline-flex align-items-center gap-1"><Phone size={14} /> {c.phone_display || c.phone}</span>
             {c.email && <span className="d-inline-flex align-items-center gap-1"><Mail size={14} /> {c.email}</span>}
             <span>{c.has_account ? `Website account since ${fmtDate(c.account?.joined_at)}` : 'No website account'}</span>
           </div>
@@ -163,7 +163,7 @@ export default function Customer360({ initialPhone = '' }) {
             <button type="button" key={c.phone} className="list-group-item list-group-item-action d-flex flex-wrap justify-content-between gap-2 py-3" onClick={() => setOpen(c.phone)} data-testid="crm-result">
               <div className="text-start">
                 <div className="fw-semibold">{c.name || 'Name not given'}</div>
-                <div className="small text-secondary">{c.phone}{c.email ? ` · ${c.email}` : ''}</div>
+                <div className="small text-secondary">{c.phone_display || c.phone}{c.email ? ` · ${c.email}` : ''}</div>
               </div>
               <div className="small text-secondary text-end">{fmtCount(c.bookings)} bookings · {fmtCount(c.leads)} enquiries{c.last_seen ? <div>last seen {fmtDate(c.last_seen)}</div> : null}</div>
             </button>

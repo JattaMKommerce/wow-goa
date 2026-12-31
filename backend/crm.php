@@ -86,6 +86,24 @@ function crmUserNames(PDO $pdo, array $ids): array {
     return $out;
 }
 
+/** Test bookings are never shown (same rule in the search list and on the customer page). */
+function crmIsTestBooking(array $b): bool {
+    return stripos((string)($b['booking_channel'] ?? ''), 'test') !== false;
+}
+
+/** The number to show: Indian numbers as 10 digits, foreign numbers in full with their country code. */
+function crmShowPhone(string $raw, string $p10): string {
+    $d = preg_replace('/\D/', '', $raw);
+    if (strlen($d) > 10 && !(strlen($d) === 12 && substr($d, 0, 2) === '91') && !(strlen($d) === 11 && $d[0] === '0')) return '+' . $d;
+    return $p10;
+}
+
+/** Two rows are the same enquiry when one form saved it twice (e.g. AI chat → leads + ai_leads) within a few seconds. */
+function crmSameMoment(string $a, string $b): bool {
+    $x = strtotime($a); $y = strtotime($b);
+    return $x && $y && abs($x - $y) <= 10;
+}
+
 /** crm_customer_search: by mobile (4+ digits), or name / email (2+ letters). Up to 20 customers. */
 function crmSearch(PDO $pdo, array $a, string $q): array {
     $q = trim($q);
@@ -115,21 +133,24 @@ function crmSearch(PDO $pdo, array $a, string $q): array {
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $note(crmPhone10($r['phone']), $r['name'], $r['email'], 'leads', $r['created_at']);
     }
     if ($a['all']) {
-        $st = $pdo->prepare("SELECT phone, name, email, created_at FROM bookings WHERE ($cond) AND (parent_booking_id IS NULL OR parent_booking_id = '') ORDER BY created_at DESC LIMIT 300");
+        $st = $pdo->prepare("SELECT phone, name, email, created_at, booking_channel FROM bookings WHERE ($cond) AND (parent_booking_id IS NULL OR parent_booking_id = '') ORDER BY created_at DESC LIMIT 300");
         $st->execute($args);
-        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $note(crmPhone10($r['phone']), $r['name'], $r['email'], 'bookings', $r['created_at']);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) { if (!crmIsTestBooking($r)) $note(crmPhone10($r['phone']), $r['name'], $r['email'], 'bookings', $r['created_at']); }
         $st = $pdo->prepare("SELECT phone, name, email, created_at FROM users WHERE role = 'customer' AND ($cond) LIMIT 100");
         $st->execute($args);
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $note(crmPhone10($r['phone']), $r['name'], $r['email'], '', $r['created_at']);
-    } else {
-        // Sales: booking counts only for customers they may open (found through their leads)
-        foreach (array_keys($found) as $p10) {
-            $found[$p10]['bookings'] = count(crmRowsByPhone($pdo, 'bookings', 'phone', $p10, "parent_booking_id IS NULL OR parent_booking_id = ''", [], 'id, phone'));
-        }
     }
     $list = array_values($found);
     usort($list, fn($x, $y) => strcmp($y['last_seen'], $x['last_seen']));
-    return array_slice($list, 0, 20);
+    // Name, number, email and counts come from the customer page itself, so the list and the page always match.
+    $out = [];
+    foreach (array_slice($list, 0, 20) as $f) {
+        $d = crmCustomer360($pdo, $f['phone']);
+        if (!$d['customer']['has_account'] && !$d['bookings'] && !$d['enquiries']) continue;
+        $out[] = ['phone' => $f['phone'], 'phone_display' => $d['customer']['phone_display'], 'name' => $d['customer']['name'], 'email' => $d['customer']['email'],
+            'bookings' => count($d['bookings']), 'leads' => count($d['enquiries']), 'last_seen' => $f['last_seen']];
+    }
+    return $out;
 }
 
 /** crm_customer_360: everything about one mobile number. */
@@ -140,15 +161,15 @@ function crmCustomer360(PDO $pdo, string $p10): array {
     $acc = crmRowsByPhone($pdo, 'users', 'phone', $p10, "role = 'customer'", [], 'id, name, username, email, phone, city, customer_category, created_at, status');
     $account = $acc ? [
         'id' => $acc[0]['id'], 'name' => $acc[0]['name'] ?: '', 'email' => strpos((string)$acc[0]['email'], '@guest.') !== false ? '' : (string)$acc[0]['email'],
-        'city' => $acc[0]['city'] ?? '', 'category' => $acc[0]['customer_category'] ?? '', 'joined_at' => $acc[0]['created_at'] ?? '', 'status' => $acc[0]['status'] ?? '',
+        'phone_raw' => (string)($acc[0]['phone'] ?? ''), 'city' => $acc[0]['city'] ?? '', 'category' => $acc[0]['customer_category'] ?? '', 'joined_at' => $acc[0]['created_at'] ?? '', 'status' => $acc[0]['status'] ?? '',
     ] : null;
 
     // Bookings (main table, top-level only), then tour guides and Tribe
     $bookings = [];
     $lifetime = ['bookings' => 0, 'gbv' => 0.0, 'contribution' => 0.0, 'paid_verified' => 0.0, 'paid_unverified' => 0.0, 'due' => 0.0, 'pending' => 0, 'cancelled' => 0, 'first' => '', 'last' => ''];
-    $names = []; $emails = [];
+    $names = []; $emails = []; $phones = []; // newest first after krsort
     foreach (crmRowsByPhone($pdo, 'bookings', 'phone', $p10, "parent_booking_id IS NULL OR parent_booking_id = ''") as $b) {
-        if (stripos((string)($b['booking_channel'] ?? ''), 'test') !== false) continue;
+        if (crmIsTestBooking($b)) continue;
         $state = metricsBookingState($b);
         $gbv = (float)($b['total_amount'] ?? 0); $paid = (float)($b['amount_paid'] ?? 0); $contrib = metricsBookingContribution($b);
         $what = trim((string)($b['package_name'] ?? '')) ?: (trim((string)($b['hotel_name'] ?? '')) ?: (trim((string)($b['vehicle_name'] ?? '')) ?: (string)($b['item_name'] ?? '')));
@@ -158,12 +179,14 @@ function crmCustomer360(PDO $pdo, string $p10): array {
             'channel' => metricsChannel($b['booking_channel'] ?? null), 'travel_date' => $travel ? substr((string)$travel, 0, 10) : '', 'created_at' => (string)($b['created_at'] ?? '')];
         if (trim((string)($b['name'] ?? '')) !== '') $names[(string)$b['created_at']] = trim((string)$b['name']);
         if (trim((string)($b['email'] ?? '')) !== '') $emails[] = trim((string)$b['email']);
+        $phones[(string)$b['created_at']] = (string)$b['phone'];
         if ($state === 'cancelled') { $lifetime['cancelled']++; continue; }
         if (metricsPaymentVerified($b)) $lifetime['paid_verified'] += $paid; else $lifetime['paid_unverified'] += $paid;
         if ($state === 'pending') { $lifetime['pending']++; continue; }
         $lifetime['bookings']++; $lifetime['gbv'] += $gbv; $lifetime['contribution'] += $contrib; $lifetime['due'] += max(0.0, $gbv - $paid);
     }
-    foreach (crmRowsByPhone($pdo, 'guide_bookings', 'customer_phone', $p10, '', [], 'booking_code, customer_name, status, total_amount, commission_amount, amount_paid, tour_date, location, created_at') as $g) {
+    foreach (crmRowsByPhone($pdo, 'guide_bookings', 'customer_phone', $p10, '', [], 'booking_code, customer_name, customer_phone, status, total_amount, commission_amount, amount_paid, tour_date, location, created_at') as $g) {
+        if (trim((string)$g['customer_name']) !== '') $names[crmIstToUtc((string)$g['created_at'])] = trim((string)$g['customer_name']);
         $ok = in_array(strtoupper((string)$g['status']), WG_METRIC_GUIDE_CONFIRMED, true);
         $bad = in_array(strtoupper((string)$g['status']), ['CANCELLED', 'REJECTED', 'EXPIRED'], true);
         $bookings[] = ['id' => (string)$g['booking_code'], 'product' => 'Tour guides', 'what' => (string)($g['location'] ?? ''), 'state' => $ok ? 'confirmed' : ($bad ? 'cancelled' : 'pending'),
@@ -172,7 +195,8 @@ function crmCustomer360(PDO $pdo, string $p10): array {
         if ($ok) { $lifetime['bookings']++; $lifetime['gbv'] += (float)$g['total_amount']; $lifetime['contribution'] += (float)$g['commission_amount']; }
         elseif ($bad) $lifetime['cancelled']++; else $lifetime['pending']++;
     }
-    foreach (crmRowsByPhone($pdo, 'tribe_bookings', 'phone', $p10, '', [], 'code, lead_name, status, grand_total, created_at') as $t) {
+    foreach (crmRowsByPhone($pdo, 'tribe_bookings', 'phone', $p10, '', [], 'code, lead_name, phone, status, grand_total, created_at') as $t) {
+        if (trim((string)$t['lead_name']) !== '') $names[(string)$t['created_at']] = trim((string)$t['lead_name']);
         $ok = in_array(strtoupper((string)$t['status']), WG_METRIC_TRIBE_CONFIRMED, true);
         $bad = in_array(strtoupper((string)$t['status']), ['CANCELLED', 'EXPIRED', 'PAYMENT_REJECTED', 'RELEASED'], true);
         $bookings[] = ['id' => (string)$t['code'], 'product' => 'Tribe', 'what' => 'Group departure', 'state' => $ok ? 'confirmed' : ($bad ? 'cancelled' : 'pending'),
@@ -202,9 +226,16 @@ function crmCustomer360(PDO $pdo, string $p10): array {
             'won_value' => isset($l['sales_won_value']) ? (float)$l['sales_won_value'] : null, 'created_at' => (string)($l['created_at'] ?? '')];
         if (trim((string)($l['name'] ?? '')) !== '') $names[(string)$l['created_at']] = trim((string)$l['name']);
         if (trim((string)($l['email'] ?? '')) !== '') $emails[] = trim((string)$l['email']);
+        $phones[(string)$l['created_at']] = (string)$l['phone'];
     }
     foreach ([['ai_leads', 'AI chat enquiry', 'service', 'status'], ['storefront_leads', 'Supplier website enquiry', 'vendor_title', 'status'], ['custom_enquiries', 'Custom trip enquiry', 'destinations', 'status']] as [$tbl, $label, $svc, $stCol]) {
         foreach (crmRowsByPhone($pdo, $tbl, 'phone', $p10) as $r) {
+            $when = (string)($r['created_at'] ?? '');
+            $copy = false;
+            foreach ($leadRows as $l) if (crmSameMoment($when, (string)($l['created_at'] ?? ''))) { $copy = true; break; }
+            if ($copy) continue; // the same enquiry is already listed as a sales lead
+            $nm = trim((string)($r['name'] ?? ($r['customer_name'] ?? '')));
+            if ($nm !== '') $names[$when] = $nm;
             $leads[] = ['id' => (string)($r['id'] ?? ($r['enquiry_id'] ?? '')), 'source' => $label, 'service' => (string)($r[$svc] ?? ''), 'stage' => (string)($r[$stCol] ?? ''),
                 'open' => null, 'owner' => '', 'lost_reason' => '', 'won_value' => null, 'created_at' => (string)($r['created_at'] ?? '')];
         }
@@ -224,14 +255,14 @@ function crmCustomer360(PDO $pdo, string $p10): array {
     $rev = crmRowsByPhone($pdo, 'customer_reviews', 'customer_phone', $p10, '', [], 'customer_phone, rating');
     $reviews = ['count' => count($rev), 'avg_rating' => $rev ? round(array_sum(array_column($rev, 'rating')) / count($rev), 1) : null];
 
-    krsort($names);
+    krsort($names); krsort($phones);
     $name = $account['name'] ?? '';
     if ($name === '' && $names) $name = reset($names);
     $email = $account['email'] ?? '';
     if ($email === '') foreach ($emails as $e) if (strpos($e, '@guest.') === false) { $email = $e; break; }
 
     return [
-        'customer' => ['phone' => $p10, 'name' => $name, 'email' => $email, 'has_account' => $account !== null, 'account' => $account],
+        'customer' => ['phone' => $p10, 'phone_display' => crmShowPhone($account['phone_raw'] ?? ($phones ? (string)reset($phones) : ''), $p10), 'name' => $name, 'email' => $email, 'has_account' => $account !== null, 'account' => $account],
         'lifetime' => $lifetime,
         'open_leads' => $open,
         'loyalty' => $loyalty,

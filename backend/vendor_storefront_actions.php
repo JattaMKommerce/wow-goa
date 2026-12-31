@@ -1321,6 +1321,14 @@ if ($currentAction === 'record_storefront_lead') {
     }
 }
 
+// Storefront leads hold customers' names, phones and emails: only a signed-in Admin / Super Admin may read or edit them.
+if ($currentAction === 'get_storefront_leads' || $currentAction === 'update_storefront_lead') {
+    $sfActor = authenticateRequest($pdo, false);
+    $sfRole = strtolower(trim((string)($sfActor['role'] ?? '')));
+    if (!$sfActor) { http_response_code(401); echo json_encode(["success" => false, "error" => "Unauthorized: please sign in."]); exit; }
+    if (!in_array($sfRole, ['superadmin', 'super_admin', 'admin'], true)) { http_response_code(403); echo json_encode(["success" => false, "error" => "Only Admin and Super Admin can open storefront leads."]); exit; }
+}
+
 // ─── 10. ACTION: GET STOREFRONT LEADS (Admin & Super Admin ONLY) ─────────────
 if ($currentAction === 'get_storefront_leads') {
     try {
