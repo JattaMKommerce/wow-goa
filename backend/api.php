@@ -5874,6 +5874,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 "company" => $companyDetails
             ]);
             exit;} elseif ($resource === 'b2b_pricing_rules') {
+            wgRequireRoles($pdo, ['superadmin', 'super_admin', 'admin']); // agents' commission rates: Admin / Super Admin only
             try {
                 $stmt = $pdo->query("SELECT r.*, u.company_name, u.name as partner_contact_name FROM b2b_pricing_rules r LEFT JOIN users u ON r.partner_id = u.id ORDER BY r.partner_id, r.service_type");
                 $rules = $stmt->fetchAll(PDO::FETCH_ASSOC);

@@ -6,6 +6,7 @@ import {
   ArrowUpRight, ArrowDownLeft, Receipt, Plus
 } from 'lucide-react';
 import * as api from '../../../services/api';
+import B2BRulesPanel from './B2BRulesPanel';
 
 export default function AdminB2BPortal({ activeSubTab = 'b2b_dashboard', onNavigateSubTab }) {
   const [partners, setPartners] = useState([]);
@@ -963,42 +964,10 @@ export default function AdminB2BPortal({ activeSubTab = 'b2b_dashboard', onNavig
         </div>
       )}
 
-      {/* SUB-VIEW 6: B2B SETTINGS */}
+      {/* SUB-VIEW 6: B2B SETTINGS: agent commission / net discount rules (add, edit, switch off) */}
       {activeSubTab === 'b2b_settings' && (
         <div className="animate-fade-in">
-          <div className="card border-0 shadow-sm rounded-4 p-4 mb-3 bg-white">
-            <h5 className="fw-bold mb-1 text-dark font-heading">Global B2B Rules & Commission Rates</h5>
-            <p className="text-muted text-xs mb-3">
-              Configure baseline default commission percentages and net discount rates across service types.
-            </p>
-
-            <div className="table-responsive">
-              <table className="table table-hover align-middle mb-0 text-xs">
-                <thead className="table-light text-xxs text-muted text-uppercase">
-                  <tr>
-                    <th>Service Scope</th>
-                    <th>Default Commission %</th>
-                    <th>Default Net Discount %</th>
-                    <th>Status</th>
-                    <th>Notes</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {pricingRules.map(r => (
-                    <tr key={r.id}>
-                      <td className="fw-bold text-dark text-capitalize">{r.service_type || 'All Services'}</td>
-                      <td className="text-success fw-bold">{r.commission_percent}%</td>
-                      <td className="text-primary fw-bold">{r.net_discount_percent}%</td>
-                      <td>
-                        <span className="rounded-pill px-2.5 py-1 text-3xs fw-bold d-inline-block" style={{ background: '#dcfce7', color: '#166534', border: '1px solid #86efac' }}>Active</span>
-                      </td>
-                      <td className="text-muted text-xxs">{r.notes || 'Global default rule'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          <B2BRulesPanel rules={pricingRules} partners={partners} onSaved={loadData} />
         </div>
       )}
 
