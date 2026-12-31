@@ -5087,6 +5087,22 @@ export async function jennyAdminClipUpload(lineId, lang, version, file) {
   }
 }
 /** Full link for a clip path from the server ("uploads/jenny/en/...mp4"). */
+export const jennySimliToken = () => hotelbedsCall('jenny_simli_token'); // live lip-sync face pass (Simli)
+/** Jenny's human-like English voice for one sentence: a WAV blob, or null (then the browser voice is used). */
+export async function jennyTts(text) {
+  try {
+    const res = await apiFetch(API_BASE, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'jenny_tts', text }),
+    });
+    const ct = (res.headers && res.headers.get('content-type')) || '';
+    if (!res.ok || !ct.includes('audio')) return null;
+    return await res.blob();
+  } catch (e) {
+    return null;
+  }
+}
 export const jennyClipUrl = (path) => (path ? API_BASE.replace(/api\.php$/, '') + path : '');
 
 export const communityMe = () => memberCall('community_me');

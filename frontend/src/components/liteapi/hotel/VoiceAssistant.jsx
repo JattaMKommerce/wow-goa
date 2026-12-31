@@ -29,7 +29,15 @@ function pageContext() {
   };
 }
 
+/**
+ * Jenny's video call uses this same assistant. While her call is on: she speaks (clip or voice + talking video),
+ * replies come in the language the customer last spoke, and the hotels section's own assistant stays quiet.
+ * speaker(text, onEnd, langCode), busy() -> she is still talking, stop() -> stop talking now.
+ */
+export const jennyMode = { on: false, lang: '', speaker: null, busy: null, stop: null };
+
 const talking = () => {
+  if (jennyMode.on && jennyMode.busy && jennyMode.busy()) return true;
   const ss = window.speechSynthesis;
   return Boolean(ss && (ss.speaking || ss.pending));
 };
@@ -65,6 +73,10 @@ const TTS_FALLBACK = { kok: 'hi', mr: 'hi', ne: 'hi', sa: 'hi', mai: 'hi', bho: 
 
 /** The website's language (globe button at the top or in the Smart Search box): { code, name }, or null for English. */
 function replyLang() {
+  if (jennyMode.on) {
+    const c = jennyMode.lang || getSiteLanguage() || 'en';
+    return c === 'en' ? null : { code: c, name: NAMES[c] || c };
+  }
   const code = getSiteLanguage();
   if (!code || code === 'en') return null;
   return { code, name: NAMES[code] || code };
@@ -86,6 +98,11 @@ function findVoice(voices, tag) {
  * spoken (the reply still shows on screen), so it is never read out in the wrong language.
  */
 function speakOut(text, onEnd, english = false) {
+  if (jennyMode.on && jennyMode.speaker) {
+    const site = english ? null : replyLang();
+    jennyMode.speaker(text, onEnd, site ? site.code : 'en');
+    return;
+  }
   const ss = window.speechSynthesis;
   if (!ss || !text) { onEnd(); return; }
   // No cancel here: a results summary waits for the line before it to finish (a new question stops both).
@@ -116,7 +133,12 @@ function speakOut(text, onEnd, english = false) {
  * mic listens again by itself. A second tap turns it OFF. It never listens while it is talking, so it does
  * not hear itself. It never pays: the customer presses Pay.
  */
-export function useVoiceAssistant(ready = true) {
+export function useVoiceAssistant(ready = true, opts = {}) {
+  const isJenny = Boolean(opts.jenny);
+  const optsRef = useRef(opts);
+  optsRef.current = opts;
+  // Only one assistant reacts to the pages: Jenny's while her call is on, else the hotels section's own.
+  const mine = () => (isJenny ? jennyMode.on : !jennyMode.on);
   const readyRef = useRef(ready);
   readyRef.current = ready;
   const [msgs, setMsgs] = useState([]); // { role: 'me' | 'ai' | 'note', text }
@@ -147,7 +169,11 @@ export function useVoiceAssistant(ready = true) {
   const tourRef = useRef(0);       // the guided tour now playing (a new question or Stop ends it)
   const tourT = useRef(null);
   const stopTour = () => { tourRef.current += 1; clearTimeout(tourT.current); };
-  const stopSpeaking = () => { stopTour(); try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { /* ignore */ } };
+  const stopSpeaking = () => {
+    stopTour();
+    if (isJenny && jennyMode.stop) jennyMode.stop();
+    try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+  };
 
   const releaseMic = () => {
     if (stream.current) stream.current.getTracks().forEach((t) => t.stop());
@@ -200,12 +226,13 @@ export function useVoiceAssistant(ready = true) {
     if (note) add({ role: 'note', text: note });
   };
 
-  const say = (text, act = '') => {
-    if (!text) { setStatus('idle'); return; }
-    add({ role: 'ai', text, act }); // act: the server checks "confirm" against the read-back turn by it
-    if (!speakRef.current || !window.speechSynthesis) { setStatus('idle'); return; }
+  // spoken: what is said aloud when it differs from what is shown (Jenny says a recorded line, the screen shows the details)
+  const say = (text, act = '', spoken = '') => {
+    if (!text && !spoken) { setStatus('idle'); return; }
+    add({ role: 'ai', text: text || spoken, act }); // act: the server checks "confirm" against the read-back turn by it
+    if (!speakRef.current || (!window.speechSynthesis && !isJenny)) { setStatus('idle'); return; }
     setStatus('speaking');
-    speakOut(text, () => {
+    speakOut(spoken || text, () => {
       if (statusRef.current !== 'speaking') return;
       if (talking()) return; // another line is still queued: its own end will continue
       setStatus('idle');
@@ -229,7 +256,7 @@ export function useVoiceAssistant(ready = true) {
       if (line.n || line.room || line.section) sendVoiceCmd({ type: 'focus', n: line.n || 0, room: line.room || 0, section: line.section || '' });
       add({ role: 'ai', text: line.text, act: i === lines.length ? 'tour_end' : 'tour' });
       setStatus('speaking');
-      if (!speakRef.current || !window.speechSynthesis) {
+      if (!speakRef.current || (!window.speechSynthesis && !isJenny)) {
         tourT.current = setTimeout(next, Math.min(7000, 1800 + line.text.length * 45));
         return;
       }
@@ -246,18 +273,20 @@ export function useVoiceAssistant(ready = true) {
     if (rec.current && !rec.current.spoke) abortListen();
     setStatus('thinking');
     api.liteapiVoiceSay({ kind, facts, english: (turn && turn.english) || '', reply_lang: replyLang() }).then((res) => {
-      if (res && res.success && Array.isArray(res.lines) && res.lines.length) sayLines(res.lines);
+      const tl = optsRef.current.tourLines;
+      if (res && res.success && Array.isArray(res.lines) && res.lines.length) sayLines(tl ? tl(kind, res.lines, facts) : res.lines);
+      else if (tl && kind === 'results' && facts && !facts.found) sayLines(tl(kind, [], facts));
       else if (res && res.success && res.reply) say(res.reply);
       else setStatus('idle');
     });
   };
 
   useEffect(() => {
-    const onSay = (e) => { const d = e.detail || {}; summarise(d.kind, d.facts, d.turn); };
+    const onSay = (e) => { if (!mine()) return; const d = e.detail || {}; summarise(d.kind, d.facts, d.turn); };
     // Notes from the pages ("Booking done", "Please give your email first") are also spoken when voice is on.
     const onNote = (e) => {
       const text = e.detail && e.detail.text;
-      if (!text) return;
+      if (!text || !mine()) return;
       add({ role: 'note', text });
       if (!speakRef.current || !window.speechSynthesis || statusRef.current === 'thinking') return;
       if (rec.current && !rec.current.spoke) abortListen();
@@ -266,6 +295,7 @@ export function useVoiceAssistant(ready = true) {
       speakOut(text, () => { if (statusRef.current === 'speaking' && !talking()) setStatus('idle'); }, true);
     };
     const onCtx = (e) => {
+      if (!mine()) return;
       const w = waitHotel.current;
       if (!w || !e.detail || e.detail.key !== 'hotel') return;
       const h = voiceCtx().hotel;
@@ -302,7 +332,8 @@ export function useVoiceAssistant(ready = true) {
     stopTour();
     setStatus('thinking'); setErr('');
     const history = msgsRef.current.filter((m) => m.role !== 'note').slice(-6).map((m) => ({ role: m.role === 'ai' ? 'ai' : 'customer', text: m.text, act: m.act || '' }));
-    api.liteapiVoice({ ...payload, ctx: pageContext(), history, reply_lang: replyLang() }).then((res) => {
+    api.liteapiVoice({ ...payload, ctx: pageContext(), history, reply_lang: replyLang(),
+      ...(isJenny ? { match_spoken: 1, jenny_lines: optsRef.current.recordedLines ? optsRef.current.recordedLines() : [] } : {}) }).then((res) => {
       if (!res || !res.success) {
         const code = res && res.http_code;
         const msg = (res && res.error) || 'The assistant did not answer. Please try again.';
@@ -314,14 +345,21 @@ export function useVoiceAssistant(ready = true) {
         setStatus('idle');
         return;
       }
+      // Jenny answers in the language the customer just spoke (also the tours that follow).
+      if (isJenny && res.lang) jennyMode.lang = String(res.lang).split('-')[0].toLowerCase();
       // What the customer said is shown in English only.
       add({ role: 'me', text: res.english || res.heard });
       const a = res.action || { type: 'none' };
       const turn = { english: res.english };
+      if (optsRef.current.onTurn) optsRef.current.onTurn(a, res);
       if (a.type === 'scroll') { scrollPage(a.dir); setStatus('idle'); return; } // move the page, no talking
       if (a.type === 'open') waitHotel.current = turn;
-      say(res.reply, a.type);
-      if (a.type !== 'none') sendVoiceCmd({ ...a, ...turn });
+      // Jenny: a plain answer that has a recorded line shows that line's own words (nothing guessed on screen)
+      const spoken = isJenny && optsRef.current.lineFor ? optsRef.current.lineFor(a, res) : '';
+      say(a.type === 'none' && spoken ? spoken : res.reply, a.type, spoken);
+      // Jenny may first open the right page (e.g. hotels from the home page), then send the command
+      const handled = a.type !== 'none' && optsRef.current.beforeCmd ? optsRef.current.beforeCmd({ ...a, ...turn }) : false;
+      if (a.type !== 'none' && !handled) sendVoiceCmd({ ...a, ...turn });
       // "Show the rooms": the page goes to the rooms, then a tour reads each room while it is lit up
       if (a.type === 'rooms') {
         const h = voiceCtx().hotel;
@@ -435,6 +473,7 @@ export function useVoiceAssistant(ready = true) {
     statusRef.current = 'idle';
     const page = pageContext().page;
     const lang = replyLang();
+    if (optsRef.current.intro) { sayLines([{ text: optsRef.current.intro(lang ? lang.code : 'en', page) }]); return; }
     const built = INTRO[lang ? lang.code : 'en'];
     if (built) { sayLines([{ text: built[page] || built.list }]); return; }
     summarise('intro', { page });
@@ -477,7 +516,7 @@ export function useVoiceAssistant(ready = true) {
   const lastMe = [...msgs].reverse().find((m) => m.role === 'me') || null;
   return {
     status, live, muted, callStart, level, err, speakOn, toggleSpeak, toggleMute, end, mic, reset,
-    used: msgs.length > 0, lastAi, lastMe, available: canRecord(),
+    used: msgs.length > 0, lastAi, lastMe, available: canRecord(), msgs,
   };
 }
 

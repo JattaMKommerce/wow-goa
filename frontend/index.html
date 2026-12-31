@@ -169,9 +169,9 @@
         box.setAttribute('role', 'presentation');
         box.innerHTML =
           '<video muted playsinline autoplay preload="auto" disablepictureinpicture disableremoteplayback' +
-          ' aria-hidden="true" tabindex="-1" poster="/intro/intro-poster.jpg?v=5">' +
-          '<source src="/intro/intro-' + q + '.webm?v=6" type="video/webm">' +
-          '<source src="/intro/intro-' + q + '.mp4?v=6" type="video/mp4">' +
+          ' aria-hidden="true" tabindex="-1" poster="/intro/intro-poster.jpg?v=6">' +
+          '<source src="/intro/intro-' + q + '.webm?v=9" type="video/webm">' +
+          '<source src="/intro/intro-' + q + '.mp4?v=9" type="video/mp4">' +
           '</video>' +
           '<button type="button">Skip <span aria-hidden="true">&rsaquo;</span></button>' +
           '<div class="wg-intro-dots" aria-hidden="true"><i></i><i></i><i></i></div>';
@@ -221,7 +221,7 @@
         video.addEventListener('playing', function () {
           if (started) return;
           started = true;
-          // Safety net: video length (10s) + generous slack for stutters.
+          // Safety net: video length (9.5s) + generous slack for stutters.
           timers.push(setTimeout(function () { exit(true); }, 13000));
         });
         video.addEventListener('ended', function () { exit(false); });

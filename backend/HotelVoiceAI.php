@@ -65,6 +65,33 @@ class HotelVoiceAI
     public static function jennyListen(string $b64, string $mime): array { return self::transcribe($b64, $mime); }
     public static function jennyChat(string $system, string $user, int $maxTokens): ?array { return self::chat($system, $user, $maxTokens); }
     /** Whisper's language name ("russian") -> its 2-letter code ("ru"), or '' when unknown. */
+    /**
+     * Jenny's human-like English voice (Groq Orpheus). Returns ['success'=>true,'audio'=>WAV bytes] or an error.
+     * Same sentence = same file from the cache (saves the free daily limit). Voice: JENNY_TTS_VOICE (default "autumn").
+     * The Groq account must accept the model's terms once (console.groq.com/playground?model=canopylabs/orpheus-v1-english).
+     */
+    public static function jennySpeech(string $text): array
+    {
+        $text = trim((string)preg_replace('/\s+/u', ' ', strip_tags($text)));
+        if ($text === '' || mb_strlen($text) > 400) return ['success' => false, 'error' => 'Text empty or too long.'];
+        if (LiteApiService::groqKey() === '' || !function_exists('curl_init')) return ['success' => false, 'error' => 'No voice on this server.'];
+        $voice = preg_replace('/[^a-z]/', '', strtolower(self::env('JENNY_TTS_VOICE'))) ?: 'autumn';
+        $model = self::env('JENNY_TTS_MODEL') ?: 'canopylabs/orpheus-v1-english';
+        $dir = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'wg_jenny_tts';
+        $file = $dir . DIRECTORY_SEPARATOR . sha1($model . '|' . $voice . '|' . $text) . '.wav';
+        if (is_file($file) && filesize($file) > 1000) return ['success' => true, 'audio' => (string)file_get_contents($file)];
+        $limit = max(1, (int)(self::env('JENNY_TTS_DAILY_LIMIT') ?: 2000));
+        if (LiteApiService::dailyBudget(LiteApiService::cachePath('jenny_tts_budget'), $limit, 1) < 1) return ['success' => false, 'error' => 'Daily voice limit reached.'];
+        [$code, $body] = self::groq('/audio/speech', json_encode(['model' => $model, 'voice' => $voice, 'input' => $text, 'response_format' => 'wav'], JSON_UNESCAPED_UNICODE), 'application/json', 25);
+        if ($code !== 200 || strlen((string)$body) < 1000 || substr((string)$body, 0, 4) !== 'RIFF') {
+            error_log('[Jenny voice] HTTP ' . $code . ' ' . substr((string)$body, 0, 300));
+            return ['success' => false, 'error' => 'The voice is not available just now.', 'http' => $code];
+        }
+        if (!is_dir($dir)) @mkdir($dir, 0755, true);
+        @file_put_contents($file, $body);
+        return ['success' => true, 'audio' => $body];
+    }
+
     public static function jennyLangCode(string $name): string
     {
         $name = strtolower(trim($name));
@@ -95,7 +122,9 @@ class HotelVoiceAI
         $heard = mb_substr($heard, 0, 500);
         if (mb_strlen($heard) < 2) return self::err('Sorry, I did not catch that. Please try again.', 400);
 
-        $replyLang = self::replyLang($p);
+        // Jenny (video call): she answers in the language the customer just spoke, not the website's language.
+        $matchSpoken = !empty($p['match_spoken']);
+        $replyLang = $matchSpoken ? '' : self::replyLang($p);
         $ctx = self::cleanCtx(is_array($p['ctx'] ?? null) ? $p['ctx'] : []);
         $history = [];
         foreach (array_slice((array)($p['history'] ?? []), -6) as $h) {
@@ -104,12 +133,25 @@ class HotelVoiceAI
             $t = mb_substr(trim((string)($h['text'] ?? '')), 0, 300);
             if ($t !== '') $history[] = $who . ': ' . $t;
         }
+        // Jenny: her recorded sentences (id: English text). She plays one of them when it says what her reply means.
+        $recorded = [];
+        if ($matchSpoken) {
+            foreach (array_slice((array)($p['jenny_lines'] ?? []), 0, 120) as $l) {
+                $id = is_array($l) ? preg_replace('/[^a-z0-9_]/', '', strtolower((string)($l['id'] ?? ''))) : '';
+                $tx = is_array($l) ? mb_substr(trim(strip_tags((string)($l['text'] ?? ''))), 0, 200) : '';
+                if ($id !== '' && $tx !== '') $recorded[$id] = $tx;
+            }
+        }
         $user = "CUSTOMER SAID: " . $heard . "\n"
             . ($lang !== '' ? "SPEECH LANGUAGE (detected): " . $lang . "\n" : '')
             . ($history ? "EARLIER IN THIS CHAT:\n" . implode("\n", $history) . "\n" : '')
-            . "CONTEXT (what the page shows now):\n" . json_encode($ctx, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        $out = self::chat(self::turnPrompt($replyLang), $user, 450);
+            . "CONTEXT (what the page shows now):\n" . json_encode($ctx, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+            . ($recorded ? "\n\nRECORDED LINES (id: text). Also return \"line\": the id of the ONE recorded line that says what your reply means "
+                . "(same meaning, not just the same topic), else \"\":\n" . implode("\n", array_map(fn($k, $v) => "$k: $v", array_keys($recorded), $recorded)) : '');
+        $out = self::chat($matchSpoken ? self::spokenPrompt() : self::turnPrompt($replyLang), $user, 450);
         if ($out === null) return self::err('The assistant could not answer just now. Please try again.', 502);
+        // Jenny: the fixed lines below (booking questions, read-back) are put into the language the customer spoke.
+        if ($matchSpoken) $replyLang = self::langName(self::langCode((string)($out['lang'] ?? ''), $lang));
 
         $action = self::cleanAction(is_array($out['action'] ?? null) ? $out['action'] : []);
         $english = mb_substr(trim((string)($out['english'] ?? '')), 0, 200);
@@ -191,6 +233,7 @@ class HotelVoiceAI
             'reply' => $reply,
             'action' => $action,
             'focus' => $focus,
+            'line' => isset($recorded[(string)($out['line'] ?? '')]) ? (string)$out['line'] : '',
         ];
     }
 
@@ -330,6 +373,29 @@ TXT;
              'Prices are Indian rupees (say "rupees" in ' . $replyLang . ').'],
             $t
         );
+    }
+
+    /** The same prompt, but the reply is in the language the customer spoke (Jenny's video call). */
+    private static function spokenPrompt(): string
+    {
+        return str_replace(
+            ['you always answer in simple English.', 'ALWAYS in simple English (even when the customer spoke another language)', 'Always reply in English.', 'Prices are Indian rupees (say "rupees").'],
+            ['you always answer in the SAME language the customer just spoke (see SPEECH LANGUAGE and their words), in simple words. Hindi in Devanagari script. If they switch language, you switch too. You are Jenny, a woman: always use feminine forms for yourself (Hindi: रही हूँ, सकती हूँ, दिखाती हूँ; never रहा हूँ / सकता हूँ).',
+             'ALWAYS in the same language the customer just spoke; keep hotel names, place names and numbers as they are',
+             "Always reply in the customer's own language.",
+             'Prices are Indian rupees (say "rupees" in the customer\'s language).'],
+            self::turnPrompt('')
+        );
+    }
+
+    /** "hi-IN" -> "Hindi" (from the site's language list); English or unknown -> '' (English). */
+    private static function langName(string $code): string
+    {
+        static $names = null;
+        $c = strtolower(explode('-', trim($code))[0]);
+        if ($c === '' || $c === 'en') return '';
+        if ($names === null) $names = (array)(@include __DIR__ . '/site_languages.php');
+        return isset($names[$c]) ? (string)$names[$c] : '';
     }
 
     /** Groq chat call that must answer JSON; tries the configured model, then smaller ones. */

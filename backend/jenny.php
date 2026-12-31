@@ -670,6 +670,46 @@ function wgJennyHandle(PDO $pdo, string $action, array $p): void
         jnOut(['success' => true, 'lang' => $lang, 'langs' => array_map(fn($l) => ['code' => $l['code'], 'name' => $l['name']], $langs), 'lines' => $lines]);
     }
 
+    // Public: a short-lived Simli pass for the live lip-sync face (the Simli key never leaves the server).
+    // Off until SIMLI_API_KEY is set. Face: SIMLI_FACE_ID (default: Simli's stock face "Anna"); later Jenny's own face.
+    // Limits protect the minutes: SIMLI_DAILY_SESSIONS calls a day (default 40), 10 minutes per call, 3 minutes idle.
+    if ($action === 'jenny_simli_token') {
+        $key = trim((string)(getenv('SIMLI_API_KEY') ?: ($_ENV['SIMLI_API_KEY'] ?? '')));
+        if ($key === '' || !function_exists('curl_init')) jnOut(['success' => false, 'error' => 'Live face is not set up.', 'off' => true]);
+        $face = preg_replace('/[^a-f0-9-]/i', '', (string)(getenv('SIMLI_FACE_ID') ?: ($_ENV['SIMLI_FACE_ID'] ?? ''))) ?: '14c60d62-6ebf-424d-b626-1f4f91c33b04';
+        $limit = max(1, (int)(getenv('SIMLI_DAILY_SESSIONS') ?: ($_ENV['SIMLI_DAILY_SESSIONS'] ?? 40)));
+        if (LiteApiService::dailyBudget(LiteApiService::cachePath('simli_sessions'), $limit, 1) < 1) jnOut(['success' => false, 'error' => 'Live face limit for today reached.']);
+        $ch = curl_init('https://api.simli.ai/compose/token');
+        $opts = [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => json_encode(['faceId' => $face, 'apiVersion' => 'v2', 'handleSilence' => true, 'maxSessionLength' => 600, 'maxIdleTime' => 180, 'audioInputFormat' => 'pcm16']),
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'x-simli-api-key: ' . $key],
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 6, CURLOPT_TIMEOUT => 15,
+        ];
+        if (PHP_OS_FAMILY === 'Windows' && defined('CURLSSLOPT_NATIVE_CA')) $opts[CURLOPT_SSL_OPTIONS] = CURLSSLOPT_NATIVE_CA;
+        curl_setopt_array($ch, $opts);
+        $res = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        unset($ch);
+        $j = is_string($res) ? json_decode($res, true) : null;
+        $tok = is_array($j) ? (string)($j['session_token'] ?? '') : '';
+        if ($code !== 200 || $tok === '' || $tok === 'FAIL TOKEN') {
+            error_log('[Jenny Simli] HTTP ' . $code . ' ' . substr((string)$res, 0, 300));
+            jnOut(['success' => false, 'error' => 'The live face could not start just now.', 'http' => $code]);
+        }
+        jnOut(['success' => true, 'session_token' => $tok]);
+    }
+
+    // Public: Jenny's human-like English voice for one sentence (WAV). Other languages use the visitor's browser voice.
+    if ($action === 'jenny_tts') {
+        $r = HotelVoiceAI::jennySpeech((string)($p['text'] ?? ''));
+        if (empty($r['success'])) jnOut(['success' => false, 'error' => (string)($r['error'] ?? 'No voice.')]);
+        header('Content-Type: audio/wav');
+        header('Cache-Control: private, max-age=86400');
+        echo $r['audio'];
+        exit;
+    }
+
     // Public: a question Jenny could not answer goes to the team's queue (same question = one row, counted).
     if ($action === 'jenny_question_add') {
         $q = jnText($p['question'] ?? '', 400);

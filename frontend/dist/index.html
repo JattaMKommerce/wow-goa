@@ -148,14 +148,14 @@
     </script>
     <!-- ALL-IN-ONE hub: device id + exact login location (only if the person allows it in the browser) -->
     <script src="https://hub.jattamkommerce.com/sdk/geo.js" defer></script>
-    <script type="module" crossorigin src="/assets/index-fp7A387e.js"></script>
+    <script type="module" crossorigin src="/assets/index-uTFz0bBu.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-aKtaBQYM.js">
     <link rel="modulepreload" crossorigin href="/assets/vendor-react-CPWm1Wuh.js">
     <link rel="modulepreload" crossorigin href="/assets/vendor-ui-D1CsKERz.js">
     <link rel="modulepreload" crossorigin href="/assets/mockData-D62Ipopw.js">
-    <link rel="modulepreload" crossorigin href="/assets/api-DcHH_2oY.js">
-    <link rel="modulepreload" crossorigin href="/assets/currencyService-Bo-e7cif.js">
-    <link rel="modulepreload" crossorigin href="/assets/CustomerCurrencyContext-aHeGPKsD.js">
+    <link rel="modulepreload" crossorigin href="/assets/api-BXBrggfj.js">
+    <link rel="modulepreload" crossorigin href="/assets/currencyService-CRv2RSDJ.js">
+    <link rel="modulepreload" crossorigin href="/assets/CustomerCurrencyContext-D1u1xmDt.js">
     <link rel="modulepreload" crossorigin href="/assets/dateUtils-DO0FYfHK.js">
     <link rel="stylesheet" crossorigin href="/assets/vendor-ui-DTmGzt_1.css">
     <link rel="stylesheet" crossorigin href="/assets/index-CigOFJID.css">
@@ -180,9 +180,9 @@
         box.setAttribute('role', 'presentation');
         box.innerHTML =
           '<video muted playsinline autoplay preload="auto" disablepictureinpicture disableremoteplayback' +
-          ' aria-hidden="true" tabindex="-1" poster="/intro/intro-poster.jpg?v=5">' +
-          '<source src="/intro/intro-' + q + '.webm?v=6" type="video/webm">' +
-          '<source src="/intro/intro-' + q + '.mp4?v=6" type="video/mp4">' +
+          ' aria-hidden="true" tabindex="-1" poster="/intro/intro-poster.jpg?v=6">' +
+          '<source src="/intro/intro-' + q + '.webm?v=9" type="video/webm">' +
+          '<source src="/intro/intro-' + q + '.mp4?v=9" type="video/mp4">' +
           '</video>' +
           '<button type="button">Skip <span aria-hidden="true">&rsaquo;</span></button>' +
           '<div class="wg-intro-dots" aria-hidden="true"><i></i><i></i><i></i></div>';
@@ -232,7 +232,7 @@
         video.addEventListener('playing', function () {
           if (started) return;
           started = true;
-          // Safety net: video length (10s) + generous slack for stutters.
+          // Safety net: video length (9.5s) + generous slack for stutters.
           timers.push(setTimeout(function () { exit(true); }, 13000));
         });
         video.addEventListener('ended', function () { exit(false); });
