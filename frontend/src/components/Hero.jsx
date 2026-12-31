@@ -868,7 +868,8 @@ export default function Hero({
           position: relative;
           width: 100%;
           min-height: 100vh;
-          height: 100vh;
+          /* Grows on short screens (small laptops, zoomed browsers) so the search box is never cut off. */
+          height: auto;
           overflow: hidden;
           background: #060B17;
           color: #ffffff;
@@ -877,7 +878,7 @@ export default function Hero({
           flex-direction: column;
           justify-content: space-between;
           padding: 80px 0 16px;
-          max-height: 100vh;
+          max-height: none;
           box-sizing: border-box;
         }
 

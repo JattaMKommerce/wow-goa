@@ -48,14 +48,15 @@ html:has(body.wg-hotel-results), body.wg-hotel-results { overflow-x: clip; }
 /* Computers: the hotel search bar stays pinned at the top while scrolling; once scrolled, the top menu
    slides away so the bar sits at the very top (HotelResultsBar sets body.wg-ht-pinned). */
 @media (min-width: 900px) {
-  .wg-fl-modify.wg-ht-modify { position: sticky; top: var(--wgfh-h, 71px); z-index: 1040; transition: top .25s ease; }
+  .wg-fl-modify.wg-ht-modify { position: sticky; top: var(--wgfh-h, 71px); z-index: 1040; }
   body.wg-ht-pinned .wg-fl-modify.wg-ht-modify { top: 0; }
   body.wg-ht-mode .premium-navbar.wg-flight-nav { transition: transform .25s ease, box-shadow .25s ease; }
   body.wg-ht-pinned .premium-navbar.wg-flight-nav { transform: translateY(-100%); pointer-events: none; }
-  body.wg-ht-pinned .wg-fl-modify.wg-ht-modify .wow-luxury-hero-container.hero-compact { padding-top: 10px; padding-bottom: 10px; }
+  /* Same height pinned or not, so the hotel list never jumps when the menu hides. */
+  body.wg-ht-mode .wg-fl-modify.wg-ht-modify .wow-luxury-hero-container.hero-compact { padding-top: 10px; padding-bottom: 10px; }
 }
 @media (min-width: 900px) and (prefers-reduced-motion: reduce) {
-  .wg-fl-modify.wg-ht-modify, body.wg-ht-mode .premium-navbar.wg-flight-nav { transition: none; }
+  body.wg-ht-mode .premium-navbar.wg-flight-nav { transition: none; }
 }
 
 /* Sightseeing & Activities results: same pinned bar, 4 fields (Experience, Date, Participants, Category). */
