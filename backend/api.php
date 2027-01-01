@@ -14866,7 +14866,10 @@ HTML;
             $craftProposal = null;
             $isCraftMode = ($incomingContext['mode'] ?? '') === 'craft_my_trip' ||
                            ($incomingContext['craft_mode'] ?? false) ||
-                           preg_match('/\b(craft\s*(?:my\s*)?trip|create\s*(?:my\s*)?trip|custom\s*trip|plan\s*(?:my\s*|a\s*)?trip|plan\s+goa\s+trip|trip\s*for\s*\d+|itinerary\s*for\s*\d+)\b/i', $msgClean);
+                           preg_match('/\b(craft\s*(?:my\s*)?trip|create\s*(?:my\s*)?trip|custom\s*trip|plan\s*(?:my\s*|a\s*)?trip|plan\s+goa\s+trip|trip\s*for\s*\d+|itinerary\s*for\s*\d+)\b/i', $msgClean)
+                           // "plan my 3 day trip", "plan a 4-day Goa holiday with a car and hotel", "make an itinerary", "trip plan karo", "ट्रिप प्लान"
+                           || preg_match('/\b(?:plan|make|build|create)\s+(?:me\s+)?(?:my\s+|a\s+|an\s+|our\s+)?(?:[\w-]+\s+){0,3}(?:trip|holiday|vacation|tour\s+plan|itinerary)\b|\bitinerary\b|\btrip\s+plan\b/i', $msgClean)
+                           || preg_match('/ट्रिप\s*प्लान|यात्रा\s*(?:की\s*)?योजना|प्लान\s*(?:करो|कर\s*दो|बनाओ)/u', $msgClean);
 
             if ($isCraftMode) {
                 // 1. Extract member / traveller count across user messages & incomingContext (NO default!)
@@ -15754,7 +15757,7 @@ HTML;
             };
 
             // Detect "list bikes" intent (before Groq)
-            $isAskingBikeList = !$reply && preg_match('/\b(bike|bikes|scooter|two.?wheel|two.?wheeler|motorcycle)\b/i', $msgClean)
+            $isAskingBikeList = !$reply && (preg_match('/\b(bike|bikes|scooter|scooty|two.?wheel|two.?wheeler|motorcycle)\b/i', $msgClean) || preg_match('/बाइक|स्कूटी|स्कूटर|मोटरसाइकिल/u', $msgClean))
                 && !preg_match('/\b(car|hotel|activity|sightseeing|package|flight|craft)\b/i', $msgClean)
                 && !$isBookingIntent;  // don't override booking intent
 
@@ -15775,6 +15778,71 @@ HTML;
                         . "\n\nTap a bike to see its photos, or tell me its name and your dates.";
                     $chips = $wgNamesFor($wgBikeRows);
                 }
+            }
+
+            // ── INTERCEPTOR 1b: List self-drive cars (exact list from the fleet, not the AI's own grouping) ──
+            //    With a number of days ("3 days", "for 4 din"), each car also gets its total: days × rate + 18% GST + ₹250 delivery
+            $wgAskCars = (preg_match('/\b(cars?|self[\s-]*drive|suvs?|hatchbacks?|sedans?|jeeps?|4x4|7[\s-]*seater|automatic\s+car)\b/i', $msgClean) || preg_match('/कार|गाड़ी|गाडी/u', $msgClean))
+                && !preg_match('/\b(bikes?|scooters?|hotels?|resorts?|packages?|flights?|craft|taxi|cabs?|driver|chauffeur|activit(?:y|ies)|tours?)\b/i', $msgClean);
+            if (!$reply && $wgAskCars && !$isBookingIntent && !$directMatch && empty($activeItem) && !empty($dbCars)) {
+                [$wgRows, $wgNote] = $wgFilterCars($msgClean);
+                $cards = $wgCardsFor($wgRows, 'car');
+                $cardsMore = $wgMore2('car');
+                $wgDays = 0;
+                if (preg_match('/\b(\d{1,2})\s*(?:days?|din)\b|(\d{1,2})\s*दिन/iu', $msgClean, $wgDm)) $wgDays = (int)($wgDm[1] !== '' ? $wgDm[1] : $wgDm[2]);
+                $wgTotals = '';
+                if ($wgDays >= 1 && $wgDays <= 30) {
+                    $wgT = [];
+                    foreach (array_slice($wgRows, 0, 8) as $wgC) {
+                        $wgRate = floatval($wgC['price'] ?? 0);
+                        if ($wgRate <= 0) continue;
+                        $wgSub = $wgDays * $wgRate;
+                        $wgT[] = '• **' . $wgClean($wgC['name'] ?? 'Car', 60) . '** — ₹' . number_format($wgRate) . '/day × ' . $wgDays . ' = ₹' . number_format($wgSub)
+                            . ' + GST ₹' . number_format(round($wgSub * 0.18)) . ' + delivery ₹250 = **₹' . number_format($wgSub + round($wgSub * 0.18) + 250) . '**';
+                    }
+                    if ($wgT) $wgTotals = "\n\n💰 **Total for {$wgDays} day" . ($wgDays > 1 ? 's' : '') . ":**\n" . implode("\n", $wgT);
+                }
+                $reply = "🚘 **" . count($wgRows) . " self-drive cars in Goa{$wgNote}** 👇\n\n" . $wgCarFacts() . $wgTotals
+                    . "\n\nTap a car to see its photos, or tell me its name and your dates.";
+                $chips = $wgNamesFor($wgRows);
+            }
+
+            // ── INTERCEPTOR 1c: Packages of a length ("packages for 4 nights", "5 day package"): only real matches, never a stretch ──
+            if (!$reply && empty($activeItem) && !empty($dbPackages) && preg_match('/\bpackages?\b|पैकेज/iu', $msgClean)
+                && preg_match('/\b(\d{1,2})\s*(nights?|days?|n\b|d\b)|(\d{1,2})\s*(रात|दिन)/iu', $msgClean, $wgPm)) {
+                $wgNum = (int)($wgPm[1] !== '' ? $wgPm[1] : $wgPm[3]);
+                $wgUnit = strtolower($wgPm[2] ?? '') !== '' ? (preg_match('/^n/i', $wgPm[2]) ? 'n' : 'd') : (($wgPm[4] ?? '') === 'रात' ? 'n' : 'd');
+                $wgLen = function ($p) {
+                    $d = (string)($p['duration'] ?? '');
+                    $n = preg_match('/(\d+)\s*n/i', $d, $m) ? (int)$m[1] : null;
+                    $dd = preg_match('/(\d+)\s*d/i', $d, $m) ? (int)$m[1] : null;
+                    if ($n === null && $dd !== null) $n = max(0, $dd - 1);
+                    if ($dd === null && $n !== null) $dd = $n + 1;
+                    return [$n, $dd];
+                };
+                $wgExact = []; $wgNear = [];
+                foreach ($dbPackages as $wgP) {
+                    [$n, $dd] = $wgLen($wgP);
+                    if ($n === null) continue;
+                    $have = $wgUnit === 'n' ? $n : $dd;
+                    if ($have === $wgNum) $wgExact[] = $wgP; else $wgNear[] = [abs($have - $wgNum), $wgP];
+                }
+                usort($wgNear, function ($a, $b) { return $a[0] <=> $b[0]; });
+                $wgWord = $wgNum . ' ' . ($wgUnit === 'n' ? 'night' : 'day') . ($wgNum > 1 ? 's' : '');
+                if ($wgExact) {
+                    $cards = $wgCardsFor($wgExact, 'package');
+                    $reply = "🌴 **" . count($wgExact) . " trip package" . (count($wgExact) > 1 ? 's' : '') . " for {$wgWord}** 👇\n\n"
+                        . implode("\n", array_map(function ($p) use ($wgClean, $wgMoney) { return '• **' . $wgClean($p['name'], 70) . '** — ' . $wgClean($p['duration'], 30) . ' · ' . $wgMoney($p['price']) . '/person'; }, $wgExact))
+                        . "\n\nTap a package to see the day-by-day plan, or tell me your dates.";
+                } else {
+                    $wgClose = array_map(function ($x) { return $x[1]; }, array_slice($wgNear, 0, 3));
+                    $cards = $wgCardsFor($wgClose, 'package');
+                    $reply = "We don't have a **{$wgWord}** package right now 🙏 These are the closest ones:\n\n"
+                        . implode("\n", array_map(function ($p) use ($wgClean, $wgMoney) { return '• **' . $wgClean($p['name'], 70) . '** — ' . $wgClean($p['duration'], 30) . ' · ' . $wgMoney($p['price']) . '/person'; }, $wgClose))
+                        . "\n\nOr build your own trip of any length with 👉 **[Craft My Trip →](/craft)**";
+                }
+                $cardsMore = $wgMore2('package');
+                $chips = array_merge($wgNamesFor($wgExact ?: array_map(function ($x) { return $x[1]; }, array_slice($wgNear, 0, 3))), ['Craft My Trip with AI 🤖']);
             }
 
             // ── INTERCEPTOR 2: Direct item match + booking intent
@@ -15887,6 +15955,13 @@ HTML;
                         // 2. Stars, budget and amenities
                         $wgStars = preg_match('/\b([1-5])\s*[- ]?\s*(?:star|★)/u', $wgMsgL, $wgSm) ? (int)$wgSm[1] : 0;
                         if (!$wgStars && preg_match('/\b(luxury|luxurious|premium|five\s*star)\b/u', $wgMsgL)) $wgStars = 5;
+                        // Budget per night: "under 3000", "below ₹2,500", "within 3k", "3000 se kam", "3000 ke andar", "budget 4000"
+                        $wgBudget = 0;
+                        if (preg_match('/(?:under|below|less\s+than|within|up\s*to|upto|max(?:imum)?|budget(?:\s+of)?|not\s+more\s+than)\s*(?:rs\.?|₹|inr)?\s*(\d[\d,]*)\s*(k)?\b/u', $wgMsgL, $wgBm)
+                            || preg_match('/(?:rs\.?|₹|inr)?\s*(\d[\d,]*)\s*(k)?\s*(?:rs|rupees|रुपये)?\s*(?:se\s+kam|ke\s+andar|tak|से\s+कम|के\s+अंदर|तक)/u', $wgMsgL, $wgBm)) {
+                            $wgBudget = (int)str_replace(',', '', $wgBm[1]) * (!empty($wgBm[2]) ? 1000 : 1);
+                            if ($wgBudget < 300 || $wgBudget > 500000) $wgBudget = 0;
+                        }
                         $wgWantAmen = [];
                         foreach (['pool' => '/\b(pool|swimming)\b/u', 'pets' => '/\b(pets?|dogs?|pet[- ]friendly)\b/u', 'spa' => '/\bspa\b/u',
                                   'beach' => '/\b(beach\s*front|beachfront|on\s+the\s+beach|sea\s*view|beach\s*side)\b/u', 'family' => '/\b(family|families|kids?|children)\b/u'] as $wgK => $wgRx) {
@@ -15914,12 +15989,44 @@ HTML;
                             return $r * min(1, log10($n + 1) / 2.5) + (int)($h['stars'] ?? 0) * 0.15 + (!empty($h['photo']) ? 0.2 : 0);
                         };
                         usort($wgPick, function ($a, $b) use ($wgScore) { return $wgScore($b) <=> $wgScore($a); });
+                        // Hotels IN the place first ("Baga" = area Baga), then the ones that only mention it in the address
+                        if ($wgPlace !== '') {
+                            $wgIn1 = array_values(array_filter($wgPick, function ($h) use ($wgPlace) { return strcasecmp(trim((string)($h['area'] ?? '')), $wgPlace) === 0; }));
+                            $wgIn2 = array_values(array_filter($wgPick, function ($h) use ($wgPlace) { return strcasecmp(trim((string)($h['area'] ?? '')), $wgPlace) !== 0; }));
+                            $wgPick = array_merge($wgIn1, $wgIn2);
+                        }
 
-                        $wgWhere = $wgPlace !== '' ? $wgPlace : ($wgDistrict === 'north' ? 'North Goa' : ($wgDistrict === 'south' ? 'South Goa' : 'Goa'));
-                        $wgExtra = trim(($wgStars ? $wgStars . '-star ' : '') . ($wgWantAmen ? 'with ' . implode(', ', $wgWantAmen) . ' ' : ''));
-                        // Hotel pages need dates: in 7 days, 2 nights (the customer changes them on the page)
+                        // Live prices (the same price search as the Hotels page, saved on the server): price per night on each card,
+                        // and the budget filter. Dates: in 7 days, 2 nights (the customer changes them on the page).
                         $wgIn = date('Y-m-d', strtotime($wgToday . ' +7 days'));
                         $wgOut = date('Y-m-d', strtotime($wgToday . ' +9 days'));
+                        $wgNightly = [];
+                        try {
+                            require_once __DIR__ . '/liteapi_actions.php';
+                            if (!function_exists('hotelbedsToInr')) require_once __DIR__ . '/hotelbeds_actions.php';
+                            $wgRates = LiteApiService::search($wgIn, $wgOut, 2);
+                            if (!empty($wgRates['success'])) {
+                                $wgN = max(1, (int)($wgRates['nights'] ?? 2));
+                                foreach ((array)$wgRates['hotels'] as $wgRh) {
+                                    if (($wgRh['min_total'] ?? null) === null) continue;
+                                    $wgNightly[(string)$wgRh['id']] = (int)round(liteapiSell($pdo, 'hotel', hotelbedsToInr((float)$wgRh['min_total'], (string)($wgRh['currency'] ?? 'INR'))) / $wgN);
+                                }
+                            }
+                        } catch (\Throwable $wgPe) {
+                            error_log('[Luzia chat] hotel prices failed: ' . $wgPe->getMessage());
+                        }
+                        if ($wgNightly) {
+                            // only stays with free rooms on those dates (the same as the Hotels page shows)
+                            $wgPick = array_values(array_filter($wgPick, function ($h) use ($wgNightly) { return isset($wgNightly[(string)$h['id']]); }));
+                            if ($wgBudget) {
+                                $wgPick = array_values(array_filter($wgPick, function ($h) use ($wgNightly, $wgBudget) { return $wgNightly[(string)$h['id']] <= $wgBudget; }));
+                            }
+                        } else {
+                            $wgBudget = 0; // no prices right now: the budget is checked on the Hotels page
+                        }
+
+                        $wgWhere = $wgPlace !== '' ? $wgPlace : ($wgDistrict === 'north' ? 'North Goa' : ($wgDistrict === 'south' ? 'South Goa' : 'Goa'));
+                        $wgExtra = trim(($wgStars ? $wgStars . '-star ' : '') . ($wgWantAmen ? 'with ' . implode(', ', $wgWantAmen) . ' ' : '') . ($wgBudget ? 'under ₹' . number_format($wgBudget) . '/night ' : ''));
                         $wgQs = function ($stay = '') use ($wgIn, $wgOut, $wgPlace) {
                             $q = ['in' => $wgIn, 'out' => $wgOut, 'ad' => 2];
                             if ($wgPlace !== '') $q['area'] = $wgPlace;
@@ -15942,13 +16049,16 @@ HTML;
                                 $cards[] = [
                                     'type' => 'hotel', 'id' => (string)$h['id'], 'title' => $wgClean($h['name'] ?? 'Hotel', 70),
                                     'subtitle' => implode(' · ', array_filter([$st ? $st . '★' : '', $wgClean($h['area'] ?? '', 30), $rt ? '⭐ ' . $rt . ((int)($h['review_count'] ?? 0) ? ' (' . (int)$h['review_count'] . ')' : '') : ''])),
-                                    'image' => (string)($h['photo'] ?? ''), 'price' => 0, 'price_prefix' => '', 'unit' => '',
+                                    'image' => (string)($h['photo'] ?? ''), 'price' => (int)($wgNightly[(string)$h['id']] ?? 0),
+                                    'price_prefix' => isset($wgNightly[(string)$h['id']]) ? 'from' : '', 'unit' => isset($wgNightly[(string)$h['id']]) ? '/night' : '',
                                     'url' => $wgQs((string)$h['id']), 'tab' => 'hotels', 'direct' => true,
                                 ];
                             }
                             $cardsMore = ['label' => 'See all ' . (count($wgPick) + count($wgOwnH)) . ' ' . ($wgExtra !== '' ? $wgExtra : '') . 'stays in ' . $wgWhere, 'url' => $wgQs(), 'tab' => 'hotels', 'direct' => true];
                             $reply = "🏨 Here are the top-rated " . ($wgExtra !== '' ? "**{$wgExtra}** " : '') . "stays in **{$wgWhere}** — "
-                                . (count($wgPick) + count($wgOwnH)) . " found.\n\nTap a hotel to see photos, rooms and **live prices**. Change the dates and guests on the hotel page.";
+                                . (count($wgPick) + count($wgOwnH)) . " found.\n\n"
+                                . ($wgNightly ? "Prices are per night for " . date('j M', strtotime($wgIn)) . "–" . date('j M', strtotime($wgOut)) . ", 2 guests. " : '')
+                                . "Tap a hotel to see photos, rooms and **live prices**. Change the dates and guests on the hotel page.";
                             $chips = array_values(array_filter([
                                 $wgStars ? '' : "5-star hotels in {$wgWhere}",
                                 in_array('pool', $wgWantAmen, true) ? '' : "Hotels with pool in {$wgWhere}",
@@ -15990,7 +16100,9 @@ HTML;
                         require_once __DIR__ . '/LiteApiExperiences.php';
                         require_once __DIR__ . '/ViatorExperiences.php';
                         $wgProv = strtolower(trim((string)($_ENV['EXPERIENCES_PROVIDER'] ?? getenv('EXPERIENCES_PROVIDER') ?: '')));
-                        $wgTp = ['limit' => 8];
+                        // North / South Goa asked: fetch more, then keep only that side (below)
+                        $wgSide = preg_match('/\bnorth\s+goa\b|उत्तर\s*गोवा/iu', $latestUserMsg) ? 'north' : (preg_match('/\bsouth\s+goa\b|दक्षिण\s*गोवा/iu', $latestUserMsg) ? 'south' : '');
+                        $wgTp = ['limit' => $wgSide ? 40 : 8];
                         if ($wgWant !== '') $wgTp['q'] = $wgWant;
                         if ($wgProv !== 'nuitee' && ViatorExperiences::configured()) {
                             $wgTr = ViatorExperiences::tours($wgTp);
@@ -15999,6 +16111,26 @@ HTML;
                             $wgTr = LiteApiExperiences::tours($wgTp, $wgSell);
                         }
                         if (!empty($wgTr['success'])) { $wgTours = (array)($wgTr['tours'] ?? []); $wgTotal = (int)($wgTr['total'] ?? count($wgTours)); }
+                    }
+                    if (!empty($wgSide)) {
+                        $wgNorthW = ['north goa', 'calangute', 'baga', 'anjuna', 'candolim', 'vagator', 'arambol', 'morjim', 'aguada', 'chapora', 'sinquerim', 'mapusa', 'assagao', 'siolim', 'ashwem', 'mandrem', 'panjim', 'panaji', 'old goa', 'divar', 'fontainhas', 'mayem', 'reis magos'];
+                        $wgSouthW = ['south goa', 'colva', 'benaulim', 'palolem', 'agonda', 'cabo de rama', 'butterfly beach', 'canacona', 'margao', 'varca', 'cavelossim', 'majorda', 'betul', 'cola beach', 'galgibaga', 'mobor', 'netravali'];
+                        $wgOutW = ['anshi', 'karnataka', 'gokarna', 'hampi', 'dandeli', 'kali tiger', 'murudeshwar', 'kolhapur', 'amboli'];
+                        $wgMine = $wgSide === 'north' ? $wgNorthW : $wgSouthW;
+                        $wgOther = array_merge($wgSide === 'north' ? $wgSouthW : $wgNorthW, $wgOutW);
+                        $wgHas = function ($txt, $words) { foreach ($words as $w) if (mb_strpos($txt, $w) !== false) return true; return false; };
+                        $wgSideSort = function (array $rows, callable $text) use ($wgHas, $wgMine, $wgOther) {
+                            $in = []; $neutral = [];
+                            foreach ($rows as $r) {
+                                $t = mb_strtolower($text($r));
+                                if ($wgHas($t, $wgMine)) $in[] = $r; elseif (!$wgHas($t, $wgOther)) $neutral[] = $r;
+                            }
+                            return array_merge($in, $neutral);
+                        };
+                        $wgOwn = $wgSideSort($wgOwn, function ($a) { return ($a['title'] ?? $a['name'] ?? '') . ' ' . ($a['location'] ?? '') . ' ' . ($a['description'] ?? ''); });
+                        $cards = $wgCardsFor(array_slice($wgOwn, 0, 4), 'activity');
+                        $wgTours = $wgSideSort($wgTours, function ($t) { return ($t['title'] ?? '') . ' ' . ($t['area'] ?? '') . ' ' . ($t['location'] ?? ''); });
+                        $wgTotal = count($wgTours);
                     }
                     foreach (array_slice($wgTours, 0, 8 - count($cards)) as $t) {
                         $rt = round((float)($t['rating'] ?? 0), 1);
@@ -16010,7 +16142,8 @@ HTML;
                         ];
                     }
                     if ($cards) {
-                        $wgWhat = $wgWant !== '' ? ucfirst($wgWant) . ' tours & activities' : 'Top tours & activities in Goa';
+                        $wgWhere2 = !empty($wgSide) ? ($wgSide === 'north' ? 'North Goa' : 'South Goa') : 'Goa';
+                        $wgWhat = $wgWant !== '' ? ucfirst($wgWant) . ' tours & activities' . ($wgWhere2 !== 'Goa' ? ' in ' . $wgWhere2 : '') : 'Top tours & activities in ' . $wgWhere2;
                         $wgCount = count($wgOwn) + $wgTotal;
                         $reply = "🌴 **{$wgWhat}** — {$wgCount} found.\n\nTap one to see photos, what's included, reviews and the dates it runs.";
                         $cardsMore = ['label' => 'See all ' . ($wgWant !== '' ? $wgWant . ' ' : '') . 'tours & activities', 'url' => '/activities', 'tab' => 'activities', 'direct' => true];
@@ -16050,8 +16183,8 @@ HTML;
 
                 $system_prompt = "You are Luzia, the AI travel assistant for WOW GOA (Goa travel platform). Follow these CRITICAL INTEGRITY & SECURITY RULES:\n"
                     . "1. NEVER say or imply that a booking or reservation is confirmed, and NEVER generate, invent, or output a booking ID, reference number, or confirmation code. All bookings must be completed by the customer reviewing their Booking Summary card and clicking 'Confirm & Book'.\n"
-                    . "2. Answer strictly the customer's current intent — do not proactively dump unrelated information.\n"
-                    . "3. For simple greetings (Hi, Hello, Hey), reply with a short natural greeting ('Olá! 👋 How can I help you explore Goa today?').\n"
+                    . "2. Answer strictly the customer's current intent — do not proactively dump unrelated information. Reply in the SAME language the customer wrote in (Hindi in Devanagari if they wrote Hindi). When they ask for a length (e.g. 4 nights) or a budget, only call something a match if it really matches; otherwise say so and show the closest.\n"
+                    . "3. For simple greetings (Hi, Hello, Hey), reply with a short natural greeting ('Hi! 👋 How can I help you explore Goa today?'). Never start an answer to a real question with a greeting. Never use Portuguese words like 'Olá'.\n"
                     . "4. If asked about Flights: Explain that flight search and live airline fare revalidation are available on our official Flights page, and guide them to navigate to Flights. Do NOT claim you can converse-book or issue airline tickets.\n"
                     . "5. If asked about Craft My Trip: Explain that custom day-by-day itineraries can be built on our official Craft My Trip builder (/craft), and guide them to navigate there. Do NOT fabricate conversational custom trip issuance.\n"
                     . "6. If asked about My Bookings, Vouchers, or Driver Status: Direct the customer to the My Bookings section where they can enter their registered mobile number to view reservations, download vouchers, and track their driver in real-time.\n"
@@ -16144,11 +16277,11 @@ HTML;
                 }
                 // Check for pure greetings ONLY (never intercept greetings that include questions or booking requests)
                 elseif (preg_match('/^(hi|hello|hey|hiya|howdy|good\s+(morning|afternoon|evening|day)|greetings|ol[aá])(\s+there|\s+luzia|\s+sophia)?[\!\.\?]*$/i', $msgClean)) {
-                    $reply = "Olá! 👋 I’m Luzia. How can I help you explore Goa or plan your trip today?";
+                    $reply = "Hi! 👋 I’m Luzia. How can I help you explore Goa or plan your trip today?";
                 }
                 // Luzia Identity & Persona: Who are you, What is your name, Are you Luzia, Tell me about yourself
                 elseif (preg_match('/\b(what(?:\'s|\s+is)\s+your\s+name|who\s+are\s+you|are\s+you\s+(?:luzia|sophia)|tell\s+me\s+about\s+yourself|what\s+should\s+i\s+call\s+you)\b/i', $msgClean)) {
-                    $reply = "Olá! I'm **Luzia**! 🌴✨ I am WOW GOA's AI Travel Expert, here to help you discover Goa, find the best self-drive cars & bikes, book luxury resorts, explore top sightseeing & activities, and plan your perfect trip.";
+                    $reply = "Hi! I'm **Luzia**! 🌴✨ I am WOW GOA's AI Travel Expert, here to help you discover Goa, find the best self-drive cars & bikes, book luxury resorts, explore top sightseeing & activities, and plan your perfect trip.";
                 }
                 // Multi-Turn Context Flow:
                 // Flow Step 1: Active item exists, valid bookingPreview generated with real travel dates
@@ -16514,6 +16647,17 @@ HTML;
                     }
                 } catch (\Throwable $le) {
                     error_log("Auto CRM lead sync error: " . $le->getMessage());
+                }
+            }
+
+            // The customer wrote in Hindi (Devanagari) but the answer is English: give it in Hindi
+            if ($reply !== '' && preg_match('/[\x{0900}-\x{097F}]/u', $latestUserMsg) && !preg_match('/[\x{0900}-\x{097F}]/u', $reply)) {
+                try {
+                    require_once __DIR__ . '/LiteApiService.php';
+                    require_once __DIR__ . '/HotelVoiceAI.php';
+                    $reply = HotelVoiceAI::translateChat($reply, 'Hindi');
+                } catch (\Throwable $wgTe) {
+                    error_log('[Luzia chat] Hindi reply failed: ' . $wgTe->getMessage());
                 }
             }
 

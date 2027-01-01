@@ -1235,7 +1235,7 @@ export default function Hero({
         /* ─── CENTER BOTTOM: FLOATING FROSTED SEARCH CARD ───────── */
         .hero-search-wrapper {
           width: 100%;
-          max-width: 1120px;
+          max-width: 1240px;
           margin: 0 auto 36px;
           z-index: 12;
         }
@@ -1243,21 +1243,21 @@ export default function Hero({
         /* Large desktop monitors: use the extra width instead of leaving big empty side bands.
            Same breakpoints as the navbar / page containers in App.css. */
         @media (min-width: 1600px) {
-          .hero-inner-container { max-width: 1520px; padding: 0 48px; }
-          .hero-search-wrapper { max-width: 1240px; }
+          .hero-inner-container { max-width: 1760px; padding: 0 48px; }
+          .hero-search-wrapper { max-width: 1520px; }
           .hero-left-column { max-width: 720px; }
         }
         @media (min-width: 1920px) {
-          .hero-inner-container { max-width: 1760px; padding: 0 56px; }
-          .hero-search-wrapper { max-width: 1400px; }
+          .hero-inner-container { max-width: 2160px; padding: 0 56px; }
+          .hero-search-wrapper { max-width: 1800px; }
           .hero-left-column { max-width: 800px; }
           .hero-serif-discover { font-size: 78px; }
           .hero-serif-destination { font-size: 88px; }
           .hero-subtitle { font-size: 17px; max-width: 660px; }
         }
         @media (min-width: 2400px) {
-          .hero-inner-container { max-width: 2000px; }
-          .hero-search-wrapper { max-width: 1560px; }
+          .hero-inner-container { max-width: 2400px; }
+          .hero-search-wrapper { max-width: 2100px; }
         }
 
         /* Search card: tab bar half above it, big fields, SEARCH button half below it. */

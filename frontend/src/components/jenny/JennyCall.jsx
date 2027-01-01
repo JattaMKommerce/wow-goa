@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Maximize2, Mic, MicOff, Minimize2, PhoneOff, Video, Volume2, VolumeX } from 'lucide-react';
+import { Hand, Maximize2, Mic, MicOff, Minimize2, PhoneOff, Video, Volume2, VolumeX } from 'lucide-react';
 import * as api from '../../services/api';
 import { jennyMode, useVoiceAssistant } from '../liteapi/hotel/VoiceAssistant';
 import { sendVoiceCmd, voiceCtx } from '../liteapi/hotel/voiceBus';
@@ -24,7 +24,7 @@ import './jenny.css';
 
 const IDLE = '/jenny/idle.mp4';
 const POSTER = '/jenny/jenny.jpg';
-const PAGE_ACTIONS = ['search', 'open', 'photos', 'rooms', 'room_info', 'book', 'guest', 'back', 'confirm_ask', 'confirm'];
+const PAGE_ACTIONS = ['search', 'open', 'photos', 'rooms', 'room_info', 'book', 'guest', 'back', 'confirm_ask', 'confirm', 'service', 'flight'];
 const GREET = {
   en: "Hello, and welcome to WOW GOA! I'm Jenny, your holiday guide. How can I help you today?",
   hi: 'नमस्ते, WOW GOA में आपका स्वागत है! मैं जेनी हूँ, आपकी हॉलिडे गाइड। बताइए, मैं आपकी क्या मदद करूँ?',
@@ -335,7 +335,7 @@ export default function JennyCall() {
     return createPortal(
       <button type="button" className="wgj-launch" onClick={start} aria-label="Video call Jenny, your WOW GOA guide">
         <img src={POSTER} alt="" />
-        <span><b>Video call Jenny</b><em>Your Goa hotel guide</em></span>
+        <span><b>Video call Jenny</b><em>Your Goa travel guide</em></span>
         <Video size={18} />
       </button>,
       document.body,
@@ -372,6 +372,11 @@ export default function JennyCall() {
           title={v.speakOn ? 'Mute Jenny' : 'Hear Jenny'}>{v.speakOn ? <Volume2 size={18} /> : <VolumeX size={18} />}</button>
         <button type="button" className={`wgj-b${v.muted ? ' off' : ''}`} onClick={v.live ? v.toggleMute : v.mic} aria-pressed={v.muted}
           title={v.live ? (v.muted ? 'Unmute your mic' : 'Mute your mic') : 'Turn your mic on'}>{v.live && !v.muted ? <Mic size={18} /> : <MicOff size={18} />}</button>
+        {v.live && !v.muted && v.status === 'speaking' && (
+          <button type="button" className="wgj-b talk" onClick={v.interrupt} title="Stop Jenny and ask your question" aria-label="Stop Jenny and let me speak">
+            <Hand size={16} /><span>Let me speak</span>
+          </button>
+        )}
         <button type="button" className="wgj-b end" onClick={end} title="End the call" aria-label="End the video call"><PhoneOff size={18} /></button>
         {mode === 'full' && <button type="button" className="wgj-site" onClick={() => setMode('side')}>Show website</button>}
       </div>

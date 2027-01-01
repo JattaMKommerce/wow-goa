@@ -362,7 +362,7 @@ function DashboardTab({
         <div>
           <h4 className="fw-bold text-white mb-1">Welcome back, Superadmin 👋</h4>
           <p className="mb-0" style={{ color: 'rgba(255,255,255,0.6)', fontSize: '0.85rem' }}>
-            {new Date().toLocaleDateString('en-IN', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })} · TripGalileo Master Control Panel
+            {new Date().toLocaleDateString('en-IN', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })} · WOW GOA Master Control Panel
           </p>
         </div>
         <div className="text-end d-none d-md-block">

@@ -1106,10 +1106,9 @@ export default function AdminPortalPage({
           }}
         >
           <div className="px-3 py-3 d-flex align-items-center gap-2 flex-shrink-0" style={{ borderBottom: '1px solid rgba(255,255,255,0.07)' }}>
-            <Compass size={22} style={{ color: '#FF6333' }} />
             <div>
-              <div className="fw-extrabold text-white" style={{ fontSize: '15px' }}>TRIPGALILEO</div>
-              <div className="fw-bold text-uppercase" style={{ fontSize: '0.55rem', letterSpacing: '2px', color: '#00B8D9' }}>Admin Panel</div>
+              <img src="/wowgoa-logo-dark.png" alt="WowGoa.in" width="138" height="46" style={{ display: 'block', height: 'auto', maxWidth: '100%' }} />
+              <div className="fw-bold text-uppercase mt-1" style={{ fontSize: '0.55rem', letterSpacing: '2px', color: '#00B8D9' }}>Admin Panel</div>
             </div>
           </div>
           <div className="flex-grow-1 py-2">
@@ -1140,7 +1139,7 @@ export default function AdminPortalPage({
               <div className="fw-bold text-white" style={{ fontSize: '14px' }}>
                 {SIDEBAR_GROUPS.flatMap(g => g.items).find(i => i.id === adminActiveTab)?.label || 'Admin Panel'}
               </div>
-              <div className="text-white-50" style={{ fontSize: '0.68rem' }}>TripGalileo Admin Console</div>
+              <div className="text-white-50" style={{ fontSize: '0.68rem' }}>WOW GOA Admin Console</div>
             </div>
           </div>
           <div className="d-flex align-items-center gap-3">

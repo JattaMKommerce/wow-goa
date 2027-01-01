@@ -16,8 +16,7 @@ import BookingModal from './components/BookingModal';
 import HotelBookingModal from './components/HotelBookingModal';
 import PackageDetailsModal from './components/PackageDetailsModal';
 import AIChatbot from './components/AIChatbot';
-// Jenny video call hidden until Kaggle clips are finished
-// import JennyCall from './components/jenny/JennyCall';
+import JennyCall from './components/jenny/JennyCall';
 import FlightResultsBar from './components/liteapi/flight/FlightResultsBar';
 import HotelResultsBar from './components/liteapi/hotel/HotelResultsBar';
 import ActivityResultsBar from './components/liteapi/experience/ActivityResultsBar';
@@ -3659,7 +3658,7 @@ export default function App() {
       {/* Floating AI Chatbot & Widgets */}
       <AIChatbot />
       {/* Jenny: video call guide (hotels first) */}
-      {/* <JennyCall /> */}
+      <JennyCall />
       <PopupRenderer popups={liveConfig?.popups || []} onAction={() => {}} />
 
 

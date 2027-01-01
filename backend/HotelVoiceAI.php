@@ -23,10 +23,47 @@ class HotelVoiceAI
     const MAX_AUDIO_BYTES = 3000000;   // about 1-2 minutes of compressed speech; the page stops at 30 s
     const DEFAULT_DAILY = 3000;
     const AUDIO_TYPES = ['webm' => 'audio/webm', 'ogg' => 'audio/ogg', 'mp4' => 'audio/mp4', 'm4a' => 'audio/m4a', 'mp3' => 'audio/mpeg', 'wav' => 'audio/wav'];
-    const ACTIONS = ['search', 'open', 'photos', 'rooms', 'room_info', 'book', 'guest', 'confirm_ask', 'confirm', 'scroll', 'back', 'none'];
+    const ACTIONS = ['search', 'open', 'photos', 'rooms', 'room_info', 'book', 'guest', 'confirm_ask', 'confirm', 'scroll', 'back', 'service', 'flight', 'none'];
+    const SERVICE_TOPICS = ['car', 'bike', 'taxi', 'package', 'activity', 'guide', 'visa', 'flight', 'trip', 'policy', 'booking', 'other'];
     const REPLY_WORDS = 30;      // spoken replies are cut to this many words (whole sentences)
     const AMENITIES = ['pool', 'spa', 'beach', 'free_wifi', 'free_parking', 'family', 'pets', 'bar', 'restaurant', 'airport_shuttle', 'lake_view', 'room_service', 'easy_checkin'];
     const SORTS = ['rating', 'price', 'price_desc', 'beach', 'popular'];
+    const FLIGHT_SORTS = ['price', 'duration', 'nonstop', 'departure', 'latest'];
+    // Fixed lines already in Hindi (no AI call to translate them)
+    const HI_FIXED = [
+        'Closing the fares.' => 'फ़ेयर बंद कर रही हूँ।',
+        'Closing the flight details.' => 'फ़्लाइट की जानकारी बंद कर रही हूँ।',
+        'Going back to the flights.' => 'फ़्लाइट्स पर वापस जा रही हूँ।',
+        'On which date would you like to fly?' => 'आप किस तारीख को जाना चाहेंगे?',
+        'Sure. Tell me where you want to fly, from Goa to which city, and the date.' => 'ज़रूर। बताइए, गोवा से किस शहर जाना है, और किस तारीख को?',
+        'Online booking for these flights is coming soon. To book now, please contact WOW GOA.' => 'इन फ़्लाइट्स की ऑनलाइन बुकिंग जल्द शुरू होगी। अभी बुक करने के लिए कृपया WOW GOA से संपर्क करें।',
+        'Tell me a new route and date, or say fastest, non stop, or book the first flight.' => 'नया रूट और तारीख बताइए, या बोलिए सबसे तेज़, नॉन स्टॉप, या पहली फ़्लाइट बुक करो।',
+        'You are on the flight results. Tell me a new route or date, or say book the first flight.' => 'आप फ़्लाइट की लिस्ट पर हैं। नया रूट या तारीख बताइए, या बोलिए पहली फ़्लाइट बुक करो।',
+        'First tell me which flight, like book the first flight.' => 'पहले बताइए कौन सी फ़्लाइट, जैसे पहली फ़्लाइट बुक करो।',
+        'Opening it now.' => 'अभी खोल रही हूँ।',
+        'Opening the hotel, then I will show you the rooms.' => 'होटल खोल रही हूँ, फिर कमरे दिखाऊँगी।',
+        'First tell me which hotel to open, say its number, like open the first one.' => 'पहले बताइए कौन सा होटल खोलूँ, उसका नंबर बोलिए, जैसे पहला खोलो।',
+        'First tell me where in Goa you want to stay, and I will find hotels.' => 'पहले बताइए गोवा में कहाँ रुकना है, मैं होटल ढूँढ दूँगी।',
+        'First choose a room. Say book the first room, or show me the rooms.' => 'पहले कमरा चुनिए। बोलिए पहला कमरा बुक करो, या कमरे दिखाओ।',
+        'First open a hotel and choose a room, then I will take your details.' => 'पहले होटल खोलकर कमरा चुनिए, फिर मैं आपकी जानकारी लूँगी।',
+        'Which hotel shall I open? Say its number, like the first one.' => 'कौन सा होटल खोलूँ? नंबर बताइए, जैसे पहला।',
+        'Sure. To book, please tell me your full name, mobile number and email.' => 'ज़रूर। बुक करने के लिए अपना पूरा नाम, मोबाइल नंबर और ईमेल बताइए।',
+        'Booking it now.' => 'अभी बुक कर रही हूँ।',
+        'Online booking is not open on this site yet. Please call or WhatsApp WOW GOA to book.' => 'इस साइट पर अभी ऑनलाइन बुकिंग शुरू नहीं हुई है। बुक करने के लिए WOW GOA को कॉल या WhatsApp कीजिए।',
+        'Please pay with the UPI QR and type the UTR number, then say confirm.' => 'कृपया UPI QR से पेमेंट करके UTR नंबर लिखिए, फिर बोलिए कन्फ़र्म।',
+        'We only have flights to or from Goa. Which city do you want to fly to from Goa?' => 'हमारे पास सिर्फ़ गोवा से या गोवा के लिए फ़्लाइट्स हैं। आप गोवा से किस शहर जाना चाहेंगे?',
+    ];
+    // City -> airport, to correct a wrong code from the AI (e.g. "GOA" is Genoa, Italy; Goa is GOI)
+    const CITY_AIRPORTS = ['goa' => 'GOI', 'dabolim' => 'GOI', 'mopa' => 'GOX', 'north goa' => 'GOX', 'mumbai' => 'BOM', 'bombay' => 'BOM',
+        'navi mumbai' => 'NMI', 'delhi' => 'DEL', 'new delhi' => 'DEL', 'bengaluru' => 'BLR', 'bangalore' => 'BLR', 'hyderabad' => 'HYD',
+        'chennai' => 'MAA', 'madras' => 'MAA', 'kolkata' => 'CCU', 'calcutta' => 'CCU', 'pune' => 'PNQ', 'ahmedabad' => 'AMD', 'jaipur' => 'JAI',
+        'kochi' => 'COK', 'cochin' => 'COK', 'lucknow' => 'LKO', 'chandigarh' => 'IXC', 'indore' => 'IDR', 'nagpur' => 'NAG', 'surat' => 'STV',
+        'vadodara' => 'BDQ', 'bhopal' => 'BHO', 'patna' => 'PAT', 'varanasi' => 'VNS', 'amritsar' => 'ATQ', 'srinagar' => 'SXR', 'guwahati' => 'GAU',
+        'bhubaneswar' => 'BBI', 'raipur' => 'RPR', 'ranchi' => 'IXR', 'mangalore' => 'IXE', 'mangaluru' => 'IXE', 'hubli' => 'HBX', 'belgaum' => 'IXG',
+        'belagavi' => 'IXG', 'kolhapur' => 'KLH', 'thiruvananthapuram' => 'TRV', 'trivandrum' => 'TRV', 'kozhikode' => 'CCJ', 'calicut' => 'CCJ',
+        'coimbatore' => 'CJB', 'madurai' => 'IXM', 'visakhapatnam' => 'VTZ', 'vizag' => 'VTZ', 'udaipur' => 'UDR', 'jodhpur' => 'JDH',
+        'dehradun' => 'DED', 'bagdogra' => 'IXB', 'port blair' => 'IXZ', 'dubai' => 'DXB', 'abu dhabi' => 'AUH', 'doha' => 'DOH',
+        'singapore' => 'SIN', 'bangkok' => 'BKK', 'london' => 'LHR', 'moscow' => 'SVO', 'muscat' => 'MCT', 'kuwait' => 'KWI', 'sharjah' => 'SHJ'];
     // Whisper gives the language as a name; the page's voice needs a code.
     const LANGS = [
         'english' => 'en-IN', 'hindi' => 'hi-IN', 'marathi' => 'mr-IN', 'konkani' => 'kok-IN', 'gujarati' => 'gu-IN', 'bengali' => 'bn-IN',
@@ -58,6 +95,20 @@ class HotelVoiceAI
             return self::err('The voice assistant is busy today. Please type or use the filters.', 429);
         }
         return null;
+    }
+
+    /**
+     * Luzia (the website chat): her fixed answers are English; a customer who writes Hindi gets them in Hindi.
+     * Markdown, links, emojis, names and prices stay as they are. On any problem the English text is returned.
+     */
+    public static function translateChat(string $text, string $langName): string
+    {
+        if (trim($text) === '' || $langName === '' || self::ready()) return $text;
+        $out = self::chat('You are a translator for a Goa travel website chat. Translate the TEXT into simple ' . $langName . ' (everyday spoken style). '
+            . 'Keep EXACTLY as they are: markdown (**bold**, bullets, line breaks), links like [text](/path) (translate only the text inside [ ]), emojis, '
+            . 'names of cars, bikes, hotels, tours and places, prices and numbers. Do not add or remove anything. Reply as JSON: {"text": "..."}', 'TEXT: ' . $text, 1200);
+        $t = trim((string)($out['text'] ?? ''));
+        return $t !== '' ? $t : $text;
     }
 
     // For Jenny (jenny.php): the same switch, daily budget, Whisper and chat fallbacks as the hotel assistant.
@@ -114,6 +165,21 @@ class HotelVoiceAI
         if ($audio !== '') {
             $stt = self::transcribe($audio, (string)($p['mime'] ?? ''));
             if (empty($stt['success'])) return $stt;
+            // Jenny: speech is only English, Hindi or the language picked on the website. Whisper often guesses
+            // wrong on short sentences (Hindi heard as Urdu, Indian English as Welsh/Malay...); then listen again
+            // with the right language fixed, so she never answers in a language nobody spoke.
+            if (!empty($p['match_spoken'])) {
+                $ok = ['english' => 'en', 'hindi' => 'hi'];
+                $site = strtolower(trim((string)(is_array($p['reply_lang'] ?? null) ? ($p['reply_lang']['code'] ?? '') : '')));
+                foreach (self::LANGS as $name => $c) if ($site !== '' && strtolower(explode('-', $c)[0]) === $site) $ok[$name] = $site;
+                $got = strtolower(trim((string)$stt['lang']));
+                if (!isset($ok[$got])) {
+                    $indic = ['urdu', 'punjabi', 'nepali', 'marathi', 'bengali', 'gujarati', 'sanskrit', 'sindhi', 'assamese', 'konkani'];
+                    $force = (in_array($got, $indic, true) || preg_match('/[\x{0600}-\x{06FF}\x{0900}-\x{0DFF}]/u', (string)$stt['text'])) ? 'hi' : 'en';
+                    $again = self::transcribe($audio, (string)($p['mime'] ?? ''), $force);
+                    if (!empty($again['success']) && trim((string)$again['text']) !== '') $stt = ['success' => true, 'text' => $again['text'], 'lang' => $force === 'hi' ? 'hindi' : 'english'];
+                }
+            }
             $heard = $stt['text'];
             $lang = $stt['lang'];
         } else {
@@ -142,41 +208,189 @@ class HotelVoiceAI
                 if ($id !== '' && $tx !== '') $recorded[$id] = $tx;
             }
         }
+        // The open hotel's full facts (its own Nuitee data, saved on our server): the parts that match the question
+        $hotelFacts = '';
+        $hid = is_array($p['ctx']['hotel'] ?? null) ? (string)($p['ctx']['hotel']['id'] ?? '') : '';
+        if ($hid !== '') $hotelFacts = self::hotelFacts($hid, $heard . ' ' . implode(' ', array_slice($history, -2)));
+        // Jenny: the last turns were about another service (cars, a trip plan...): a follow-up ("15 January", "4 people",
+        // "the second one", "yes") continues it with the website's assistant, not with the hotels
+        $svc = in_array($p['service_topic'] ?? '', self::SERVICE_TOPICS, true) ? (string)$p['service_topic'] : '';
+        $today = new DateTime('now', new DateTimeZone('Asia/Kolkata'));
         $user = "CUSTOMER SAID: " . $heard . "\n"
+            . ($matchSpoken ? "TODAY: " . $today->format('Y-m-d (l)') . "\n" : '')
+            . ($svc !== '' ? "ONGOING TOPIC: the customer is talking about \"" . $svc . "\" (not hotels) with the website's assistant. If this continues it (answers its question, "
+                . "gives dates, numbers, names, a choice, yes/no), use {\"type\":\"service\",\"topic\":\"" . $svc . "\"}. Use a hotel action only if they clearly ask about hotels.\n" : '')
             . ($lang !== '' ? "SPEECH LANGUAGE (detected): " . $lang . "\n" : '')
+            . ($hotelFacts !== '' ? "HOTEL FACTS (the open hotel's own data; answer questions about this hotel from these and CONTEXT only):\n" . $hotelFacts . "\n" : '')
             . ($history ? "EARLIER IN THIS CHAT:\n" . implode("\n", $history) . "\n" : '')
             . "CONTEXT (what the page shows now):\n" . json_encode($ctx, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
             . ($recorded ? "\n\nRECORDED LINES (id: text). Also return \"line\": the id of the ONE recorded line that says what your reply means "
                 . "(same meaning, not just the same topic), else \"\":\n" . implode("\n", array_map(fn($k, $v) => "$k: $v", array_keys($recorded), $recorded)) : '');
-        $out = self::chat($matchSpoken ? self::spokenPrompt() : self::turnPrompt($replyLang), $user, 450);
-        if ($out === null) return self::err('The assistant could not answer just now. Please try again.', 502);
+        $page0 = (string)($ctx['page'] ?? 'list');
+        // Simple commands on the flights page (sort, filters, open fares, close) need no AI call
+        $out = null;
+        if ($matchSpoken) {
+            $hist = (array)($p['history'] ?? []);
+            // talking about another service just now: its follow-ups go there first ("the second one", "3 days", "yes")
+            $out = $svc !== ''
+                ? (self::quickService($heard, $svc) ?? self::quickFlight($heard, $ctx, $lang) ?? self::quickHotel($heard, $ctx, $lang, $hist))
+                : (self::quickFlight($heard, $ctx, $lang) ?? self::quickHotel($heard, $ctx, $lang, $hist) ?? self::quickService($heard, ''));
+        }
+        if ($out === null) $out = self::chat($matchSpoken ? self::spokenPrompt($page0) : self::turnPrompt($replyLang, $page0), $user, 450);
+        if ($out === null) return self::err('I am getting many questions right now. Please ask me again in a few seconds.', 502);
         // Jenny: the fixed lines below (booking questions, read-back) are put into the language the customer spoke.
-        if ($matchSpoken) $replyLang = self::langName(self::langCode((string)($out['lang'] ?? ''), $lang));
+        $wrongLang = false;
+        if ($matchSpoken) {
+            // Jenny answers only in English, Hindi or the website's language (never a stray guess).
+            $site = strtolower(trim((string)(is_array($p['reply_lang'] ?? null) ? ($p['reply_lang']['code'] ?? '') : '')));
+            $code = strtolower(explode('-', self::langCode((string)($out['lang'] ?? ''), $lang))[0]);
+            // She heard plain English (no Hindi letters) but the AI answered in another language (e.g. Hindi
+            // because earlier turns were Hindi): the customer spoke English, so she answers in English.
+            if ($code !== 'en' && strtolower($lang) === 'english' && !preg_match('/[^\x00-\x7F]/u', $heard)) {
+                $code = 'en'; $out['lang'] = 'en-IN'; $wrongLang = true;
+            }
+            if (!in_array($code, array_filter(['en', 'hi', $site]), true)) {
+                $code = preg_match('/[\x{0900}-\x{097F}]/u', $heard) || strtolower($lang) === 'hindi' ? 'hi' : ($site !== '' ? $site : 'en');
+                $out['lang'] = $code . '-IN';
+                $wrongLang = true;
+            }
+            // A short answer ("ok", "yes", "haan", "number two") never changes the language of the conversation:
+            // she keeps talking in the language used so far.
+            $conv = strtolower(trim((string)($p['conv_lang'] ?? '')));
+            $words = count(preg_split('/\s+/u', trim($heard)) ?: []);
+            if ($conv !== '' && $conv !== $code && in_array($conv, array_filter(['en', 'hi', $site]), true) && $words <= 3) {
+                $code = $conv; $out['lang'] = $code . '-IN'; $wrongLang = true;
+            }
+            $replyLang = self::langName($code . '-IN');
+        }
 
         $action = self::cleanAction(is_array($out['action'] ?? null) ? $out['action'] : []);
+        if ($matchSpoken && $action['type'] === 'service' && ($action['topic'] ?? '') === 'flight') $action = self::cleanAction(['type' => 'flight']);
         $english = mb_substr(trim((string)($out['english'] ?? '')), 0, 200);
         if ($english === '' && !preg_match('/[^\x00-\x7F]/u', $heard)) $english = $heard;
         $reply = self::shortReply((string)($out['reply'] ?? ''), $action['type'] === 'room_info' ? 40 : self::REPLY_WORDS);
+        if (!empty($out['quick']) && $reply !== '') $reply = self::tr($reply, $replyLang); // fixed line of a no-AI command
         if ($action['type'] === 'scroll') $reply = ''; // just move the page, no talking
+        if ($wrongLang && $reply !== '') $reply = self::inLang($reply, $replyLang !== '' ? $replyLang : 'English'); // the AI wrote in a stray language
         $focus = self::cleanFocus(is_array($out['focus'] ?? null) ? $out['focus'] : []);
         if (in_array($action['type'], ['search', 'open', 'back', 'scroll', 'book', 'guest', 'confirm', 'confirm_ask'], true)) $focus = null;
+
+        // Page check: an action that cannot work on the page the customer is on never reaches the page (no wrong jumps)
+        $page = (string)($ctx['page'] ?? 'list');
+        $listN = (int)($ctx['list_count'] ?? 0);
+        $say = function ($en) use ($replyLang) { return self::tr($en, $replyLang); };
+        $t = $action['type'];
+        if ($t === 'rooms' && $page !== 'hotel' && empty($ctx['hotel']) && (($action['n'] ?? 0) > 0 || ($action['name'] ?? '') !== '')) {
+            // "show the rooms of the second hotel" on the list: open that hotel, then the rooms tour follows
+            $action = ['type' => 'open', 'n' => (int)$action['n'], 'name' => (string)$action['name'], 'rooms_after' => true];
+            $t = 'open';
+            $reply = $say('Opening the hotel, then I will show you the rooms.');
+        }
+        if (in_array($t, ['photos', 'rooms', 'room_info', 'book'], true) && $page !== 'hotel' && empty($ctx['hotel'])) {
+            $action = ['type' => 'none'];
+            $reply = $say($listN > 0 ? 'First tell me which hotel to open, say its number, like open the first one.' : 'First tell me where in Goa you want to stay, and I will find hotels.');
+        } elseif (in_array($t, ['guest', 'confirm_ask', 'confirm'], true) && $page !== 'booking') {
+            $action = ['type' => 'none'];
+            $reply = $say($page === 'hotel' ? 'First choose a room. Say book the first room, or show me the rooms.' : 'First open a hotel and choose a room, then I will take your details.');
+        } elseif ($t === 'open') {
+            $n = (int)($action['n'] ?? 0);
+            if ($n > 0 && $listN > 0 && $n > $listN) {
+                $action = ['type' => 'none'];
+                $reply = $say('There are only ' . $listN . ' stays in this list. Please say a number from 1 to ' . $listN . '.');
+            } elseif ($n <= 0 && trim((string)($action['name'] ?? '')) === '') {
+                $action = ['type' => 'none'];
+                $reply = $say('Which hotel shall I open? Say its number, like the first one.');
+            }
+        } elseif ($t === 'back' && $page === 'list') {
+            $action = ['type' => 'none'];
+        } elseif ($t === 'back' && $page === 'flights') {
+            // close the fares window / flight details, or leave the checkout; nothing open: say what she can do
+            $fl = is_array($ctx['flights'] ?? null) ? $ctx['flights'] : [];
+            if (!empty($fl['fares_open'])) $reply = $say('Closing the fares.');
+            elseif (!empty($fl['details_open'])) $reply = $say('Closing the flight details.');
+            elseif (($fl['view'] ?? 'results') !== 'results') $reply = $say('Going back to the flights.');
+            else { $action = ['type' => 'none']; $reply = $say('You are on the flight results. Tell me a new route or date, or say book the first flight.'); }
+        } elseif ($t === 'flight' && $matchSpoken) {
+            // Flights: only to or from Goa, a real date, and sort / filters only where flights are shown
+            $goa = ['GOI', 'GOX'];
+            $onFlights = $page === 'flights';
+            $fl = is_array($ctx['flights'] ?? null) ? $ctx['flights'] : [];
+            // the same route and date as the flights on screen: only sort / filter them (no new search)
+            if ($onFlights && !empty($fl['searched']) && $action['from'] === (string)($fl['from'] ?? '') && $action['to'] === (string)($fl['to'] ?? '')
+                && ($action['date'] === '' || $action['date'] === (string)($fl['date'] ?? '')) && $action['return_date'] === '') {
+                $action['from'] = ''; $action['to'] = ''; $action['date'] = '';
+            }
+            $hasRoute = $action['from'] !== '' && $action['to'] !== '';
+            if ($hasRoute) {
+                if (!in_array($action['from'], $goa, true) && !in_array($action['to'], $goa, true)) {
+                    $action = ['type' => 'none'];
+                    $reply = $say('We only have flights to or from Goa. Which city do you want to fly to from Goa?');
+                } elseif ($action['from'] === $action['to']) {
+                    $action = ['type' => 'none'];
+                    $reply = $say('Please tell me two different cities, like Goa to Mumbai.');
+                } else {
+                    $todayIso = $today->format('Y-m-d');
+                    $d = $action['date'];
+                    // "8 January" said in December: the AI may pick the past year; take the next such date
+                    if ($d !== '' && $d < $todayIso) { $next = date('Y-m-d', strtotime($d . ' +1 year')); $d = $next >= $todayIso ? $next : ''; }
+                    if ($d !== '' && $d > date('Y-m-d', strtotime($todayIso . ' +350 days'))) $d = '';
+                    $action['date'] = $d;
+                    if ($action['return_date'] !== '' && ($d === '' || $action['return_date'] < $d)) $action['return_date'] = '';
+                    if ($d === '' && !($onFlights && !empty($fl['date']))) {
+                        $action = ['type' => 'none'];
+                        $reply = $say('On which date would you like to fly?');
+                    } else {
+                        $nice = date('j F', strtotime($d !== '' ? $d : (string)$fl['date']));
+                        if (trim($reply) === '') $reply = $say('Searching flights from ' . ($action['from_city'] ?: $action['from']) . ' to ' . ($action['to_city'] ?: $action['to']) . ' on ' . $nice . '.');
+                    }
+                }
+            } elseif (!$onFlights || empty($fl['searched'])) {
+                $action = ['type' => 'none'];
+                $reply = $say('Sure. Tell me where you want to fly, from Goa to which city, and the date.');
+            } elseif ($action['fare'] > 0) {
+                $fares = array_values(array_filter((array)($fl['fares'] ?? []), 'is_array'));
+                if (empty($fl['fares_open']) || !$fares) { $action = ['type' => 'none']; $reply = $say('First tell me which flight, like book the first flight.'); }
+                elseif ($action['fare'] > count($fares)) { $action = ['type' => 'none']; $reply = $say('There are only ' . count($fares) . ' fares for this flight.'); }
+                elseif (empty($fl['booking_open'])) { $action = ['type' => 'none']; $reply = $say('Online booking for these flights is coming soon. To book now, please contact WOW GOA.'); }
+                else $reply = $say('Booking the ' . ucwords(strtolower((string)($fares[$action['fare'] - 1]['name'] ?? 'chosen'))) . ' fare. I am checking the latest price now.');
+            } elseif ($action['view'] > 0) {
+                $cnt = (int)($fl['count'] ?? 0);
+                if ($action['view'] > $cnt) { $action = ['type' => 'none']; $reply = $say('There are only ' . $cnt . ' flights in this list.'); }
+                else $reply = $say('Opening the fares of flight ' . $action['view'] . '. ' . (!empty($fl['booking_open'])
+                    ? 'Tell me which fare you want, like the first fare.' : 'Online booking is coming soon; to book now, please contact WOW GOA.'));
+            } elseif ($action['sort'] === '' && $action['wish'] === '' && !$action['clear']) {
+                $action = ['type' => 'none'];
+                if (trim($reply) === '') $reply = $say('Tell me a new route and date, or say fastest, non stop, or book the first flight.');
+            } else {
+                $reply = ''; // the new list is read out next
+            }
+            $focus = null;
+        }
+        if ($action['type'] === 'none' && in_array($t, ['open', 'photos', 'rooms', 'room_info', 'book', 'guest', 'confirm_ask', 'confirm'], true)) $focus = null;
+
+        if ($action['type'] === 'flight' && !$matchSpoken) $action = ['type' => 'service', 'topic' => 'flight'];
+        if ($action['type'] === 'service' && !$matchSpoken) {
+            // the hotels section's own voice assistant only does hotels (it lives on the hotel pages)
+            $action = ['type' => 'none'];
+            $reply = 'I can help with hotels here. For cars, bikes, tours and more, please ask Luzia in the chat.';
+            if ($replyLang !== '') $reply = self::inLang($reply, $replyLang);
+        }
+        if ($action['type'] === 'service') { $reply = ''; $focus = null; } // Jenny: the website's assistant answers (the page asks it next)
 
         // Photos: say what is opening. Rooms: no line here, the rooms tour follows (one line per room).
         if ($action['type'] === 'photos') {
             $hn = trim((string)($ctx['hotel']['name'] ?? ''));
-            $reply = 'Opening the photos' . ($hn !== '' ? ' of ' . $hn : '') . '.';
-            if ($replyLang !== '') $reply = self::inLang($reply, $replyLang);
+            $reply = $replyLang === 'Hindi' ? ($hn !== '' ? $hn . ' की ' : '') . 'फ़ोटो खोल रही हूँ।' : 'Opening the photos' . ($hn !== '' ? ' of ' . $hn : '') . '.';
+            if ($replyLang !== '' && $replyLang !== 'Hindi') $reply = self::inLang($reply, $replyLang);
         }
         if ($action['type'] === 'rooms') $reply = '';
 
         // Starting a booking: always ask for the details the booking form needs
         if ($action['type'] === 'book' && isset($ctx['hotel']['booking_open']) && $ctx['hotel']['booking_open'] === false) {
             $action = ['type' => 'none'];
-            $reply = 'Online booking is not open on this site yet. Please call or WhatsApp WOW GOA to book.';
-            if ($replyLang !== '') $reply = self::inLang($reply, $replyLang);
+            $reply = self::tr('Online booking is not open on this site yet. Please call or WhatsApp WOW GOA to book.', $replyLang);
         } elseif ($action['type'] === 'book') {
-            $reply = 'Sure. To book, please tell me your full name, mobile number and email.';
-            if ($replyLang !== '') $reply = self::inLang($reply, $replyLang);
+            $reply = self::tr('Sure. To book, please tell me your full name, mobile number and email.', $replyLang);
         }
 
         // Guest details: say exactly what is still missing (worked out here from the form, not left to the model)
@@ -223,8 +437,9 @@ class HotelVoiceAI
                 $action = ['type' => 'confirm_ask'];
                 $reply = self::readBack($bk);
             }
-            if ($replyLang !== '' && $reply !== '') $reply = self::inLang($reply, $replyLang);
+            if ($replyLang !== '' && $reply !== '') $reply = self::tr($reply, $replyLang);
         }
+        if ($matchSpoken) $reply = self::feminineHindi($reply);
         return [
             'success' => true,
             'heard' => $heard,
@@ -241,9 +456,52 @@ class HotelVoiceAI
     public static function say(array $p): array
     {
         if ($bad = self::ready()) return $bad;
-        $kind = in_array($p['kind'] ?? '', ['results', 'hotel', 'rooms', 'intro'], true) ? $p['kind'] : 'results';
+        $kind = in_array($p['kind'] ?? '', ['results', 'hotel', 'rooms', 'intro', 'note', 'service', 'flights'], true) ? $p['kind'] : 'results';
         $lang = 'en-IN';
         $replyLang = self::replyLang($p);
+        if ($kind === 'flights' && ($replyLang === '' || $replyLang === 'Hindi')) {
+            return self::flightTour(self::cleanCtx(is_array($p['facts'] ?? null) ? $p['facts'] : []), $replyLang === 'Hindi');
+        }
+        if (in_array($kind, ['results', 'hotel', 'rooms'], true) && ($replyLang === '' || $replyLang === 'Hindi')) {
+            $tour = self::hotelTour($kind, self::cleanCtx(is_array($p['facts'] ?? null) ? $p['facts'] : []), $replyLang === 'Hindi');
+            if ($tour) return $tour;
+        }
+        // Another service (cars, bikes, packages, tours, trip plan...): the website assistant's written answer, said by Jenny
+        // in a few spoken words in the conversation's language (the page with the details opens at the same time)
+        if ($kind === 'service') {
+            $f = is_array($p['facts'] ?? null) ? $p['facts'] : [];
+            $fixed = self::serviceSay($f, $replyLang);
+            if ($fixed !== null) return ['success' => true, 'reply' => $fixed, 'lines' => [['text' => $fixed, 'n' => 0, 'room' => 0, 'section' => '']], 'lang' => $lang];
+            $txt = mb_substr(trim(strip_tags((string)($f['text'] ?? ''))), 0, 2500);
+            $items = [];
+            foreach (array_slice((array)($f['items'] ?? []), 0, 6) as $it) {
+                if (!is_array($it)) continue;
+                $t = mb_substr(trim((string)($it['title'] ?? '')), 0, 80);
+                $pr = (int)($it['price'] ?? 0);
+                if ($t !== '') $items[] = $t . ($pr > 0 ? ' (' . (trim((string)($it['price_prefix'] ?? '')) !== '' ? 'from ' : '') . $pr . ' rupees' . (string)($it['unit'] ?? '') . ')' : '');
+            }
+            if ($txt === '' && !$items) return self::err('Nothing to say.', 400);
+            $opened = !empty($f['opened']);
+            $sys = 'You are Jenny, the WOW GOA video assistant (a woman). Below is the written answer of the website\'s assistant. Turn it into what you SAY out loud: '
+                . 'at most 2 short sentences, at most 35 words, in simple ' . ($replyLang !== '' ? $replyLang . ' (Hindi in Devanagari; feminine forms for yourself)' : 'English') . '. '
+                . 'Mention at most 3 items with their price if given (say "rupees"). If the answer asks the customer a question, end with that question. '
+                . ($opened ? 'The page with the details is now open on the screen: you may say "I have opened it for you". ' : '')
+                . 'If it tells them to tap a card or "Confirm & Book", say instead that they can pick the dates and book on the page. '
+                . 'Use only the facts given, never invent. No markdown, no emojis, no links, no lists. Reply as JSON: {"text": "..."}';
+            $out = self::chat($sys, "WEBSITE ANSWER:\n" . $txt . ($items ? "\nITEMS SHOWN: " . implode('; ', $items) : ''), 400);
+            $t = self::shortReply((string)($out['text'] ?? ''), 40);
+            if ($t === '') return self::err('The assistant could not answer just now.', 502);
+            $t = self::feminineHindi($t);
+            return ['success' => true, 'reply' => $t, 'lines' => [['text' => $t, 'n' => 0, 'room' => 0, 'section' => '']], 'lang' => $lang];
+        }
+        // A note from the page ("Booking done", "Please give your email first"): said in the conversation's language
+        if ($kind === 'note') {
+            $t = mb_substr(trim(strip_tags((string)((is_array($p['facts'] ?? null) ? $p['facts'] : [])['text'] ?? ''))), 0, 300);
+            if ($t === '') return self::err('Nothing to say.', 400);
+            if ($replyLang !== '') $t = self::inLang($t, $replyLang);
+            $t = self::feminineHindi($t);
+            return ['success' => true, 'reply' => $t, 'lines' => [['text' => $t, 'n' => 0, 'room' => 0, 'section' => '']], 'lang' => $lang];
+        }
         // Call opened: the assistant introduces itself (fixed words for the page, put into the site's language)
         if ($kind === 'intro') {
             $page = (string)((is_array($p['facts'] ?? null) ? $p['facts'] : [])['page'] ?? 'list');
@@ -255,37 +513,44 @@ class HotelVoiceAI
         $ask = mb_substr(trim((string)($p['english'] ?? '')), 0, 200);
         // A guided tour: one short line per stay (results) or per part of the hotel page (hotel). The page scrolls
         // to each stay / part and lights it up while that line is spoken.
-        $how = $kind === 'results'
+        $how = $kind === 'flights'
+            ? 'Make a short guided tour of the FLIGHT results. Lines, in order: '
+              . '1) n 0: how many flights were found (FACTS.found) for FACTS.route on FACTS.date, and the sort and filters used if given (FACTS.applied). '
+              . '2) ONE line for each flight in FACTS.top (at most 3), n = its n, starting "First", "Second", "Third": airline, departure time, flight time, non stop or number of stops, and price (say "3450 rupees"). '
+              . 'Say times simply ("6:10 in the morning", "9:45 at night") and flight time like "1 hour 15 minutes". '
+              . '3) a last line, n 0: "Shall I change the sort or filters, like fastest or non stop only? Or say book the first one." '
+              . 'If FACTS.not_understood is given, say that filter could not be set. '
+              . 'If found is 0: one line (n 0) saying no flights match, and suggest another date or removing the filters.'
+            : ($kind === 'results'
             ? 'Make a short guided tour of the search results. Lines, in order: '
               . '1) n 0: how many stays were found and where. '
-              . '2) ONE line for EACH stay in FACTS.top, n = its n: its name, stars, guest rating, price per night, and the beach distance if given. '
-              . '3) a last line, n 0: "Which one shall I open? Say its number, like the first one." '
+              . '2) ONE line for each of the FIRST 3 stays in FACTS.top (not more), n = its n: its name, stars, guest rating, price per night, and the beach distance if given. '
+              . '3) a last line, n 0: "Which one shall I open? Say its number, or ask me about the others." '
               . 'If none were found: one line (n 0) saying so and suggesting a change to the search.'
             : ($kind === 'rooms'
-            ? 'Make a short guided tour of the rooms of this hotel. ONE line for EACH room in FACTS.rooms (at most 6), room = its n: '
-              . 'its name, then the facts that are given: size, view, beds, how many people it sleeps, price per night, meal plan, free cancellation. '
+            ? 'Make a short guided tour of the rooms of this hotel. ONE line for each of the first 4 rooms in FACTS.rooms (not more), room = its n: '
+              . 'its name, price per night, and the 2 most useful facts given (meal plan, free cancellation, view, beds or size). '
               . 'Last line, room 0: "Which room shall I book? Say its number, like the first room."'
-            : 'Make a short guided tour of this hotel page. One line per part, in this order, and SKIP a part that has no facts: '
-              . 'overview (stars, guest rating, area), amenities (the 3 or 4 main facilities), food (restaurant, bar or breakfast if in the facilities), '
-              . 'rooms (how many room types and the cheapest room name with its price per night), location (beach distance or address), '
-              . 'rules (check-in and check-out time), reviews (what guests liked). '
-              . 'Last line, section "": "Shall I show you the rooms, or book one?".');
-        $shape = $kind === 'results'
+            : 'Make a SHORT guided tour of this hotel page: exactly 4 lines, in this order, and SKIP a part that has no facts: '
+              . 'overview (stars, guest rating, area and beach distance), amenities (the 3 main facilities, and restaurant or breakfast if given), '
+              . 'rooms (how many room types and the cheapest room with its price per night). '
+              . 'Last line, section "": "You can ask me anything about this hotel, or shall I show you the rooms?".'));
+        $shape = in_array($kind, ['results', 'flights'], true)
             ? '{"lines": [{"n": 0, "text": "..."}, {"n": 1, "text": "..."}]}'
             : ($kind === 'rooms'
             ? '{"lines": [{"room": 1, "text": "..."}, {"room": 2, "text": "..."}, {"room": 0, "text": "..."}]}'
             : '{"lines": [{"section": "overview", "text": "..."}, {"section": "amenities", "text": "..."}]}');
-        $sys = 'You are the WOW GOA hotel voice assistant. Write what you will SAY out loud, '
+        $sys = 'You are the WOW GOA ' . ($kind === 'flights' ? 'travel' : 'hotel') . ' voice assistant. Write what you will SAY out loud, '
             . ($replyLang !== ''
                 ? 'in simple ' . $replyLang . ' (the language the customer picked on the website; keep hotel names, place names and numbers as they are). '
                 : 'in simple English (always English, whatever language the customer used). ') . $how . ' '
-            . 'Use only the FACTS given, never invent anything. Prices are Indian rupees: say "rupees" (in the reply language). '
+            . 'Use only the FACTS given, never invent anything. A fact that is 0, null or empty is unknown: never say it (never "0 stars"). Prices are Indian rupees: say "rupees" (in the reply language). '
             . 'STRICT: every line is ONE short sentence of at most 22 words. No lists, no markdown, no emojis. Reply as JSON: ' . $shape;
         $out = self::chat($sys, "CUSTOMER ASKED: " . $ask . "\nFACTS: " . json_encode($facts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 900);
         if ($out === null) return self::err('The assistant could not answer just now.', 502);
 
         $sections = ['overview', 'amenities', 'food', 'rooms', 'location', 'rules', 'reviews'];
-        $maxN = $kind === 'results' ? count((array)($facts['top'] ?? [])) : 0;
+        $maxN = in_array($kind, ['results', 'flights'], true) ? count((array)($facts['top'] ?? [])) : 0;
         $maxRoom = $kind === 'rooms' ? count((array)($facts['rooms'] ?? [])) : 0;
         $lines = [];
         foreach (array_slice((array)($out['lines'] ?? []), 0, 9) as $l) {
@@ -298,7 +563,7 @@ class HotelVoiceAI
             $lines[] = [
                 'text' => $t,
                 'room' => ($kind === 'rooms' && $rm >= 1 && $rm <= $maxRoom) ? $rm : 0,
-                'n' => ($kind === 'results' && $n >= 1 && $n <= $maxN) ? $n : 0,
+                'n' => (in_array($kind, ['results', 'flights'], true) && $n >= 1 && $n <= $maxN) ? $n : 0,
                 'section' => ($kind === 'hotel' && in_array($sec, $sections, true)) ? $sec : '',
             ];
         }
@@ -308,7 +573,7 @@ class HotelVoiceAI
         return ['success' => true, 'reply' => implode(' ', array_column($lines, 'text')), 'lines' => $lines, 'lang' => $lang];
     }
 
-    private static function turnPrompt(string $replyLang = ''): string
+    private static function turnPrompt(string $replyLang = '', string $page = ''): string
     {
         $t = <<<TXT
 You are the WOW GOA voice assistant on a website for booking hotels in Goa, India. Customers may speak any language; you always answer in simple English.
@@ -320,7 +585,7 @@ Answer ONLY with one JSON object:
  "focus": {"n": 0, "room": 0, "section": ""}}
 
 focus = what your reply is about, so the page can scroll to it and show it to the customer:
-- n: on the list page, the number (CONTEXT.list n) of the ONE stay your reply talks about, else 0.
+- n: on the list page, the number (CONTEXT.list n) of the ONE stay your reply talks about; on the flights page, the number (CONTEXT.flights.top n) of the ONE flight; else 0.
 - room: on the hotel page, the number (CONTEXT.hotel.rooms n) of the ONE room your reply talks about, else 0.
 - section: on the hotel page, the part your reply is about: "about", "amenities", "food", "rooms", "location", "rules", "reviews", "photos"; else "".
   e.g. "does it have a pool?" -> "amenities"; "is breakfast included?" -> "food"; "how far is the beach?" -> "location"; "check-in time?" -> "rules"; "what do guests say?" -> "reviews".
@@ -336,33 +601,63 @@ Actions (pick exactly one):
     For search, the reply is only a short "looking for ..." line; the results are read out after.
 - {"type":"open","n":1} or {"type":"open","name":"hotel name"}  open a stay from the list shown (n = its number in CONTEXT.list).
 - {"type":"photos"}  show the photos of the open hotel.
-- {"type":"rooms"}  show the rooms of the open hotel.
+- {"type":"rooms","n":0,"name":""}  show the rooms of the open hotel. On the list page, n (or name) = the stay whose rooms they want: it is opened first.
 - {"type":"room_info","n":1}  tell about room n of the open hotel (CONTEXT.hotel.rooms); put the facts in reply.
 - {"type":"book","n":1}  start booking room n of the open hotel; n 0 = the cheapest room. Then ask for their name, mobile number and email.
-- {"type":"guest","first_name":"","last_name":"","phone":"","email":""}  fill the booking form with what the customer said (only on the booking page).
+[[BK]]- {"type":"guest","first_name":"","last_name":"","phone":"","email":""}  fill the booking form with what the customer said (only on the booking page).
     After filling, if something is still missing (CONTEXT.booking.form_filled), ask only for that.
 - {"type":"confirm_ask"}  on the booking page, when the customer wants to book / confirm and all of form_filled is true:
     reply with ONE sentence reading back hotel, room, dates and total rupees, ending "Shall I confirm the booking?".
 - {"type":"confirm"}  ONLY when your previous reply asked "Shall I confirm the booking?" and the customer now clearly says yes
     (yes / haan / confirm / book it / ok). Reply "Booking it now." Never use confirm in any other case.
-- {"type":"scroll","dir":"down"}  move the page: dir "down" / "up" (one screen), "top" or "bottom".
+[[/BK]]- {"type":"scroll","dir":"down"}  move the page: dir "down" / "up" (one screen), "top" or "bottom".
     "scroll down", "neeche", "नीचे करो", "aur dikhao" -> down; "scroll up", "upar", "ऊपर" -> up. Reply "" (empty) for scroll.
-- {"type":"back"}  go back to the list of stays.
-- {"type":"none"}  just answer (questions about the open hotel, Goa, the booking) or ask what they want.
+- {"type":"back"}  go back to the list of stays. On the flights page: close the open fares window or flight details
+    ("back", "close", "close this", "band karo", "वापस"), or leave the flight checkout.
+- {"type":"service","topic":"car"}  ANY question that is NOT about hotels / stays: topic "car" (self-drive cars), "bike" (bikes, scooters),
+    "taxi" (taxi, airport cab, driver), "package" (trip packages), "activity" (tours, activities, sightseeing, water sports, cruises),
+    "guide" (tour guide), "visa", "flight" (flight rules only; searching flights is the flight action), "trip" (plan a trip with car + hotel + activities, itinerary), "policy" (cancellation, refund,
+    payment, GST, deposit rules), "booking" (my bookings, voucher, booking status), "other" (anything else about WOW GOA or Goa travel).
+    The website's own assistant answers it with real data: reply "" (empty) and no focus.
+- {"type":"flight","from":"GOI","to":"BOM","from_city":"Goa","to_city":"Mumbai","date":"2027-01-08","return_date":"","adults":1,"children":0,"sort":"","wish":"","clear":false,"view":0,"fare":0}
+    search, sort or filter FLIGHTS (we only sell flights to or from Goa).
+    New search: from / to = 3-letter IATA airport codes (Goa = GOI; GOX only if they say Mopa; Mumbai BOM, Delhi DEL, Bengaluru BLR,
+      Hyderabad HYD, Chennai MAA, Kolkata CCU, Pune PNQ, Ahmedabad AMD, Jaipur JAI, Kochi COK ...); from_city / to_city = city names in English;
+      date = YYYY-MM-DD worked out from TODAY (the next such day: "tomorrow", "next Friday", "8 January"); return_date only for a round trip.
+      Only one city named: the other end is Goa ("flight to Delhi" -> from GOI to DEL; "flights from Pune" -> from PNQ to GOI).
+      Date not said yet: date "". A new route or date on the flights page is a new search (give from, to, date).
+[[FP]]    On the flights page (CONTEXT.page = "flights"), to change the flights shown leave from / to "" and set:
+      sort: "price" (cheapest), "duration" (fastest / shortest), "nonstop" (non stop first), "departure" (earliest), "latest", or "";
+      wish: filters in short English, e.g. "non stop", "morning", "evening", "before 6 am", "with check-in baggage", "refundable",
+        "under 5000", "IndiGo", "arriving in the evening"; clear: true to remove all filters ("show all flights");
+      view: n to open the fares of flight n (CONTEXT.flights.top n) to book it ("book the first flight", "prices of the second one").
+      fare: n to book fare n of the open fares window (CONTEXT.flights.fares, when fares_open is true): "the first fare", "book the saver fare".
+[[/FP]]    Any request to search / find / show / book flights uses this action (never "service"), even without a route: then leave from / to "".
+    Reply: new search -> "Searching flights from Goa to Mumbai on 8 January."; sort / wish / clear -> "" (the new list is read out after).
+- {"type":"none"}  just answer (questions about the open hotel, the hotel booking, the flights shown) or ask what they want.
 
 Rules:
-- Hotel names, prices, rooms, facilities: use ONLY CONTEXT. Never invent. If a fact is missing, say you do not know.
+- Hotel names, prices, rooms, facilities, rules: use ONLY CONTEXT and HOTEL FACTS. Never invent or guess. If a fact is not there,
+  say you do not have that detail and offer to show that part of the hotel page (use focus section).
 - "first / second / third" means n = 1 / 2 / 3 in the list shown.
 - Prices are Indian rupees (say "rupees").
-- You never pay and never cancel. If CONTEXT.booking.payment_needed is true and utr_filled is false, the customer must first
+- You never pay and never cancel.
+[[BK]]- If CONTEXT.booking.payment_needed is true and utr_filled is false, the customer must first
   pay with the UPI QR and type the UTR number themselves: tell them that instead of confirming.
 - Booking flow: book -> guest details -> confirm_ask (read back) -> customer says yes -> confirm.
 - For book, the reply asks for the details: "Sure. To book, please tell me your full name, mobile number and email."
 - On the booking page (CONTEXT.page = "booking"), when the customer says a name, a mobile number or an email, ALWAYS use guest and fill
   every field you heard. Spoken email: "at" = @, "dot" = ., no spaces, lower case ("raj at gmail dot com" -> raj@gmail.com).
   Spoken mobile: digits only ("nine eight seven..." -> 987...). A single name: first_name only. "Raj Kumar Sharma": first_name "Raj Kumar", last_name "Sharma".
-- Be brief: it is spoken aloud. One short sentence. Always reply in English.
+[[/BK]]- Be brief: it is spoken aloud. One short sentence. Always reply in English.
 TXT;
+        // Only the parts for the page the customer is on (fewer tokens: the free AI allows 8,000 a minute).
+        // [[BK]] hotel booking (hotel / booking pages), [[FP]] sort / filter / fares (flights page); page '' = all.
+        $part = function (string $tag, bool $on) use (&$t) {
+            $t = (string)preg_replace('/\[\[' . $tag . '\]\](.*?)\[\[\/' . $tag . '\]\]/s', $on ? '$1' : '', $t);
+        };
+        $part('BK', $page === '' || in_array($page, ['hotel', 'booking'], true));
+        $part('FP', $page === '' || $page === 'flights');
         if ($replyLang === '') return $t;
         // The customer picked another language for the website: reply in it ("english" stays English for the search).
         return str_replace(
@@ -376,7 +671,7 @@ TXT;
     }
 
     /** The same prompt, but the reply is in the language the customer spoke (Jenny's video call). */
-    private static function spokenPrompt(): string
+    private static function spokenPrompt(string $page = ''): string
     {
         return str_replace(
             ['you always answer in simple English.', 'ALWAYS in simple English (even when the customer spoke another language)', 'Always reply in English.', 'Prices are Indian rupees (say "rupees").'],
@@ -384,11 +679,21 @@ TXT;
              'ALWAYS in the same language the customer just spoke; keep hotel names, place names and numbers as they are',
              "Always reply in the customer's own language.",
              'Prices are Indian rupees (say "rupees" in the customer\'s language).'],
-            self::turnPrompt('')
+            self::turnPrompt('', $page)
         );
     }
 
     /** "hi-IN" -> "Hindi" (from the site's language list); English or unknown -> '' (English). */
+    /** Jenny is a woman: Hindi first-person verbs in the feminine (रहा हूँ → रही हूँ, सकता हूँ → सकती हूँ, दिखाता हूँ → दिखाती हूँ). */
+    private static function feminineHindi(string $t): string
+    {
+        if (!preg_match('/[\x{0900}-\x{097F}]/u', $t)) return $t;
+        $t = preg_replace('/रहा(\s*)(हूँ|हूं)/u', 'रही$1$2', $t);
+        $t = preg_replace('/([\p{L}\p{M}]+)ता(\s*)(हूँ|हूं)/u', '$1ती$2$3', $t);
+        $t = preg_replace('/([\p{L}\p{M}]*)(ूँगा|ूंगा)/u', '$1ूँगी', $t);
+        return $t;
+    }
+
     private static function langName(string $code): string
     {
         static $names = null;
@@ -406,7 +711,8 @@ TXT;
         $models = array_values(array_unique(array_filter([
             self::env('GROQ_ASSIST_MODEL'), 'openai/gpt-oss-120b', self::env('GROQ_TEXT_MODEL'), 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b',
         ])));
-        foreach ($models as $model) {
+        $waits = []; // model => seconds until it takes requests again (free plan: 8,000 tokens a minute per model)
+        $ask = function (string $model) use ($system, $user, $maxTokens, &$waits): ?array {
             $req = [
                 'model' => $model,
                 'messages' => [['role' => 'system', 'content' => $system], ['role' => 'user', 'content' => $user]],
@@ -416,20 +722,39 @@ TXT;
             ];
             if (strpos($model, 'gpt-oss') !== false) { $req['reasoning_effort'] = 'low'; $req['max_completion_tokens'] = $maxTokens + 600; }
             [$code, $body] = self::groq('/chat/completions', json_encode($req, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'application/json', 12);
-            // Any failure (also 429 "too many requests": each Groq model has its own per-minute limit): try the next model.
-            if ($code !== 200) { error_log('voice AI chat: ' . $model . ' HTTP ' . $code . ' ' . substr($body, 0, 160)); continue; }
+            if ($code !== 200) {
+                error_log('voice AI chat: ' . $model . ' HTTP ' . $code . ' ' . substr($body, 0, 160));
+                if ($code === 429 && preg_match('/try again in ([0-9hms.]+)/i', $body, $w) && preg_match_all('/(\d+(?:\.\d+)?)(ms|h|m|s)/', $w[1], $u, PREG_SET_ORDER)) {
+                    $sec = 0.0;
+                    foreach ($u as $x) $sec += (float)$x[1] * ['ms' => 0.001, 'h' => 3600, 'm' => 60, 's' => 1][$x[2]];
+                    $waits[$model] = $sec;
+                }
+                return null;
+            }
             $json = json_decode($body, true);
             $text = (string)preg_replace('/<think>.*?<\/think>/s', '', (string)($json['choices'][0]['message']['content'] ?? ''));
             if (preg_match('/\{.*\}/s', $text, $m)) {
                 $ans = json_decode($m[0], true);
                 if (is_array($ans)) return $ans;
             }
+            return null;
+        };
+        // Any failure (also 429 "too many requests": each Groq model has its own per-minute limit): try the next model.
+        foreach ($models as $model) {
+            $ans = $ask($model);
+            if ($ans !== null) return $ans;
+        }
+        // Every model is busy for this minute: wait for the first one to be free again (a few seconds), ask it once more
+        if ($waits && min($waits) <= 9) {
+            asort($waits);
+            usleep((int)((reset($waits) + 0.3) * 1000000));
+            return $ask((string)array_key_first($waits));
         }
         return null;
     }
 
     /** Groq Whisper: speech in any language -> its text + language. */
-    private static function transcribe(string $b64, string $mime): array
+    private static function transcribe(string $b64, string $mime, string $forceLang = ''): array
     {
         $b64 = (string)preg_replace('#^data:[^,]*,#', '', $b64);
         if (strlen($b64) > self::MAX_AUDIO_BYTES * 1.4) return self::err('That recording is too long. Please speak for less than 30 seconds.', 413);
@@ -451,6 +776,7 @@ TXT;
                     'model' => $model,
                     'response_format' => 'verbose_json',
                     'temperature' => '0',
+                ] + ($forceLang !== '' ? ['language' => $forceLang] : []) + [
                     // Helps Whisper spell Goa places and hotel words right.
                     'prompt' => 'Goa hotel booking. Calangute, Baga, Candolim, Anjuna, Vagator, Panaji, Colva, Benaulim, Palolem, Morjim, Arambol. 5 star resort, sea view, swimming pool, breakfast.',
                 ], '', 20);
@@ -460,6 +786,7 @@ TXT;
         } finally {
             @unlink($file);
         }
+        if ($code === 429 && !preg_match('/per day|\(RPD\)|\(ASD\)|\(TPD\)/i', $body)) return self::err('I am getting many questions right now. Please say that again in a few seconds.', 502);
         if ($code === 429) return self::err('Voice search has reached today\'s limit. Please type your search, or try again later.', 429);
         if ($code !== 200) return self::err('Could not understand the recording. Please try again.', 502);
         $json = json_decode($body, true);
@@ -492,6 +819,104 @@ TXT;
     }
 
     /** Keeps the page context small and plain: strings cut short, lists capped, depth limited. */
+    /**
+     * RAG for the open hotel: its full details (LiteApiService::hotel, cached on this server when the page opened)
+     * cut into small fact pieces. The basics always go in; of the rest, the pieces that match the customer's words
+     * (English or Hindi) go in, up to about 2,500 letters, so the AI answers from the hotel's real data.
+     */
+    public static function hotelFacts(string $hotelId, string $question): string
+    {
+        if (!class_exists('LiteApiService')) { if (is_file(__DIR__ . '/LiteApiService.php')) require_once __DIR__ . '/LiteApiService.php'; else return ''; }
+        try { $res = LiteApiService::hotel($hotelId); } catch (\Throwable $e) { return ''; }
+        $h = (!empty($res['success']) && is_array($res['hotel'] ?? null)) ? $res['hotel'] : null;
+        if (!$h) return '';
+        $yn = function ($v) { return $v === null ? 'not stated' : ($v ? 'yes' : 'no'); };
+        $cut = function ($t, $n) { $t = trim(preg_replace('/\s+/u', ' ', (string)$t)); return mb_strlen($t) > $n ? mb_substr($t, 0, $n) . '…' : $t; };
+
+        // Always: the basics
+        $fd = (array)($h['food_drink'] ?? []);
+        $bp = $fd['breakfast_price'] ?? null;
+        $core = [];
+        $core[] = 'Name: ' . $h['name'] . '; ' . ($h['stars'] ? $h['stars'] . ' star' : 'no star rating') . ($h['hotel_type'] ? '; type: ' . $h['hotel_type'] : '')
+            . ($h['rating'] ? '; guest rating ' . $h['rating'] . '/10 from ' . $h['review_count'] . ' reviews' : '') . '.';
+        if ($h['address'] !== '') $core[] = 'Address: ' . $h['address'] . ($h['city'] ? ', ' . $h['city'] : '') . '.';
+        $core[] = 'Check-in from ' . ($h['checkin_time'] ?: 'not stated') . ($h['checkin_end'] ? ' until ' . $h['checkin_end'] : '') . '; check-out by ' . ($h['checkout_time'] ?: 'not stated') . '.';
+        $core[] = 'Children allowed: ' . $yn($h['child_allowed']) . '; pets allowed: ' . $yn($h['pets_allowed']) . ($h['parking'] ? '; parking: ' . $h['parking'] : '') . '.';
+        $core[] = 'Food: restaurant ' . ($fd['restaurant'] ?? false ? 'yes' : 'not stated') . ', bar ' . ($fd['bar'] ?? false ? 'yes' : 'not stated')
+            . ', room service ' . ($fd['room_service'] ?? false ? 'yes' : 'not stated')
+            . ', breakfast ' . (($fd['breakfast_included'] ?? false) ? 'included' : (($fd['breakfast_available'] ?? false) ? 'available' : 'not stated'))
+            . (!empty($fd['breakfast_type']) ? ' (' . $fd['breakfast_type'] . ')' : '')
+            . (is_array($bp) ? ', breakfast price ' . $bp['amount'] . ' ' . $bp['currency'] . ($bp['period'] ? ' ' . $bp['period'] : '') : '')
+            . (!empty($fd['restaurant_names']) ? ', restaurants: ' . implode(', ', $fd['restaurant_names']) : '') . '. (Which rooms include breakfast: see CONTEXT rooms meal.)';
+        // (the COVID-time cleaning and safety lines say nothing a guest asks about: left out to keep it short)
+        $fac = array_values(array_filter((array)($h['facilities'] ?? []), fn($x) => !preg_match('/clean|disinfect|saniti|mask|thermometer|distancing|protocol|sealed|guideline|coronavirus|health care|first aid|extinguisher|smoke alarm|invoice|cashless|key access|cctv|fax|security alarm|opt-out|tableware/i', $x)));
+        if ($fac) $core[] = 'Facilities: ' . $cut(implode(', ', $fac), 1100) . '.';
+        if (!empty($h['pros'])) $core[] = 'Guests liked: ' . $cut(implode('; ', $h['pros']), 400) . '.';
+        if (!empty($h['cons'])) $core[] = 'Guests disliked: ' . $cut(implode('; ', $h['cons']), 400) . '.';
+        if (!empty($h['categories'])) $core[] = 'Review scores: ' . implode(', ', array_map(fn($c) => $c['name'] . ' ' . $c['rating'], $h['categories'])) . '.';
+
+        // The rest: small pieces, picked by the question
+        $pieces = [];
+        $desc = (string)($h['description'] ?? '');
+        if ($desc !== '') {
+            $buf = '';
+            foreach (preg_split('/(?<=[.!?])\s+/u', $desc) ?: [] as $snt) {
+                if (mb_strlen($buf) + mb_strlen($snt) > 380 && $buf !== '') { $pieces[] = ['About', $buf]; $buf = ''; }
+                $buf .= ($buf === '' ? '' : ' ') . $snt;
+            }
+            if ($buf !== '') $pieces[] = ['About', $buf];
+        }
+        foreach (preg_split('/(?<=[.!?])\s+(?=[A-Z])/u', (string)($h['important_info'] ?? '')) ?: [] as $t) if (trim($t) !== '') $pieces[] = ['Important', $cut($t, 400)];
+        foreach ((array)($h['policies'] ?? []) as $pol) $pieces[] = ['Policy ' . $pol['name'], $cut($pol['description'], 450)];
+        foreach ((array)($h['rule_groups'] ?? []) as $g) $pieces[] = ['Rules ' . $g['label'], $cut(implode(' ', $g['items']), 600)];
+        foreach ((array)($h['checkin_instructions'] ?? []) as $t) $pieces[] = ['Check-in instructions', $cut($t, 450)];
+        if (!empty($h['special_instructions'])) $pieces[] = ['Special check-in instructions', $cut($h['special_instructions'], 500)];
+        foreach (array_slice((array)($h['room_types'] ?? []), 0, 20) as $rt) {
+            $pieces[] = ['Room type ' . $rt['name'], trim(($rt['size'] ? 'size ' . $rt['size'] . '; ' : '') . ($rt['view'] ? 'view ' . $rt['view'] . '; ' : '')
+                . ($rt['beds'] ? 'beds ' . implode(', ', $rt['beds']) . '; ' : '') . ($rt['max_occupancy'] ? 'sleeps ' . $rt['max_occupancy'] . '; ' : '')
+                . ($rt['amenities'] ? 'amenities: ' . $cut(implode(', ', $rt['amenities']), 350) . '; ' : '') . $cut($rt['description'], 250))];
+        }
+
+        // The customer's words -> search words (Hindi and Hinglish words mapped to the English used in the facts)
+        $q = mb_strtolower($question);
+        $map = [
+            'पूल' => 'pool swimming', 'स्विमिंग' => 'pool swimming', 'नाश्ता' => 'breakfast', 'नाश्ते' => 'breakfast', 'nashta' => 'breakfast',
+            'खाना' => 'restaurant food meal', 'khana' => 'restaurant food meal', 'पार्किंग' => 'parking', 'गाड़ी' => 'parking car', 'वाईफाई' => 'wifi internet',
+            'इंटरनेट' => 'wifi internet', 'बच्चे' => 'children child kids', 'बच्चों' => 'children child kids', 'bacche' => 'children child kids', 'baccho' => 'children child kids',
+            'पालतू' => 'pets pet dog', 'कुत्ता' => 'pets pet dog', 'kutta' => 'pets pet dog', 'चेक इन' => 'check-in checkin', 'चेक-इन' => 'check-in checkin',
+            'चेक आउट' => 'check-out checkout', 'कैंसल' => 'cancel cancellation refund', 'रद्द' => 'cancel cancellation refund', 'रिफंड' => 'refund',
+            'नियम' => 'rules policy', 'niyam' => 'rules policy', 'समुद्र' => 'beach sea', 'बीच' => 'beach sea', 'एयरपोर्ट' => 'airport shuttle transfer',
+            'जिम' => 'gym fitness', 'स्पा' => 'spa massage', 'बार' => 'bar alcohol', 'शराब' => 'bar alcohol', 'सिगरेट' => 'smoking', 'धूम्रपान' => 'smoking',
+            'कमरा' => 'room', 'कमरे' => 'room', 'kamra' => 'room', 'kamre' => 'room', 'बेड' => 'bed beds', 'बिस्तर' => 'bed beds', 'व्यू' => 'view',
+            'पैसे' => 'payment deposit', 'जमा' => 'deposit', 'पहचान' => 'id identity', 'आईडी' => 'id identity', 'लिफ्ट' => 'lift elevator',
+            'एसी' => 'air conditioning', 'रिव्यू' => 'reviews guests', 'लोग' => 'guests reviews', 'कपल' => 'couples unmarried', 'शादी' => 'unmarried couples',
+        ];
+        foreach ($map as $k => $v) if (mb_strpos($q, $k) !== false) $q .= ' ' . $v;
+        $syn = ['wifi' => 'wi-fi internet', 'pool' => 'swimming', 'kids' => 'children child', 'child' => 'children', 'pet' => 'pets dog',
+            'cancel' => 'cancellation refund', 'airport' => 'shuttle transfer', 'gym' => 'fitness', 'beach' => 'sea', 'smoke' => 'smoking',
+            'deposit' => 'payment', 'id' => 'identity passport', 'couple' => 'unmarried couples', 'ac' => 'air conditioning', 'late' => 'check-out'];
+        foreach ($syn as $k => $v) if (preg_match('/\b' . preg_quote($k, '/') . '\b/u', $q)) $q .= ' ' . $v;
+        $stop = ['the', 'and', 'for', 'this', 'that', 'hotel', 'there', 'what', 'does', 'have', 'has', 'with', 'are', 'you', 'can', 'please', 'tell', 'about', 'show', 'kya', 'hai', 'mein', 'me', 'ka', 'ki', 'ke'];
+        $words = array_values(array_unique(array_filter(preg_split('/[^\p{L}\p{N}-]+/u', $q) ?: [], fn($w) => mb_strlen($w) >= 3 && !in_array($w, $stop, true) && preg_match('/[a-z0-9]/', $w))));
+        $scored = [];
+        foreach ($pieces as $i => $pc) {
+            $txt = mb_strtolower($pc[0] . ' ' . $pc[1]);
+            $sc = 0;
+            foreach ($words as $w) if (mb_strpos($txt, $w) !== false) $sc += mb_strpos(mb_strtolower($pc[0]), $w) !== false ? 3 : 1;
+            if ($sc > 0) $scored[] = [$sc, $i];
+        }
+        usort($scored, fn($a, $b) => $b[0] <=> $a[0] ?: $a[1] <=> $b[1]);
+        $pick = array_map(fn($x) => $x[1], $scored);
+        if (!$pick) foreach ($pieces as $i => $pc) if ($pc[0] === 'About' || strpos($pc[0], 'Must Read') !== false) $pick[] = $i; // nothing matched: the start
+        $extra = []; $len = 0;
+        foreach ($pick as $i) {
+            $line = $pieces[$i][0] . ': ' . $pieces[$i][1];
+            if ($len + mb_strlen($line) > 2500) continue;
+            $extra[] = $line; $len += mb_strlen($line);
+        }
+        return implode("\n", array_merge($core, $extra));
+    }
+
     private static function cleanCtx($v, int $depth = 0)
     {
         if ($depth > 4) return null;
@@ -526,6 +951,410 @@ TXT;
         return ($n || $room || $sec !== '') ? ['n' => $n, 'room' => $room, 'section' => $sec] : null;
     }
 
+    /**
+     * Jenny on the flights results page: simple commands (sort, filters, open a flight's fares, pick a fare, close)
+     * are understood here by word matching, with no AI call (the free AI allows only a few calls a minute).
+     * Returns the same shape as the AI's answer, or null when the AI is needed (a new search, a question...).
+     */
+    private static function quickFlight(string $heard, array $ctx, string $sttLang): ?array
+    {
+        $fl = is_array($ctx['flights'] ?? null) ? $ctx['flights'] : [];
+        if (($ctx['page'] ?? '') !== 'flights' || empty($fl['searched']) || strpos($heard, '?') !== false) return null;
+        $t = ' ' . trim((string)preg_replace('/\s+/u', ' ', mb_strtolower((string)preg_replace('/[^\p{L}\p{M}\p{N}₹ ]+/u', ' ', $heard)))) . ' ';
+        if (count(preg_split('/\s+/u', trim($t)) ?: []) > 14) return null;
+        // a question, a new search (cities, dates), or another service: the AI answers
+        if (preg_match('/\b(what|which|how|why|when|where|does|can|could|kya|kaun|kaunsi|kitna|kitne|kab|kyun|from|hotel|hotels|stay|room|rooms|car|cars|bike|bikes|scooter|taxi|cab|package|tour|trip|visa|guide|'
+            . 'january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|tomorrow|today|kal|parso|monday|tuesday|wednesday|thursday|friday|saturday|sunday|round|return|adults?|child|children|kids?|people|log)\b'
+            . '|क्या|कौन|कितन|कब|क्यों|जनवरी|फरवरी|मार्च|अप्रैल|जून|जुलाई|अगस्त|सितंबर|अक्टूबर|नवंबर|दिसंबर| कल |होटल|मुंबई|दिल्ली|बेंगलुरु|बैंगलोर|हैदराबाद|चेन्नई|कोलकाता|पुणे|अहमदाबाद|जयपुर|कोच्चि/u', $t)) return null;
+        foreach (array_keys(self::CITY_AIRPORTS) as $c) if (!in_array($c, ['goa', 'dabolim', 'mopa', 'north goa'], true) && strpos($t, ' ' . $c . ' ') !== false) return null;
+
+        $ord = ['first' => 1, '1st' => 1, 'pehla' => 1, 'pehli' => 1, 'pahla' => 1, 'pahli' => 1, 'पहला' => 1, 'पहली' => 1,
+            'second' => 2, '2nd' => 2, 'doosra' => 2, 'dusra' => 2, 'doosri' => 2, 'dusri' => 2, 'दूसरा' => 2, 'दूसरी' => 2, 'दूसरे' => 2,
+            'third' => 3, '3rd' => 3, 'teesra' => 3, 'tisra' => 3, 'teesri' => 3, 'तीसरा' => 3, 'तीसरी' => 3, 'तीसरे' => 3,
+            'fourth' => 4, '4th' => 4, 'चौथा' => 4, 'चौथी' => 4, 'fifth' => 5, '5th' => 5, 'पांचवा' => 5, 'पांचवी' => 5];
+        $n = 0;
+        foreach ($ord as $w => $k) if (mb_strpos($t, ' ' . $w . ' ') !== false) { $n = $k; break; }
+        if (!$n && preg_match('/(?:number|no|नंबर) (\d)\b/u', $t, $m)) $n = (int)$m[1];
+        $faresOpen = !empty($fl['fares_open']);
+        $fareByName = 0;
+        if ($faresOpen) foreach ((array)($fl['fares'] ?? []) as $i => $fa) {
+            $nm = mb_strtolower(trim((string)(is_array($fa) ? ($fa['name'] ?? '') : '')));
+            if (mb_strlen($nm) >= 3 && $nm !== 'standard fare' && mb_strpos($t, ' ' . $nm . ' ') !== false) { $fareByName = (int)($fa['n'] ?? $i + 1); break; }
+        }
+
+        $act = null; $en = '';
+        if (preg_match('/^ (please )?(go )?back( please)? $|^ close( (this|it|that|window|popup|the (fares?|window|details|popup)))?( please)? $| band kar| बंद कर| वापस|^ (peeche|piche|wapas) /u', $t)) {
+            $act = ['type' => 'back']; $en = 'Close this';
+        } elseif ($fareByName) {
+            $act = ['type' => 'flight', 'fare' => $fareByName]; $en = 'Book fare ' . $fareByName;
+        } elseif ($n && (preg_match('/\b(book|open|select|choose|take|pick|show|view|want|le lo|karo|kar do|chahiye|dikhao)\b|बुक|खोल|दिखा|चाहिए/u', $t)
+            || ($faresOpen && preg_match('/\b(fare|fares)\b|फ़ेयर|फेयर/u', $t)))) {
+            $fare = $faresOpen && (preg_match('/\b(fare|fares|option|plan)\b|फ़ेयर|फेयर/u', $t) || !preg_match('/\bflights?\b|फ़्लाइट|फ्लाइट/u', $t));
+            $act = ['type' => 'flight', $fare ? 'fare' : 'view' => $n]; $en = $fare ? 'Book fare ' . $n : 'Book flight ' . $n;
+        } else {
+            $w = [];
+            if (preg_match('/non ?stop|\bdirect\b|no stops?|without stop|नॉन ?स्टॉप|सीधी|seedhi|sidhi/u', $t)) $w[] = 'non stop';
+            elseif (preg_match('/\b(1|one|ek) stop|एक स्टॉप/u', $t)) $w[] = '1 stop';
+            $slot = function (string $x): string {
+                if (preg_match('/early morning|before 6/u', $x)) return 'early morning';
+                if (preg_match('/morning|subah|सुबह/u', $x)) return 'morning';
+                if (preg_match('/afternoon|\bnoon\b|dopahar|दोपहर/u', $x)) return 'afternoon';
+                if (preg_match('/evening|night|\blate\b|shaam|\bsham\b|raat|शाम|रात/u', $x)) return 'evening';
+                return '';
+            };
+            $rest = $t;
+            if (preg_match('/arriv\w*( in the| by| at)? (early morning|morning|afternoon|noon|evening|night)|(subah|shaam|sham|raat|dopahar|सुबह|शाम|रात|दोपहर) (tak |को )?(pahunch|पहुंच|पहुँच)\S*/u', $t, $m)) {
+                if ($x = $slot($m[0])) $w[] = 'arriving in the ' . $x;
+                $rest = str_replace($m[0], ' ', $t);
+            }
+            if ($x = $slot($rest)) $w[] = $x;
+            if (preg_match('/\b(bag|bags|baggage|luggage|check ?in)\b|सामान|बैग/u', $t)) $w[] = 'with check-in baggage';
+            if (preg_match('/refund|रिफंड/u', $t)) $w[] = 'refundable';
+            $k = '(k|thousand|hazar|hazaar|हज़ार|हजार)?';
+            $v = 0;
+            if (preg_match('/(under|below|less than|within|max|up ?to|budget)\s*(?:rs|inr|₹|rupees)?\s*(\d+(?:\.\d+)?)\s*' . $k . '/u', $t, $m)) $v = (float)$m[2] * (!empty($m[3]) ? 1000 : 1);
+            elseif (preg_match('/(?:rs|₹)?\s*(\d+(?:\.\d+)?)\s*' . $k . '\s*(?:rupees|rupaye|रुपये|रुपए)?\s*(se kam|से कम|tak|तक|ke andar|के अंदर|ke niche|के नीचे)/u', $t, $m)) $v = (float)$m[1] * (!empty($m[2]) ? 1000 : 1);
+            if ($v >= 500) $w[] = 'under ' . (int)$v;
+            $air = ['air india express' => 'Air India Express', 'air india' => 'Air India', 'indigo' => 'IndiGo', 'akasa' => 'Akasa Air', 'spicejet' => 'SpiceJet',
+                'spice jet' => 'SpiceJet', 'vistara' => 'Vistara', 'star air' => 'Star Air', 'alliance air' => 'Alliance Air', 'emirates' => 'Emirates',
+                'qatar' => 'Qatar Airways', 'etihad' => 'Etihad', 'oman air' => 'Oman Air', 'इंडिगो' => 'IndiGo', 'एयर इंडिया' => 'Air India', 'अकासा' => 'Akasa Air', 'स्पाइसजेट' => 'SpiceJet'];
+            $tt = $t;
+            foreach ($air as $a => $name) if (mb_strpos($tt, ' ' . $a . ' ') !== false) { $w[] = $name; $tt = str_replace(' ' . $a . ' ', ' ', $tt); }
+            if (preg_match('/\bmopa\b|मोपा/u', $t)) $w[] = 'mopa'; elseif (preg_match('/\bdabolim\b|डाबोलिम/u', $t)) $w[] = 'dabolim';
+            $sort = '';
+            if (preg_match('/cheap|lowest|low price|sasta|sasti|सस्त/u', $t)) $sort = 'price';
+            elseif (preg_match('/fast|short|quick|तेज/u', $t)) $sort = 'duration';
+            elseif (preg_match('/earliest|first flight|sabse pehle|सबसे पहले/u', $t)) $sort = 'departure';
+            elseif (preg_match('/latest|last flight|aakhri|aakhiri|आखिरी|आख़िरी/u', $t)) $sort = 'latest';
+            $clear = (bool)preg_match('/all (the )?flights|clear (all )?(the )?filters?|remove (all )?(the )?filters?|reset|sab(hi)? flights?|सारी फ़?्?लाइट|सभी फ़?्?लाइट|सारी फ्लाइट|सभी फ्लाइट|फ़िल्टर हटा|फिल्टर हटा|filter hata/u', $t);
+            if ($w || $sort || $clear) {
+                $act = ['type' => 'flight', 'sort' => $sort, 'wish' => implode(' ', $w), 'clear' => $clear];
+                $en = 'Show ' . ($clear ? 'all ' : '') . trim(implode(' ', $w) . ' flights') . ($sort ? ', ' . ['price' => 'cheapest', 'duration' => 'fastest', 'departure' => 'earliest', 'latest' => 'latest'][$sort] . ' first' : '');
+            }
+        }
+        if (!$act) return null;
+        $hi = preg_match('/[\x{0900}-\x{097F}]/u', $heard) || strtolower($sttLang) === 'hindi';
+        return ['english' => preg_match('/[^\x00-\x7F]/u', $heard) ? $en : $heard, 'lang' => $hi ? 'hi-IN' : 'en-IN', 'reply' => '', 'action' => $act, 'focus' => [], 'line' => ''];
+    }
+
+    /**
+     * Jenny on the hotel pages: simple commands (open a stay, rooms, photos, book a room, back, scroll, confirm after the
+     * read-back) are understood here by word matching, with no AI call. Searches and questions still go to the AI.
+     */
+    private static function quickHotel(string $heard, array $ctx, string $sttLang, array $history): ?array
+    {
+        $page = (string)($ctx['page'] ?? 'list');
+        $listN = (int)($ctx['list_count'] ?? 0);
+        if (!in_array($page, ['list', 'hotel', 'booking'], true) || strpos($heard, '?') !== false) return null;
+        $t = ' ' . trim((string)preg_replace('/\s+/u', ' ', mb_strtolower((string)preg_replace('/[^\p{L}\p{M}\p{N} ]+/u', ' ', $heard)))) . ' ';
+        if (count(preg_split('/\s+/u', trim($t)) ?: []) > 12) return null;
+        $hi = preg_match('/[\x{0900}-\x{097F}]/u', $heard) || strtolower($sttLang) === 'hindi';
+        $mk = function (array $act, string $en, string $reply = '') use ($heard, $hi) {
+            return ['english' => preg_match('/[^\x00-\x7F]/u', $heard) ? $en : $heard, 'lang' => $hi ? 'hi-IN' : 'en-IN', 'reply' => $reply,
+                'action' => $act, 'focus' => [], 'line' => '', 'quick' => true];
+        };
+        // scroll (list and hotel pages)
+        if ($page !== 'booking') {
+            if (preg_match('/^ (scroll |go )?(down|neeche|niche)( karo| please)? $|scroll down|नीचे (करो|जाओ|कीजिए)|^ नीचे $|aur dikhao|और दिखाओ/u', $t)) return $mk(['type' => 'scroll', 'dir' => 'down'], 'Scroll down');
+            if (preg_match('/^ (scroll |go )?(up|upar|oopar)( karo| please)? $|scroll up|ऊपर (करो|जाओ|कीजिए)|^ ऊपर $/u', $t)) return $mk(['type' => 'scroll', 'dir' => 'up'], 'Scroll up');
+            if (preg_match('/^ (go to |scroll to )?(the )?top $|sabse upar|सबसे ऊपर/u', $t)) return $mk(['type' => 'scroll', 'dir' => 'top'], 'Go to the top');
+            if (preg_match('/^ (go to |scroll to )?(the )?bottom $|sabse neeche|सबसे नीचे/u', $t)) return $mk(['type' => 'scroll', 'dir' => 'bottom'], 'Go to the bottom');
+        }
+        // booking page: "yes" right after she read the booking back, or "confirm the booking" (the checks after this decide)
+        if ($page === 'booking') {
+            $lastAct = '';
+            foreach (array_reverse($history) as $h) if (is_array($h) && ($h['role'] ?? '') === 'ai') { $lastAct = (string)($h['act'] ?? ''); break; }
+            $yes = preg_match('/^ (yes|yeah|yep|ok|okay|haan|han|ha|ji|ji haan|sure|confirm|book it|go ahead|हाँ|हां|जी|जी हाँ|ठीक है|कन्फ़र्म|कन्फर्म)( please| kar do| karo| कर दो| करो| it)? $/u', $t);
+            if (($yes && $lastAct === 'confirm_ask') || preg_match('/confirm (the |my )?booking|booking confirm|बुकिंग कन्फ़?र्म/u', $t)) return $mk(['type' => 'confirm'], 'Confirm the booking');
+            return null;
+        }
+        // a question, a new search, another service: the AI answers
+        if (preg_match('/\b(what|which|how|why|when|where|does|is|are|can|could|kya|kaun|kaunsa|kaunsi|kitna|kitne|kab|kyun|kahan|flight|flights|car|cars|bike|bikes|scooter|taxi|cab|package|tour|trip|visa|guide|star|pool|spa|beach|under|budget|breakfast|near|best|top rated|luxury|resort|villa|family|pets?|hotels in|stays? in|'
+            . 'january|february|march|april|may|june|july|august|september|october|november|december|tomorrow|today|kal|tonight|nights?|adults?|people|log)\b|क्या|कौन|कितन|कब|क्यों|कहाँ|फ्लाइट|फ़्लाइट|स्टार|पूल|बीच|नाश्ता/u', $t)) {
+            if (!($page === 'hotel' && preg_match('/\bbook\b|बुक/u', $t) && preg_match('/cheap|sasta|sasti|सस्त/u', $t))) return null;
+        }
+        $ord = ['first' => 1, '1st' => 1, 'pehla' => 1, 'pehli' => 1, 'pahla' => 1, 'pahli' => 1, 'पहला' => 1, 'पहली' => 1,
+            'second' => 2, '2nd' => 2, 'doosra' => 2, 'dusra' => 2, 'doosri' => 2, 'dusri' => 2, 'दूसरा' => 2, 'दूसरी' => 2, 'दूसरे' => 2,
+            'third' => 3, '3rd' => 3, 'teesra' => 3, 'tisra' => 3, 'teesri' => 3, 'तीसरा' => 3, 'तीसरी' => 3, 'तीसरे' => 3,
+            'fourth' => 4, '4th' => 4, 'chautha' => 4, 'चौथा' => 4, 'चौथी' => 4, 'fifth' => 5, '5th' => 5, 'पांचवा' => 5, 'पांचवां' => 5, 'पांचवी' => 5];
+        $n = 0;
+        foreach ($ord as $w => $k) if (mb_strpos($t, ' ' . $w . ' ') !== false) { $n = $k; break; }
+        if (!$n && preg_match('/(?:number|no|नंबर|room|hotel|कमरा|होटल) (\d)\b/u', $t, $m)) $n = (int)$m[1];
+        $roomWord = (bool)preg_match('/\brooms?\b|कमरे|कमरा|कमरों|\bkamre\b|\bkamra\b/u', $t);
+        $hotelOpen = $page === 'hotel' || !empty($ctx['hotel']);
+        if ($hotelOpen) {
+            if (preg_match('/^ (go )?back( please)? $|back to (the )?(list|hotels|results)|other hotels|\bwapas\b|\bwaapas\b|वापस|\bpeeche\b|\bpiche\b|list (dikhao|pe jao)|लिस्ट (दिखाओ|पर)/u', $t)) return $mk(['type' => 'back'], 'Back to the list');
+            if (preg_match('/\bbook\b|बुक/u', $t) && preg_match('/cheap|sasta|sasti|सस्त/u', $t)) return $mk(['type' => 'book', 'n' => 0], 'Book the cheapest room');
+            if (preg_match('/photo|picture|\bpics?\b|image|gallery|फ़ोटो|फोटो|तस्वीर/u', $t)) return $mk(['type' => 'photos'], 'Show the photos');
+            if ($n && preg_match('/\bbook\b|बुक/u', $t)) return $mk(['type' => 'book', 'n' => $n], 'Book room ' . $n);
+            if ($roomWord && !$n && preg_match('/\b(show|see|view|dikhao|batao|list|all)\b|दिखा|बताओ|^ (the )?rooms $|^ कमरे $/u', $t)) return $mk(['type' => 'rooms', 'n' => 0, 'name' => ''], 'Show the rooms');
+            return null;
+        }
+        if ($page === 'list' && $listN > 0) {
+            if ($n && $roomWord) return $mk(['type' => 'rooms', 'n' => $n, 'name' => ''], 'Show the rooms of stay ' . $n);
+            if ($n && (preg_match('/\b(open|show|see|view|details|dikhao|kholo|khol do|wala|wali|go to|that one|this one)\b|खोल|दिखा|वाला|वाली/u', $t)
+                || preg_match('/^ (the )?(\S+ )?(one|hotel|stay|number \d|\d) $|^ \S+ (hotel|होटल|वाला|वाली) $|^ \S+ $/u', $t))) {
+                return $mk(['type' => 'open', 'n' => $n, 'name' => ''], 'Open stay ' . $n, 'Opening it now.');
+            }
+            // "open <hotel name>": a name from the list shown
+            if (preg_match('/\b(open|show|kholo|dikhao)\b|खोल|दिखा/u', $t)) {
+                // a word of the stay's name (5+ letters, not hotel / resort / beach...) that only one stay in the list has
+                $hits = [];
+                foreach ((array)($ctx['list'] ?? []) as $st) {
+                    $nm = is_array($st) ? mb_strtolower(trim((string)($st['name'] ?? ''))) : '';
+                    foreach (preg_split('/[^\p{L}\p{N}]+/u', $nm) ?: [] as $w) {
+                        if (mb_strlen($w) >= 5 && !in_array($w, ['hotel', 'hotels', 'resort', 'resorts', 'beach', 'villa', 'villas', 'suites', 'stays', 'homestay', 'apartment', 'apartments', 'house', 'inn', 'palace', 'grand', 'royal', 'holiday', 'north', 'south', 'candolim', 'calangute', 'anjuna', 'panaji'], true)
+                            && mb_strpos($t, ' ' . $w . ' ') !== false) { $hits[(int)($st['n'] ?? 0)] = $nm; break; }
+                    }
+                }
+                if (count($hits) === 1) return $mk(['type' => 'open', 'n' => (int)array_key_first($hits), 'name' => ''], 'Open ' . reset($hits), 'Opening it now.');
+            }
+        }
+        return null;
+    }
+
+    /** Spoken tours of the hotel pages from fixed sentences (English / Hindi): no AI call. Null = let the AI write it. */
+    private static function hotelTour(string $kind, array $f, bool $hi): ?array
+    {
+        $rs = function ($v) use ($hi) { return number_format((int)$v) . ($hi ? ' रुपये' : ' rupees'); };
+        // "300 m from Baga Beach" said in full
+        $beach = function (string $b) use ($hi): string {
+            if (!preg_match('/^([\d.,]+)\s*(m|km) from (.+)$/u', trim($b), $m)) return trim($b);
+            $u = $m[2] === 'km' ? ($hi ? 'किलोमीटर' : 'kilometres') : ($hi ? 'मीटर' : 'metres');
+            return $hi ? $m[3] . ' से ' . $m[1] . ' ' . $u : $m[1] . ' ' . $u . ' from ' . $m[3];
+        };
+        $ordEn = ['First', 'Second', 'Third', 'Fourth']; $ordHi = ['पहला', 'दूसरा', 'तीसरा', 'चौथा'];
+        $lines = [];
+        if ($kind === 'results') {
+            $found = (int)($f['found'] ?? 0);
+            $place = trim((string)($f['place'] ?? '')) ?: 'Goa';
+            if ($found < 1) {
+                $lines[] = ['text' => $hi ? $place . ' में इन तारीखों के लिए कोई होटल नहीं मिला। कोई दूसरी जगह बताइए, या फ़िल्टर बदलिए।'
+                    : 'I found no stays in ' . $place . ' for these dates. Try another area, or change the filters.', 'n' => 0];
+            } else {
+                $lines[] = ['text' => $hi ? $place . ' में ' . $found . ' होटल मिले।' : 'I found ' . $found . ' stay' . ($found > 1 ? 's' : '') . ' in ' . $place . '.', 'n' => 0];
+                foreach (array_slice(array_values(array_filter((array)($f['top'] ?? []), 'is_array')), 0, 3) as $i => $x) {
+                    $st = (int)($x['stars'] ?? 0); $ra = (float)($x['rating'] ?? 0); $pr = (int)($x['price_per_night_inr'] ?? 0); $be = $beach((string)($x['beach'] ?? ''));
+                    $parts = array_filter([trim((string)($x['name'] ?? '')),
+                        $st > 0 ? ($hi ? $st . ' स्टार' : $st . '-star') : '', $ra > 0 ? ($hi ? 'रेटिंग ' . $ra : 'rated ' . $ra) : '',
+                        $pr > 0 ? $rs($pr) . ($hi ? ' प्रति रात' : ' a night') : '', $be]);
+                    $lines[] = ['text' => ($hi ? $ordHi[$i] : $ordEn[$i]) . ', ' . implode(', ', $parts) . ($hi ? '।' : '.'), 'n' => (int)($x['n'] ?? $i + 1)];
+                }
+                $lines[] = ['text' => $hi ? 'कौन सा खोलूँ? उसका नंबर बताइए, या बाकी के बारे में पूछिए।' : 'Which one shall I open? Say its number, or ask me about the others.', 'n' => 0];
+            }
+        } elseif ($kind === 'hotel') {
+            $name = trim((string)($f['name'] ?? ''));
+            if ($name === '') return null;
+            $st = (int)($f['stars'] ?? 0); $ra = (float)($f['rating'] ?? 0); $rv = (int)($f['reviews'] ?? 0);
+            $area = trim((string)($f['area'] ?? '')); $be = $beach((string)($f['beach'] ?? ''));
+            $ov = $hi
+                ? $name . ($st > 0 || $area !== '' ? ', ' . ($area !== '' ? $area . ' में ' : '') . ($st > 0 ? $st . ' स्टार ' : '') . 'होटल है' : '') . ($ra > 0 ? ', मेहमानों की रेटिंग ' . $ra . ($rv > 0 ? ' (' . $rv . ' रिव्यू)' : '') : '') . ($be !== '' ? ', ' . $be : '') . '।'
+                : $name . ($st > 0 || $area !== '' ? ' is a ' . ($st > 0 ? $st . '-star ' : '') . 'stay' . ($area !== '' ? ' in ' . $area : '') : '') . ($ra > 0 ? ', with a guest rating of ' . $ra . ($rv > 0 ? ' from ' . $rv . ' reviews' : '') : '') . ($be !== '' ? ', ' . $be : '') . '.';
+            $lines[] = ['text' => $ov, 'section' => 'overview'];
+            $fac = array_values(array_filter(array_map('strval', (array)($f['facilities'] ?? []))));
+            $want = ['pool', 'spa', 'restaurant', 'bar', 'wifi', 'parking', 'breakfast', 'fitness', 'gym', 'airport', 'beach', 'room service'];
+            $pick = [];
+            foreach ($want as $w) foreach ($fac as $x) if (count($pick) < 3 && stripos($x, $w) !== false && !in_array($x, $pick, true)) { $pick[] = $x; break; }
+            foreach ($fac as $x) if (count($pick) < 3 && !in_array($x, $pick, true)) $pick[] = $x;
+            if ($pick) {
+                if (!$hi) $pick = array_map(function ($x) { return preg_replace_callback('/\b(?!WiFi\b)[A-Z][a-z]+\b/', function ($m) { return strtolower($m[0]); }, $x); }, $pick);
+                $last = array_pop($pick);
+                $list = $pick ? implode(', ', $pick) . ($hi ? ' और ' : ' and ') . $last : $last;
+                $lines[] = ['text' => $hi ? 'यहाँ ' . $list . ' की सुविधा है।' : 'It has ' . $list . '.', 'section' => 'amenities'];
+            }
+            $rooms = array_values(array_filter((array)($f['rooms'] ?? []), 'is_array'));
+            $prices = array_filter(array_map(function ($r) { return (int)($r['price_per_night_inr'] ?? 0); }, $rooms));
+            if ($rooms && $prices) {
+                $cheap = $rooms[array_search(min($prices), array_map(function ($r) { return (int)($r['price_per_night_inr'] ?? 0); }, $rooms), true)];
+                $cnt = (int)($f['rooms_available'] ?? count($rooms)) ?: count($rooms);
+                $lines[] = ['text' => $hi ? $cnt . ' तरह के कमरे हैं, सबसे सस्ता ' . trim((string)($cheap['name'] ?? '')) . ', ' . $rs(min($prices)) . ' प्रति रात।'
+                    : 'There ' . ($cnt > 1 ? 'are ' . $cnt . ' room types' : 'is 1 room type') . '; the cheapest is ' . trim((string)($cheap['name'] ?? '')) . ' at ' . $rs(min($prices)) . ' a night.', 'section' => 'rooms'];
+            }
+            $lines[] = ['text' => $hi ? 'इस होटल के बारे में कुछ भी पूछिए, या मैं कमरे दिखाऊँ?' : 'You can ask me anything about this hotel, or shall I show you the rooms?', 'section' => ''];
+        } else {
+            $rooms = array_slice(array_values(array_filter((array)($f['rooms'] ?? []), 'is_array')), 0, 4);
+            if (!$rooms) return null;
+            foreach ($rooms as $i => $r) {
+                $pr = (int)($r['price_per_night_inr'] ?? 0); $meal = trim((string)($r['meal'] ?? ''));
+                $parts = array_filter([trim((string)($r['name'] ?? '')), $pr > 0 ? $rs($pr) . ($hi ? ' प्रति रात' : ' a night') : '', $meal,
+                    !empty($r['free_cancellation']) ? ($hi ? 'फ्री कैंसलेशन' : 'free cancellation') : '', trim((string)($r['view'] ?? ''))]);
+                $k = (int)($r['n'] ?? $i + 1);
+                $lines[] = ['text' => ($hi ? 'कमरा ' . $k : 'Room ' . $k) . ', ' . implode(', ', $parts) . ($hi ? '।' : '.'), 'room' => $k];
+            }
+            $lines[] = ['text' => $hi ? 'कौन सा कमरा बुक करूँ? नंबर बताइए, जैसे पहला कमरा।' : 'Which room shall I book? Say its number, like the first room.', 'room' => 0];
+        }
+        $lines = array_map(function ($l) { return ['text' => $l['text'], 'n' => (int)($l['n'] ?? 0), 'room' => (int)($l['room'] ?? 0), 'section' => (string)($l['section'] ?? '')]; }, $lines);
+        return ['success' => true, 'reply' => implode(' ', array_column($lines, 'text')), 'lines' => $lines, 'lang' => 'en-IN'];
+    }
+
+    /**
+     * Jenny: a question about another service (cars, bikes, taxi, packages, tours, guide, visa, trip plan, bookings, rules),
+     * said in English, goes straight to the website's assistant (Luzia) with no AI call here. $svc: the ongoing topic, so
+     * follow-ups ("3 days", "15 January", "the second one", "yes") continue it. Hindi speech still goes to the AI (it gives
+     * the English words Luzia needs).
+     */
+    private static function quickService(string $heard, string $svc): ?array
+    {
+        if (preg_match('/[^\x00-\x7F]/u', $heard)) return null;
+        $t = ' ' . trim((string)preg_replace('/\s+/', ' ', strtolower((string)preg_replace('/[^A-Za-z0-9 ]+/', ' ', $heard)))) . ' ';
+        // hotels and flights have their own actions
+        if (preg_match('/\b(hotels?|stays?|resorts?|rooms?|villas?|homestays?|flights?|fly|airline|plane)\b/', $t)) return null;
+        $topics = [
+            'trip' => '/\b(plan|make|build|create)( \w+){0,4} (trip|holiday|vacation|itinerary)\b|\bitinerary\b|\bcraft my trip\b|\btrip plan\b/',
+            'taxi' => '/\b(taxi|taxis|cab|cabs|chauffeur|with driver|airport (pickup|pick up|drop|transfer)|pickup from (the )?airport)\b/',
+            'bike' => '/\b(bike|bikes|scooter|scooters|scooty|activa|motorcycle|motorbike|royal enfield|two wheeler)\b/',
+            'car' => '/\b(car|cars|self drive|selfdrive|suv|jeep|thar|swift|innova|creta)\b/',
+            'package' => '/\b(package|packages|honeymoon)\b/',
+            'activity' => '/\b(tour|tours|activity|activities|sightseeing|cruise|water sports?|parasailing|scuba|snorkel\w*|dudhsagar|dolphin|trek\w*|kayak\w*|jet ski|casino|things to do)\b/',
+            'guide' => '/\b(tour guide|guide|guides)\b/',
+            'visa' => '/\bvisa\b/',
+            'booking' => '/\b(my booking|my bookings|booking status|voucher|booking id|track (my )?booking)\b/',
+            'policy' => '/\b(refund|cancellation policy|cancel policy|gst|deposit|payment options?|pay later)\b/',
+        ];
+        $topic = '';
+        foreach ($topics as $k => $re) if (preg_match($re, $t)) { $topic = $k; break; }
+        if ($topic === '' && $svc !== '') {
+            // a follow-up of the ongoing topic, unless it is clearly something else (a question about the page...)
+            if (count(preg_split('/\s+/', trim($t)) ?: []) > 16) return null;
+            $topic = $svc;
+        }
+        if ($topic === '') return null;
+        return ['english' => $heard, 'lang' => 'en-IN', 'reply' => '', 'action' => ['type' => 'service', 'topic' => $topic], 'focus' => [], 'line' => '', 'quick' => true];
+    }
+
+    /**
+     * Jenny says the website assistant's answer from fixed sentences (no AI call): its first line, up to 3 items with prices
+     * (and trip totals when given), and its question. English; Hindi only for item lists without a question. Null = use the AI.
+     */
+    private static function serviceSay(array $f, string $replyLang): ?string
+    {
+        $hi = $replyLang === 'Hindi';
+        if ($replyLang !== '' && !$hi) return null;
+        $raw = mb_substr((string)($f['text'] ?? ''), 0, 4000);
+        $clean = function (string $x): string {
+            $x = (string)preg_replace('/\[([^\]]+)\]\([^)]*\)/u', '$1', $x);
+            $x = str_replace(['**', '__', '`', '*'], '', $x);
+            $x = (string)preg_replace('/[\x{1F000}-\x{1FAFF}\x{2600}-\x{27BF}\x{FE0F}\x{200D}\x{2190}-\x{21FF}\x{2B00}-\x{2BFF}]/u', '  ', $x);
+            $x = (string)preg_replace('/([a-z0-9])\s{2,}([A-Z])/u', '$1. $2', $x); // an emoji between two sentences
+            $x = (string)preg_replace('/₹\s?([\d,]+)\s*\/\s*(day|night|person)/u', '$1 rupees per $2', $x);
+            $x = (string)preg_replace('/₹\s?([\d,]+)/u', '$1 rupees', $x);
+            $x = (string)preg_replace('/^[\s•\-–·>#]+/u', '', $x);
+            return trim((string)preg_replace('/\s+/u', ' ', $x));
+        };
+        $lines = array_values(array_filter(array_map($clean, preg_split('/\n+/u', $raw) ?: []), function ($l) { return $l !== ''; }));
+        $question = '';
+        foreach (array_reverse($lines) as $l) {
+            if (preg_match_all('/[^.!?]*\?/u', $l, $m) && $m[0]) { $question = trim((string)end($m[0])); break; }
+        }
+        $items = [];
+        foreach (array_slice((array)($f['items'] ?? []), 0, 3) as $it) if (is_array($it) && trim((string)($it['title'] ?? '')) !== '') $items[] = $it;
+        $opened = !empty($f['opened']);
+        if ($hi && ($question !== '' || !$items)) return null; // Hindi words for a free answer need the AI
+        // trip totals in the answer ("Total for 3 days: ... Swift ... = ₹5,206")
+        $days = preg_match('/total for (\d+) days?/iu', $raw, $dm) ? (int)$dm[1] : 0;
+        $totalOf = function (string $title) use ($raw, $days): int {
+            if (!$days) return 0;
+            foreach (preg_split('/\n+/u', $raw) ?: [] as $l) {
+                if (mb_stripos($l, $title) !== false && preg_match('/=\s*\**\s*₹\s?([\d,]+)\**\s*$/u', trim($l), $m)) return (int)str_replace(',', '', $m[1]);
+            }
+            return 0;
+        };
+        $unitEn = ['/day' => ' a day', '/night' => ' a night', '/person' => ' per person'];
+        $unitHi = ['/day' => ' प्रति दिन', '/night' => ' प्रति रात', '/person' => ' प्रति व्यक्ति'];
+        $ordEn = ['First', 'Second', 'Third']; $ordHi = ['पहला', 'दूसरा', 'तीसरा'];
+        $out = [];
+        if ($items) {
+            $head = $lines[0] ?? '';
+            if (!$hi && $head !== '' && !preg_match('/[^\x00-\x7F–—₹]/u', $head) && count(preg_split('/\s+/u', $head) ?: []) <= 22 && !preg_match('/\?\s*$/u', $head) && !preg_match('/^(tap|click|prices are)/i', $head)) $out[] = rtrim($head, ' .:') . '.';
+            elseif ($hi) $out[] = count($items) . ' विकल्प' . ' मिले।';
+            foreach ($items as $i => $it) {
+                $title = trim((string)$it['title']);
+                $pr = (int)($it['price'] ?? 0);
+                $u = (string)($it['unit'] ?? '');
+                $tot = $totalOf($title);
+                $price = $pr > 0 ? ($hi ? number_format($pr) . ' रुपये' . ($unitHi[$u] ?? '') : (trim((string)($it['price_prefix'] ?? '')) !== '' ? 'from ' : '') . number_format($pr) . ' rupees' . ($unitEn[$u] ?? '')) : '';
+                if ($tot > 0) $price .= $hi ? ', ' . $days . ' दिन का कुल ' . number_format($tot) . ' रुपये' : ', ' . number_format($tot) . ' rupees in total for ' . $days . ' days';
+                $out[] = ($hi ? $ordHi[$i] : $ordEn[$i]) . ', ' . $title . ($price !== '' ? ', ' . $price : '') . ($hi ? '।' : '.');
+            }
+            if ($opened) $out[] = $hi ? 'मैंने इन्हें स्क्रीन पर खोल दिया है।' : 'I have opened them on the screen for you.';
+            if ($question !== '') $out[] = $question;
+        } else {
+            // a plain answer: its first 2 sentences (and its question)
+            $text = implode(' ', $lines);
+            $sent = preg_split('/(?<=[.!?])\s+/u', $text) ?: [];
+            $pick = [];
+            foreach ($sent as $x) { if (count($pick) >= 2 || count(preg_split('/\s+/u', implode(' ', array_merge($pick, [$x]))) ?: []) > 45) break; $pick[] = $x; }
+            if (!$pick) return null;
+            if ($question !== '' && !in_array($question, $pick, true) && mb_strpos(implode(' ', $pick), $question) === false) $pick[] = $question;
+            $out = $pick;
+            if ($opened) $out[] = 'I have opened the page for you.';
+        }
+        $say = trim(implode(' ', $out));
+        return $say === '' ? null : ($hi ? $say : $say);
+    }
+
+    /** Spoken tour of the flight results from fixed sentences (English / Hindi): no AI call. */
+    private static function flightTour(array $f, bool $hi): array
+    {
+        $clock = function (string $hm) use ($hi): string {
+            if (!preg_match('/^(\d{1,2}):(\d{2})$/', $hm, $m)) return $hm;
+            $h = (int)$m[1]; $t = (($h % 12) ?: 12) . ($m[2] === '00' ? '' : ':' . $m[2]);
+            if ($hi) return ($h >= 4 && $h < 12 ? 'सुबह' : ($h >= 12 && $h < 16 ? 'दोपहर' : ($h >= 16 && $h < 20 ? 'शाम' : 'रात'))) . ' ' . $t . ' बजे';
+            return $t . ' ' . ($h >= 4 && $h < 12 ? 'in the morning' : ($h >= 12 && $h < 17 ? 'in the afternoon' : ($h >= 17 && $h < 21 ? 'in the evening' : 'at night')));
+        };
+        $span = function (string $d) use ($hi): string {
+            $h = preg_match('/(\d+)\s*h/', $d, $a) ? (int)$a[1] : 0;
+            $mi = preg_match('/(\d+)\s*m/', $d, $b) ? (int)$b[1] : 0;
+            if (!$h && !$mi) return '';
+            if ($hi) return trim(($h ? $h . ($h === 1 ? ' घंटा ' : ' घंटे ') : '') . ($mi ? $mi . ' मिनट' : ''));
+            return trim(($h ? $h . ($h === 1 ? ' hour ' : ' hours ') : '') . ($mi ? $mi . ' minutes' : ''));
+        };
+        $hiMonths = ['', 'जनवरी', 'फरवरी', 'मार्च', 'अप्रैल', 'मई', 'जून', 'जुलाई', 'अगस्त', 'सितंबर', 'अक्टूबर', 'नवंबर', 'दिसंबर'];
+        $iso = (string)($f['date_iso'] ?? '');
+        $ts = preg_match('/^\d{4}-\d{2}-\d{2}$/', $iso) ? strtotime($iso) : false;
+        $date = $ts ? ($hi ? date('j', $ts) . ' ' . $hiMonths[(int)date('n', $ts)] : date('l, j F', $ts)) : (string)($f['date'] ?? '');
+        $route = (string)($f['route'] ?? '');
+        if ($hi) $route = str_replace(' to ', ' से ', $route);
+        $applied = trim((string)($f['applied'] ?? ''));
+        if ($hi && $applied !== '') {
+            $applied = strtr($applied, ['Non stop' => 'नॉन स्टॉप', '1 stop' => '1 स्टॉप', '2+ stops' => '2 से ज़्यादा स्टॉप', 'Fastest first' => 'सबसे तेज़ पहले',
+                'Cheapest first' => 'सबसे सस्ती पहले', 'Earliest first' => 'सबसे सुबह वाली पहले', 'Latest first' => 'सबसे देर वाली पहले', 'Non Stop First' => 'नॉन स्टॉप पहले',
+                'Check-in baggage' => 'चेक-इन सामान के साथ', 'Refundable' => 'रिफंडेबल', 'Early morning departure' => 'सुबह जल्दी की', 'Morning departure' => 'सुबह की',
+                'Afternoon departure' => 'दोपहर की', 'Evening / night departure' => 'शाम या रात की', 'all filters removed' => 'सारे फ़िल्टर हटाए गए', 'Up to ' => 'अधिकतम ']);
+        }
+        $found = (int)($f['found'] ?? 0);
+        $lines = [];
+        if ($found < 1) {
+            $lines[] = ['text' => $hi ? $route . ' के लिए ' . $date . ' को कोई फ़्लाइट नहीं मिली। कोई दूसरी तारीख बताइए, या बोलिए सारी फ़्लाइट दिखाओ।'
+                : 'I found no flights for ' . $route . ' on ' . $date . ($applied !== '' ? ' with ' . strtolower($applied) : '') . '. Try another date, or say show all flights.', 'n' => 0];
+        } else {
+            $head = $hi ? $route . ' के लिए ' . $date . ' को ' . $found . ' फ़्लाइट मिलीं' . ($applied !== '' ? ', ' . $applied : '') . '।'
+                : 'I found ' . $found . ' flight' . ($found > 1 ? 's' : '') . ' for ' . $route . ' on ' . $date . ($applied !== '' ? ', ' . strtolower($applied) : '') . '.';
+            if (trim((string)($f['not_understood'] ?? '')) !== '') $head .= $hi ? ' माफ़ कीजिए, "' . $f['not_understood'] . '" फ़िल्टर नहीं लगा पाई।' : ' Sorry, I could not set "' . $f['not_understood'] . '".';
+            $lines[] = ['text' => $head, 'n' => 0];
+            $ordEn = ['First', 'Second', 'Third']; $ordHi = ['पहली', 'दूसरी', 'तीसरी'];
+            foreach (array_slice(array_values(array_filter((array)($f['top'] ?? []), 'is_array')), 0, 3) as $i => $x) {
+                $stops = (string)($x['stops'] ?? '');
+                if ($hi) $stops = $stops === 'non stop' ? 'नॉन स्टॉप' : (string)preg_replace('/(\d+) stops?/', '$1 स्टॉप', $stops);
+                $parts = array_filter([trim((string)($x['airline'] ?? '')), $clock((string)($x['departs'] ?? '')), $span((string)($x['flight_time'] ?? '')), $stops,
+                    number_format((int)($x['price'] ?? 0)) . ($hi ? ' रुपये' : ' rupees') . (stripos((string)($x['price_for'] ?? ''), 'total') !== false ? ($hi ? ' कुल' : ' in total') : '')]);
+                $lines[] = ['text' => ($hi ? $ordHi[$i] : $ordEn[$i]) . ', ' . implode(', ', $parts) . ($hi ? '।' : '.'), 'n' => (int)($x['n'] ?? $i + 1)];
+            }
+            $lines[] = ['text' => $hi ? 'क्या मैं सबसे तेज़ या नॉन स्टॉप फ़्लाइट दिखाऊँ? या बोलिए पहली फ़्लाइट बुक करो।'
+                : 'Shall I change the sort or filters, like fastest or non stop only? Or say book the first flight.', 'n' => 0];
+        }
+        $lines = array_map(function ($l) { return ['text' => $l['text'], 'n' => $l['n'], 'room' => 0, 'section' => '']; }, $lines);
+        return ['success' => true, 'reply' => implode(' ', array_column($lines, 'text')), 'lines' => $lines, 'lang' => 'en-IN'];
+    }
+
+    /** A fixed English line in the conversation's language: Hindi from HI_FIXED (no AI call), other languages translated. */
+    private static function tr(string $en, string $replyLang): string
+    {
+        if ($replyLang === '' || $en === '') return $en;
+        if ($replyLang === 'Hindi' && isset(self::HI_FIXED[$en])) return self::HI_FIXED[$en];
+        return self::inLang($en, $replyLang);
+    }
+
     /** Only known action types and fields, with safe values, reach the page. */
     private static function cleanAction(array $a): array
     {
@@ -547,6 +1376,35 @@ TXT;
             $out['name'] = $s($a['name'] ?? '', 80);
         } elseif ($type === 'room_info' || $type === 'book') {
             $out['n'] = max(0, min(30, (int)($a['n'] ?? 0)));
+        } elseif ($type === 'service') {
+            $out['topic'] = in_array($a['topic'] ?? '', self::SERVICE_TOPICS, true) ? $a['topic'] : 'other';
+        } elseif ($type === 'flight') {
+            $city = function ($v) use ($s) { return trim((string)preg_replace('/[^\p{L} .\'-]/u', '', $s($v, 40))); };
+            $code = function ($v, string $cityName) use ($s) {
+                $c = strtoupper($s($v, 3));
+                $k = strtolower($cityName);
+                if (isset(self::CITY_AIRPORTS[$k]) && !($k === 'goa' && in_array($c, ['GOI', 'GOX'], true))) return self::CITY_AIRPORTS[$k];
+                if ($c === 'GOA') return 'GOI';
+                return preg_match('/^[A-Z]{3}$/', $c) ? $c : '';
+            };
+            $day = function ($v) use ($s) { $d = $s($v, 10); return preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) && strtotime($d) ? $d : ''; };
+            $out['from_city'] = $city($a['from_city'] ?? '');
+            $out['to_city'] = $city($a['to_city'] ?? '');
+            $out['from'] = $code($a['from'] ?? '', $out['from_city']);
+            $out['to'] = $code($a['to'] ?? '', $out['to_city']);
+            $out['date'] = $day($a['date'] ?? '');
+            $out['return_date'] = $day($a['return_date'] ?? '');
+            $out['adults'] = max(1, min(6, (int)($a['adults'] ?? 1)));
+            $out['children'] = max(0, min(5, (int)($a['children'] ?? 0)));
+            $out['sort'] = in_array($a['sort'] ?? '', self::FLIGHT_SORTS, true) ? $a['sort'] : '';
+            $w = $s($a['wish'] ?? '', 120);
+            $out['wish'] = preg_match('/[^\x00-\x7F]/u', $w) ? '' : $w;
+            $out['clear'] = !empty($a['clear']);
+            $out['view'] = max(0, min(30, (int)($a['view'] ?? 0)));
+            $out['fare'] = max(0, min(10, (int)($a['fare'] ?? 0)));
+        } elseif ($type === 'rooms') {
+            $out['n'] = max(0, min(50, (int)($a['n'] ?? 0)));   // on the list page: which stay to open first
+            $out['name'] = $s($a['name'] ?? '', 80);
         } elseif ($type === 'scroll') {
             $out['dir'] = in_array($a['dir'] ?? '', ['up', 'down', 'top', 'bottom'], true) ? $a['dir'] : 'down';
         } elseif ($type === 'guest') {
@@ -578,8 +1436,9 @@ TXT;
     /** A fixed English line (read-back, "please tell me your email") said in the picked language. */
     private static function inLang(string $text, string $langName): string
     {
-        $out = self::chat('Translate the text into simple ' . $langName . ' for speaking aloud. Keep hotel names, room names, dates and numbers as they are. '
-            . 'Reply as JSON: {"text": "..."}', $text, 250);
+        $out = self::chat('You are a translator. Translate the TEXT word for word into simple ' . $langName . ' for speaking aloud. '
+            . 'Do NOT answer it, reply to it or add anything: only translate it. It is said by a woman: use the feminine form only where she talks about herself (मैं दिखाती हूँ); the customer is addressed politely with आप and the plain form (आप चाहेंगे). '
+            . 'Keep hotel names, room names, dates and numbers as they are. Reply as JSON: {"text": "..."}', 'TEXT: ' . $text, 250);
         $t = trim((string)($out['text'] ?? ''));
         return $t !== '' ? $t : $text;
     }

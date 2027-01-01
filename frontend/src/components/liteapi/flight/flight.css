@@ -568,3 +568,6 @@
 .wgf-mv-card .wg-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 @media (max-width: 900px) { .wgf-mv { grid-template-columns: 1fr; } .wgf-mv-side { position: static; } }
 @media (max-width: 520px) { .wgf-mv-main { padding: 12px; } .wgf-mv-grid { gap: 4px; } .wgf-mv-cell { min-height: 54px; } .wgf-mv-cell small { font-size: 10px; } }
+
+/* Jenny (voice) is talking about this flight: lit up for a moment */
+.wgf-card.wgf-voice-on { border-color: var(--wg-gold); box-shadow: 0 0 0 3px rgba(245, 180, 0, .55), var(--wg-shadow); transform: translateY(-2px); }

@@ -6,6 +6,7 @@ import { useScrollLock } from '../../../utils/scrollLock';
 import { money } from '../../hotelbeds/hotelbedsUi';
 import { dayShift, hhmm, legGroups } from '../flightUi';
 import './flight.css';
+import { useVoiceCmd, voiceNote } from '../hotel/voiceBus';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -62,6 +63,14 @@ export default function FareSelectPanel({ journey, query, bookingEnabled, onClos
       onSelected(res, o);
     } finally { setBusy(''); }
   };
+  // Jenny (voice): "book the first fare" / "the saver fare" books that fare (only when online booking is open)
+  useVoiceCmd((a) => {
+    if (a.type !== 'flight_apply' || !(a.fare > 0) || busy) return;
+    const o = journey.offers[a.fare - 1];
+    if (!o) voiceNote(`There are only ${journey.offers.length} fares for this flight.`);
+    else if (!bookingEnabled) voiceNote('Online booking for these flights is coming soon. To book now, please contact WOW GOA.');
+    else pick(o);
+  });
 
 
   const yes = (txt) => <li><Check size={15} color="#0F7B54" /><span>{txt}</span></li>;

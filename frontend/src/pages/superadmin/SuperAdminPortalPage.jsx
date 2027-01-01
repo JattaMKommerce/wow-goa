@@ -937,10 +937,9 @@ export default function SuperAdminPortalPage({
       >
         {/* Brand */}
         <div className="px-4 py-3 d-flex align-items-center gap-2 flex-shrink-0" style={{ borderBottom: '1px solid rgba(255,255,255,0.07)' }}>
-          <Compass size={24} style={{ color: '#FF6333' }} />
           <div>
-            <div className="fw-extrabold text-white" style={{ fontSize: '16px', letterSpacing: '0.5px' }}>TRIPGALILEO</div>
-            <div className="fw-bold text-uppercase" style={{ fontSize: '0.55rem', letterSpacing: '2px', color: '#FF6333' }}>Superadmin ERP</div>
+            <img src="/wowgoa-logo-dark.png" alt="WowGoa.in" width="150" height="50" style={{ display: 'block', height: 'auto', maxWidth: '100%' }} />
+            <div className="fw-bold text-uppercase mt-1" style={{ fontSize: '0.55rem', letterSpacing: '2px', color: '#FF6333' }}>Superadmin ERP</div>
           </div>
         </div>
 
@@ -985,7 +984,7 @@ export default function SuperAdminPortalPage({
             </button>
             <div>
               <div className="fw-bold text-white" style={{ fontSize: '14px' }}>{PAGE_TITLES[activeTab] || 'Dashboard'}</div>
-              <div className="text-white-50" style={{ fontSize: '0.68rem' }}>TripGalileo Master Control Panel</div>
+              <div className="text-white-50" style={{ fontSize: '0.68rem' }}>WOW GOA Master Control Panel</div>
             </div>
           </div>
           

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ChevronDown, Loader2, Mic, MicOff, PhoneOff, Sparkles, Square, Volume2, VolumeX, X } from 'lucide-react';
 import * as api from '../../../services/api';
 import { canRecord, sendVoiceCmd, voiceCtx } from './voiceBus';
+import { toQuery } from '../flight/flightQuery';
 import { LANGS, getSiteLanguage } from '../../../utils/siteLanguage';
 
 const SPEAK_KEY = 'wg_voice_speak';
@@ -14,11 +15,14 @@ const IDLE_OFF_MS = 300000;  // safety: nobody spoke for 5 minutes -> mic off (a
 const NEXT_MS = 450;         // pause between the reply and listening again
 const SPEECH_RMS = 0.045;    // loudness that counts as speaking
 const SPEECH_MIN_MS = 400;   // at least this much loud sound before it counts as a question (not a cough, a fan, a click)
+const BARGE_RMS = 0.07;      // Jenny's call: the customer talks over her this loud -> she stops and listens
+const BARGE_MS = 450;        // ... for at least this long (her own voice coming back through the mic stays below it)
+const BARGE_WAIT_MS = 700;   // ... but not in the first moment of her line (the speakers start up)
 
 /** What the page shows now, small enough for the AI (sent with every question). */
 function pageContext() {
   const c = voiceCtx();
-  const page = c.review ? 'booking' : c.hotel ? 'hotel' : 'list';
+  const page = c.review ? 'booking' : c.hotel ? 'hotel' : c.flights ? 'flights' : 'list';
   const list = (c.list && c.list.stays) || [];
   return {
     page,
@@ -26,6 +30,7 @@ function pageContext() {
     list: page === 'list' ? list : list.slice(0, 5).map((h) => ({ n: h.n, name: h.name })),
     hotel: c.hotel || null,
     booking: c.review || null,
+    flights: c.flights || null,
   };
 }
 
@@ -72,6 +77,13 @@ const TTS_CODE = { iw: 'he', jw: 'jv', gom: 'kok', 'mni-Mtei': 'mni', pt: 'pt-BR
 const TTS_FALLBACK = { kok: 'hi', mr: 'hi', ne: 'hi', sa: 'hi', mai: 'hi', bho: 'hi', doi: 'hi', awa: 'hi' };
 
 /** The website's language (globe button at the top or in the Smart Search box): { code, name }, or null for English. */
+/** The language picked on the website (null for English). Jenny's speech check uses this, never her last guess. */
+function siteReplyLang() {
+  const code = getSiteLanguage();
+  if (!code || code === 'en') return null;
+  return { code, name: NAMES[code] || code };
+}
+
 function replyLang() {
   if (jennyMode.on) {
     const c = jennyMode.lang || getSiteLanguage() || 'en';
@@ -164,6 +176,10 @@ export function useVoiceAssistant(ready = true, opts = {}) {
   msgsRef.current = msgs;
   const waitHotel = useRef(null);  // after "open": describe the hotel once its page has loaded
   const listenRef = useRef(null);
+  // Jenny + the website's assistant (Luzia) for everything that is not hotels: her chat, her context, the topic now
+  const luziaMsgs = useRef([]);
+  const luziaCtx = useRef(null);
+  const serviceTopic = useRef('');
 
   const add = (m) => setMsgs((old) => [...old.slice(-30), m]);
   const tourRef = useRef(0);       // the guided tour now playing (a new question or Stop ends it)
@@ -272,7 +288,7 @@ export function useVoiceAssistant(ready = true, opts = {}) {
   const summarise = (kind, facts, turn) => {
     if (rec.current && !rec.current.spoke) abortListen();
     setStatus('thinking');
-    api.liteapiVoiceSay({ kind, facts, english: (turn && turn.english) || '', reply_lang: replyLang() }).then((res) => {
+    api.liteapiVoiceSay({ kind, facts, english: (turn && turn.english) || '', reply_lang: replyLang() }).catch(() => null).then((res) => {
       const tl = optsRef.current.tourLines;
       if (res && res.success && Array.isArray(res.lines) && res.lines.length) sayLines(tl ? tl(kind, res.lines, facts) : res.lines);
       else if (tl && kind === 'results' && facts && !facts.found) sayLines(tl(kind, [], facts));
@@ -291,6 +307,16 @@ export function useVoiceAssistant(ready = true, opts = {}) {
       if (!speakRef.current || !window.speechSynthesis || statusRef.current === 'thinking') return;
       if (rec.current && !rec.current.spoke) abortListen();
       else if (rec.current) return; // the customer is talking: show it only
+      const lg = isJenny ? replyLang() : null;
+      if (lg) {
+        // Jenny is talking Hindi (or the site's language): the note is said in that language too, never English
+        setStatus('thinking');
+        api.liteapiVoiceSay({ kind: 'note', facts: { text }, reply_lang: lg }).catch(() => null).then((res) => {
+          if (statusRef.current !== 'thinking') return;
+          say(res && res.success && res.reply ? res.reply : text);
+        });
+        return;
+      }
       setStatus('speaking');
       speakOut(text, () => { if (statusRef.current === 'speaking' && !talking()) setStatus('idle'); }, true);
     };
@@ -300,6 +326,17 @@ export function useVoiceAssistant(ready = true, opts = {}) {
       if (!w || !e.detail || e.detail.key !== 'hotel') return;
       const h = voiceCtx().hotel;
       if (!h) return;
+      if (w.rooms) {
+        // the customer asked for the rooms: wait until the room prices have loaded, then the room tour
+        if (!w.since) w.since = Date.now();
+        if (!(h.rooms && h.rooms.length) && Date.now() - w.since < 15000) return;
+        waitHotel.current = null;
+        if (h.rooms && h.rooms.length) {
+          sendVoiceCmd({ type: 'rooms' });
+          setTimeout(() => summarise('rooms', { name: h.name, nights: h.nights, rooms: h.rooms }, w), 400);
+          return;
+        }
+      }
       waitHotel.current = null;
       summarise('hotel', h, w);
     };
@@ -328,12 +365,97 @@ export function useVoiceAssistant(ready = true, opts = {}) {
     stopSpeaking();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** Opens a page of this website (same as a link click: no reload, Jenny stays). True when it moved. */
+  const openPage = (url) => {
+    try {
+      if (typeof url !== 'string' || !/^\/(?!\/)/.test(url)) return false;
+      if (window.location.pathname + window.location.search === url) return true;
+      window.history.pushState({ wgJenny: true }, '', url);
+      window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+      return true;
+    } catch (e) { return false; }
+  };
+
+  /**
+   * Jenny, other services: the question goes to Luzia (the website chat's brain: cars, bikes, packages, tours, guides,
+   * taxi, visa, flights, trip plans, rules, with real prices). The page for the answer opens, and Jenny says it in a few
+   * words in the customer's language. Luzia's chat and context are kept, so follow-ups ("15 January", "4 people") continue.
+   */
+  const askLuzia = (res, topic) => {
+    serviceTopic.current = topic || 'other';
+    setStatus('thinking'); setErr('');
+    const heard = String(res.heard || '');
+    const text = heard && !/[^\x00-\x7F]/.test(heard) ? heard : (res.english || heard);
+    const msgs = [...luziaMsgs.current, { role: 'user', content: text }].slice(-12);
+    api.chatWithAI(msgs, luziaCtx.current).catch(() => null).then((r) => {
+      if (statusRef.current !== 'thinking') return;
+      if (!r || !r.reply) { say('Sorry, I could not get that just now. Please ask again.'); return; }
+      luziaMsgs.current = [...msgs, { role: 'assistant', content: r.reply }].slice(-12);
+      luziaCtx.current = r.context || null;
+      const cards = Array.isArray(r.cards) ? r.cards : [];
+      let url = '';
+      if (cards.length === 1 && cards[0].url) url = cards[0].url;
+      else if (r.cards_more && r.cards_more.url) url = r.cards_more.url;
+      else if (cards.length && cards[0].url) url = cards[0].url;
+      if (!url) { const m = String(r.reply).match(/\]\((\/[^)\s]*)\)/); if (m) url = m[1]; }
+      const opened = url ? openPage(url) : false;
+      const plain = String(r.reply).replace(/\*\*|__|`/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+      const items = cards.slice(0, 6).map((c) => ({ title: c.title, price: c.price, price_prefix: c.price_prefix, unit: c.unit }));
+      api.liteapiVoiceSay({ kind: 'service', facts: { text: plain, items, opened }, reply_lang: replyLang() }).catch(() => null).then((sv) => {
+        if (statusRef.current !== 'thinking') return;
+        const first = plain.split('\n').map((x) => x.trim()).filter(Boolean)[0] || '';
+        say(sv && sv.success && sv.reply ? sv.reply : first.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '').trim());
+      });
+    });
+  };
+
+  /**
+   * Jenny, flights: a new search (route + date) runs on the flights results page, and the sort / filters she heard are
+   * set when the flights arrive; on the results page she sorts, filters or opens a flight's fares. The flights page
+   * then reads out the top flights (voiceSay 'flights').
+   */
+  const runFlight = (a, res) => {
+    serviceTopic.current = '';
+    const turn = { english: res.english };
+    const fl = voiceCtx().flights;
+    if (a.from && a.to) {
+      const date = a.date || (fl && fl.date) || '';
+      if (!date) { say(res.reply, 'flight'); return; }
+      const pt = (iata, city) => ({ iata, label: `${city || iata} (${iata})` });
+      const detail = {
+        from: pt(a.from, a.from_city), to: pt(a.to, a.to_city), date,
+        return_date: a.return_date && a.return_date >= date ? a.return_date : '',
+        adults: a.adults || 1, child_ages: Array.from({ length: Math.min(5, a.children || 0) }, () => 6), infant_ages: [],
+        cabin: 'ECONOMY', direct: /non[- ]?stop|direct/i.test(a.wish || ''),
+      };
+      window.__wowgoaFlightVoice = { sort: a.sort || '', wish: a.wish || '', turn };
+      window.__wowgoaFlightSearch = detail;
+      // the flights page is open: it runs this search now (and clears __wowgoaFlightSearch); else it runs it when it opens
+      if (fl) window.dispatchEvent(new CustomEvent('wowgoa:flight-search', { detail }));
+      // always show the results page on the left (slim header + results), like Search Flights in the search box
+      const onResults = /^\/flights/i.test(window.location.pathname) && new URLSearchParams(window.location.search).get('from');
+      if (!fl || !onResults) {
+        try {
+          window.history.pushState({ wgResults: true, wgFlightView: 'results' }, '', `/flights?${toQuery(detail)}`);
+          window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+        } catch (e) { /* ignore */ }
+      }
+      setTimeout(() => window.dispatchEvent(new CustomEvent('wowgoa:flight-search-sync', { detail })), fl ? 0 : 700);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      say(res.reply || 'Searching flights.', 'flight');
+      return;
+    }
+    sendVoiceCmd({ type: 'flight_apply', sort: a.sort || '', wish: a.wish || '', clear: Boolean(a.clear), view: a.view || 0, fare: a.fare || 0, ...turn });
+    if (res.reply) say(res.reply, 'flight');
+    // no reply: the flights page reads out the new list next
+  };
+
   const ask = (payload) => {
     stopTour();
     setStatus('thinking'); setErr('');
     const history = msgsRef.current.filter((m) => m.role !== 'note').slice(-6).map((m) => ({ role: m.role === 'ai' ? 'ai' : 'customer', text: m.text, act: m.act || '' }));
-    api.liteapiVoice({ ...payload, ctx: pageContext(), history, reply_lang: replyLang(),
-      ...(isJenny ? { match_spoken: 1, jenny_lines: optsRef.current.recordedLines ? optsRef.current.recordedLines() : [] } : {}) }).then((res) => {
+    api.liteapiVoice({ ...payload, ctx: pageContext(), history, reply_lang: isJenny ? siteReplyLang() : replyLang(),
+      ...(isJenny ? { match_spoken: 1, conv_lang: jennyMode.lang || '', service_topic: serviceTopic.current, jenny_lines: optsRef.current.recordedLines ? optsRef.current.recordedLines() : [] } : {}) }).catch(() => null).then((res) => {
       if (!res || !res.success) {
         const code = res && res.http_code;
         const msg = (res && res.error) || 'The assistant did not answer. Please try again.';
@@ -342,18 +464,44 @@ export function useVoiceAssistant(ready = true, opts = {}) {
         setErr(msg);
         // Busy / switched off on the server: stop, so it does not keep failing.
         if (liveRef.current && (code === 429 || code === 503 || /limit|not available|too many/i.test(msg))) micOff();
+        else if (isJenny) {
+          // Jenny says what went wrong (never silent); the mic stays on so the customer can ask again
+          const busy = /many questions|few seconds/i.test(msg);
+          say(jennyMode.lang === 'hi' && busy ? 'अभी बहुत सवाल आ रहे हैं। कुछ सेकंड बाद फिर से पूछिए।' : msg);
+          return;
+        }
         setStatus('idle');
         return;
       }
       // Jenny answers in the language the customer just spoke (also the tours that follow).
-      if (isJenny && res.lang) jennyMode.lang = String(res.lang).split('-')[0].toLowerCase();
+      if (isJenny && res.lang) {
+        // only English, Hindi or the website's language: a wrong guess must never stick for the next answers
+        const l = String(res.lang).split('-')[0].toLowerCase();
+        jennyMode.lang = (l === 'en' || l === 'hi' || l === (getSiteLanguage() || 'en')) ? l : (getSiteLanguage() || 'en');
+      }
       // What the customer said is shown in English only.
       add({ role: 'me', text: res.english || res.heard });
       const a = res.action || { type: 'none' };
       const turn = { english: res.english };
       if (optsRef.current.onTurn) optsRef.current.onTurn(a, res);
+      // Not about hotels (cars, bikes, packages, tours, taxi, visa, a trip plan...): Luzia's brain answers, Jenny says it
+      if (isJenny && a.type === 'service') { askLuzia(res, a.topic); return; }
+      if (isJenny && a.type === 'flight') { runFlight(a, res); return; }
+      if (a.type !== 'none') serviceTopic.current = '';
       if (a.type === 'scroll') { scrollPage(a.dir); setStatus('idle'); return; } // move the page, no talking
-      if (a.type === 'open') waitHotel.current = turn;
+      // "Show the rooms of this hotel" while the list is still showing: open the hotel first, then go to its rooms
+      if (a.type === 'rooms' && !voiceCtx().hotel && (a.n || a.name)) a.type = 'open';
+      if (a.type === 'open') {
+        const w = { ...turn, rooms: Boolean(a.rooms_after) || /\brooms?\b|कमर|kamr/i.test(`${res.english || ''} ${res.heard || ''}`) };
+        waitHotel.current = w;
+        // the hotel page or its room prices never came (network): stop waiting after 20 s, say what is known
+        setTimeout(() => {
+          if (waitHotel.current !== w) return;
+          waitHotel.current = null;
+          const h = voiceCtx().hotel;
+          if (h) summarise('hotel', h, w);
+        }, 20000);
+      }
       // Jenny: a plain answer that has a recorded line shows that line's own words (nothing guessed on screen)
       const spoken = isJenny && optsRef.current.lineFor ? optsRef.current.lineFor(a, res) : '';
       say(a.type === 'none' && spoken ? spoken : res.reply, a.type, spoken);
@@ -383,7 +531,7 @@ export function useVoiceAssistant(ready = true, opts = {}) {
   };
 
   /** One listen on the open microphone: ends by itself after a short quiet and sends the question. */
-  const listen = () => {
+  const listen = (barge = false) => {
     const st = stream.current;
     if (!st || !st.active) { micOff(); return; }
     if (Date.now() - lastVoice.current > IDLE_OFF_MS) { micOff('The mic turned off because nobody spoke for 5 minutes. Tap the mic to talk again.'); return; }
@@ -395,7 +543,8 @@ export function useVoiceAssistant(ready = true, opts = {}) {
     }
     const chunks = [];
     mr.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-    const r = { mr, ac: null, timer: null, spoke: false, discard: false };
+    const r = { mr, ac: null, timer: null, spoke: barge, discard: false };
+    if (barge) lastVoice.current = Date.now();
     mr.onstop = () => {
       const type = mr.mimeType || mime || 'audio/webm';
       if (rec.current === r) rec.current = null;
@@ -479,6 +628,68 @@ export function useVoiceAssistant(ready = true, opts = {}) {
     summarise('intro', { page });
   };
 
+  // Safety: never stuck on "Thinking…" (a slow network, a server error): after 25 s it gives up and listens again
+  useEffect(() => {
+    if (status !== 'thinking') return undefined;
+    const t = setTimeout(() => {
+      if (statusRef.current !== 'thinking') return;
+      setErr('Sorry, that took too long. Please ask again.');
+      setStatus('idle');
+    }, 25000);
+    return () => clearTimeout(t);
+  }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Jenny's call: stop talking now and listen to the customer (they talked over her, or tapped "Let me speak"). */
+  const interrupt = (barge = false) => {
+    if (!liveRef.current || muteRef.current || statusRef.current !== 'speaking') return;
+    stopSpeaking();
+    clearTimeout(nextT.current);
+    statusRef.current = 'idle';
+    setStatusState('idle');
+    listen(barge);
+  };
+  const interruptRef = useRef(interrupt);
+  interruptRef.current = interrupt;
+
+  // While Jenny talks, keep an ear open: if the customer speaks over her, she stops and listens.
+  useEffect(() => {
+    if (!isJenny || status !== 'speaking' || !live || muted) return undefined;
+    const st = stream.current;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!st || !st.active || !AC) return undefined;
+    let ac;
+    let stopped = false;
+    try {
+      ac = new AC();
+      const an = ac.createAnalyser();
+      an.fftSize = 1024;
+      ac.createMediaStreamSource(st).connect(an);
+      const buf = new Uint8Array(an.fftSize);
+      const t0 = Date.now();
+      let last = t0;
+      let loudMs = 0;
+      let echo = 0; // how loud her own voice comes back through the mic (grows slowly)
+      const loop = () => {
+        if (stopped) return;
+        an.getByteTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i += 1) { const x = (buf[i] - 128) / 128; sum += x * x; }
+        const rms = Math.sqrt(sum / buf.length);
+        const now = Date.now();
+        const step = Math.min(100, now - last);
+        last = now;
+        if (now - t0 < BARGE_WAIT_MS) { echo = Math.max(echo, rms); requestAnimationFrame(loop); return; }
+        const need = Math.max(BARGE_RMS, echo * 2.2);
+        if (rms > need) loudMs += step;
+        else { loudMs = Math.max(0, loudMs - step * 2); echo = echo * 0.98 + rms * 0.02; }
+        if (loudMs >= BARGE_MS) { stopped = true; interruptRef.current(true); return; }
+        requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+    } catch (e) { /* no meter: the "Let me speak" button still works */ }
+    return () => { stopped = true; if (ac) ac.close().catch(() => {}); };
+  }, [isJenny, status, live, muted]); // eslint-disable-line react-hooks/exhaustive-deps
+
   /** Call screen: Mute stops listening (the call stays on); Unmute listens again. */
   const toggleMute = () => {
     if (!liveRef.current) return;
@@ -515,7 +726,7 @@ export function useVoiceAssistant(ready = true, opts = {}) {
   const lastAi = [...msgs].reverse().find((m) => m.role !== 'me') || null;
   const lastMe = [...msgs].reverse().find((m) => m.role === 'me') || null;
   return {
-    status, live, muted, callStart, level, err, speakOn, toggleSpeak, toggleMute, end, mic, reset,
+    status, live, muted, callStart, level, err, speakOn, toggleSpeak, toggleMute, end, mic, reset, interrupt: () => interrupt(false),
     used: msgs.length > 0, lastAi, lastMe, available: canRecord(), msgs,
   };
 }

@@ -8,7 +8,8 @@ import FareSelectPanel from './flight/FareSelectPanel';
 import FlightCheckout from './flight/FlightCheckout';
 import FlightConfirmation from './flight/FlightConfirmation';
 import FlightSearchLoader from './flight/FlightSearchLoader';
-import SmartFilters from './flight/SmartFilters';
+import SmartFilters, { readWish } from './flight/SmartFilters';
+import { setVoiceCtx, useVoiceCmd, voiceNote, voiceSay } from './hotel/voiceBus';
 import RangeSlider from './flight/RangeSlider';
 import { CABINS, NEARBY, cityOf, fromQuery, saveRecentFlight, searchKey, toQuery, todayIso } from './flight/flightQuery';
 import GoaHotelBox from './flight/GoaHotelBox';
@@ -250,7 +251,7 @@ function shareFlight(j, q) {
   window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
 }
 
-function FlightCard({ j, q, onView, onDetails, i = 0, best = false }) {
+function FlightCard({ j, q, onView, onDetails, i = 0, best = false, vn = 0 }) {
   const cardEl = useRef(null);
   const o = j.offers[0];
   const pax = q.adults + q.children + q.infants;
@@ -258,7 +259,7 @@ function FlightCard({ j, q, onView, onDetails, i = 0, best = false }) {
   const notes = layoverNotes(j);
   const seatsLeft = j.offers.reduce((m, x) => (x.seats_left > 0 ? Math.min(m, x.seats_left) : m), Infinity);
   return (
-    <div ref={cardEl} className={`wgf-card${best ? ' best' : ''}`} style={{ '--i': Math.min(i, 12) }}>
+    <div ref={cardEl} className={`wgf-card${best ? ' best' : ''}`} style={{ '--i': Math.min(i, 12) }} data-wgf-n={vn || undefined}>
       {best && <div className="wgf-best"><Trophy size={13} /> Best value <span>good mix of price, time and stops</span></div>}
       <div className="wgf-card-main">
         <div className="wgf-legs">
@@ -414,7 +415,7 @@ export default function LiteApiFlightsSection() {
       window.__wowgoaFlightCurrent = d;
       window.dispatchEvent(new CustomEvent('wowgoa:flight-current', { detail: d }));
       saveRecentFlight(d); // "Recent searches" on the homepage
-      setView('results'); setOpen(null); setVer(null); setBooked(null);
+      setView('results'); setOpen(null); setDetailsFor(null); setVer(null); setBooked(null);
       // Shareable results link: /flights?from=GOI&to=BOM&date=…
       setTimeout(() => {
         try {
@@ -568,6 +569,97 @@ export default function LiteApiFlightsSection() {
     return best ? best.key : '';
   }, [all]);
   const bestFor = (k) => (filtered.length ? [...filtered].sort(SORTS[k][1])[0] : null);
+
+  // ---------- Jenny (voice) ----------
+  // One flight in a few words for the voice assistant.
+  const voiceFlight = (j, i) => {
+    const l = j.legs[0];
+    const d = state.data || {};
+    const pax = (d.adults || 1) + (d.children || 0) + (d.infants || 0);
+    return {
+      n: i + 1, airline: Object.values(j.airlines || {}).join(' + ') || l.airline || '', departs: hhmm(l.depart), arrives: hhmm(l.arrive),
+      flight_time: dur(l.minutes), stops: l.stops === 0 ? 'non stop' : `${l.stops} stop${l.stops > 1 ? 's' : ''}`,
+      price: Math.round(j.price), price_for: pax > 1 ? `total for ${pax} travellers` : 'per adult',
+      check_in_kg: j.offers[0].checked_kg || 0, refundable: j.offers.some((o) => o.refundable),
+      ...(j.legs[1] ? { return_departs: hhmm(j.legs[1].depart) } : {}),
+    };
+  };
+  // What the flights page shows now: sent with every question Jenny hears.
+  useEffect(() => {
+    const d = state.data;
+    setVoiceCtx('flights', {
+      searched: Boolean(d), searching: Boolean(state.loading),
+      route: d ? `${labels.from || d.from} to ${labels.to || d.to}` : '', from: d ? d.from || '' : '', to: d ? d.to || '' : '',
+      date: d ? d.date || '' : '', count: list.length, all: all.length, sort: SORTS[sort][0], filters_on: nApplied,
+      top: list.slice(0, 5).map(voiceFlight),
+      view, booking_open: canBook, details_open: Boolean(detailsFor), fares_open: Boolean(open),
+      fares: open ? (open.offers || []).slice(0, 6).map((o, i) => ({
+        n: i + 1, name: o.fare_family || 'Standard fare', price: Math.round(o.price), cabin_kg: o.cabin_kg || 0, check_in_kg: o.checked_kg || 0,
+        refundable: Boolean(o.refundable), free: (o.amenities || []).filter((x) => x.status === 'free').map((x) => x.name).join(', '),
+      })) : [],
+    });
+  }, [state, list, sort, open, detailsFor, view, canBook]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => setVoiceCtx('flights', null), []);
+
+  // Set the sort / filters Jenny heard, then (next render, with the new list) ask her to read out the top flights.
+  const [voiceReq, setVoiceReq] = useState(null);
+  const applyVoice = (v) => {
+    const applied = [];
+    const r = v.wish ? readWish(v.wish, { airlines: (state.data && state.data.airlines) || {}, goaPorts: Object.keys(stats.goa) }) : null;
+    if (v.clear || r) setF((x) => ({ ...(v.clear ? EMPTY_FILTERS : x), ...(r ? r.patch : {}) }));
+    if (v.clear) applied.push('all filters removed');
+    if (r) applied.push(...r.labels);
+    const s = SORTS[v.sort] ? v.sort : (r && r.sort) || '';
+    if (s) { setSort(s); if (!(r && r.sort === s)) applied.push(/first$/i.test(SORTS[s][0]) ? SORTS[s][0] : `${SORTS[s][0]} first`); }
+    setShown(PAGE);
+    setVoiceReq({ turn: v.turn || null, applied, missed: v.wish && !r ? v.wish : '' });
+  };
+  useEffect(() => {
+    if (!voiceReq) return;
+    setVoiceReq(null);
+    const d = state.data || {};
+    voiceSay('flights', {
+      route: `${labels.from || d.from} to ${labels.to || d.to}`, date: d.date ? dayLabel(d.date) : '', date_iso: d.date || '', found: list.length, all: all.length,
+      applied: voiceReq.applied.join(', '), ...(voiceReq.missed ? { not_understood: voiceReq.missed } : {}),
+      top: list.slice(0, 3).map(voiceFlight),
+    }, voiceReq.turn);
+  }, [voiceReq]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A search Jenny started: when its flights arrive, set what she heard (fastest, non stop...) and read them out.
+  useEffect(() => {
+    const v = window.__wowgoaFlightVoice;
+    if (!v || state.loading || (!state.data && !state.error)) return;
+    window.__wowgoaFlightVoice = null;
+    if (state.error) { voiceNote(state.error); return; }
+    applyVoice(v);
+  }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
+  useVoiceCmd((a) => {
+    if (a.type === 'back') {
+      // "back" / "close": close the fares window or the flight details; from the checkout, back to the flights
+      if (open) setOpen(null);
+      else if (detailsFor) closeDetails();
+      else if (view !== 'results') {
+        if (window.history.state && window.history.state.wgFlightView === 'checkout') window.history.back();
+        else setView('results');
+      }
+      return;
+    }
+    if (a.type === 'flight_apply') {
+      if (a.fare > 0) return; // a fare of the open fares window: the window itself books it
+      if (a.view > 0) {
+        const j = list[a.view - 1];
+        if (j) setOpen(j); else voiceNote(`There are only ${list.length} flights in this list.`);
+        return;
+      }
+      if (state.data) applyVoice({ sort: a.sort, wish: a.wish, clear: a.clear, turn: { english: a.english || '' } });
+    } else if (a.type === 'focus' && a.n > 0) {
+      // the flight Jenny is talking about: scroll to it and light it up
+      const el = document.querySelector(`.wgf-card[data-wgf-n="${a.n}"]`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.classList.add('wgf-voice-on');
+      setTimeout(() => el.classList.remove('wgf-voice-on'), 3500);
+    }
+  });
 
 
   // Route animation + skeletons while a search runs. Also shown while the "is flight search on?"
@@ -885,7 +977,7 @@ export default function LiteApiFlightsSection() {
                 </div>
               )}
               {all.length > 0 && list.length === 0 && <div className="wgf-empty"><b>No flights match these filters.</b><div className="small text-muted">Try removing a filter or choose another date.</div></div>}
-              {list.slice(0, shown).map((j, i) => <FlightCard key={j.key} j={j} q={q} onView={setOpen} onDetails={setDetailsFor} i={i % PAGE} best={j.key === bestKey} />)}
+              {list.slice(0, shown).map((j, i) => <FlightCard key={j.key} j={j} q={q} onView={setOpen} onDetails={setDetailsFor} i={i % PAGE} best={j.key === bestKey} vn={i + 1} />)}
               {list.length > shown && (
                 <div className="text-center"><button type="button" className="wg-btn wg-btn-line" onClick={() => setShown((n) => n + PAGE)}>Show more flights ({list.length - shown} more)</button></div>
               )}

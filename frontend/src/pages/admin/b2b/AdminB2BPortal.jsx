@@ -278,8 +278,8 @@ export default function AdminB2BPortal({ activeSubTab = 'b2b_dashboard', onNavig
       {/* Subnav Pills for B2B First-Class Section */}
       <div className="card border-0 shadow-sm rounded-4 p-3 mb-4" style={{ background: '#10243A', border: '1px solid rgba(255,255,255,0.08)' }}>
         <div className="d-flex align-items-center justify-content-between flex-wrap gap-3">
-          <div className="d-flex align-items-center gap-2.5">
-            <div className="p-2 rounded-3 bg-warning text-dark fw-bold">
+          <div className="d-flex align-items-center gap-3">
+            <div className="p-2 rounded-3 bg-warning text-dark fw-bold flex-shrink-0">
               <Building2 size={20} />
             </div>
             <div>
