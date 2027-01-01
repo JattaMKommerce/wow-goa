@@ -29,7 +29,9 @@ const GREET = {
   en: "Hello, and welcome to WOW GOA! I'm Jenny, your holiday guide. How can I help you today?",
   hi: 'नमस्ते, WOW GOA में आपका स्वागत है! मैं जेनी हूँ, आपकी हॉलिडे गाइड। बताइए, मैं आपकी क्या मदद करूँ?',
 };
-const FEMALE = /(female|heera|neerja|swara|kalpana|veena|aditi|priya|sonia|libby|jenny|samantha|victoria|karen|serena|zira|fiona|ava|aria|natasha|hindi|हिन्दी)/i;
+// Jenny is a woman: only women's voices. Google's voices are women's unless the name says "Male".
+const FEMALE = /(female|heera|neerja|swara|kalpana|veena|lekha|aditi|priya|sonia|libby|maisie|jenny|samantha|victoria|karen|serena|zira|hazel|susan|fiona|moira|tessa|ava|aria|michelle|emma|natasha|clara|sara|google)/i;
+const MALE = /(\bmale\b|david|mark|george|ravi|hemant|madhur|prabhat|guy|ryan|christopher|eric|roger|steffan|thomas|william|brian|daniel|alex|fred|rishi|aaron|arthur|oliver|james|andrew|liam)/i;
 const ymd = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 const inDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return ymd(d); };
 
@@ -42,13 +44,25 @@ function pickVoice(lang) {
   const all = (ss && ss.getVoices()) || [];
   const base = (lang || 'en').toLowerCase().split('-')[0];
   const fb = { kok: 'hi', mr: 'hi', ne: 'hi', sa: 'hi', mai: 'hi', bho: 'hi' }[base];
-  const score = (v) => (FEMALE.test(v.name) ? 4 : 0) + (/natural|online|neural/i.test(v.name) ? 3 : 0)
+  const score = (v) => (/natural|online|neural/i.test(v.name) ? 3 : 0)
     + (/google/i.test(v.name) ? 2 : 0) + (/-in$/i.test(String(v.lang).replace('_', '-')) ? 1 : 0);
   for (const b of [base, fb].filter(Boolean)) {
-    const of = all.filter((v) => String(v.lang || '').toLowerCase().replace('_', '-').split('-')[0] === b);
+    // never a man's voice: only voices known to be women's
+    const of = all.filter((v) => String(v.lang || '').toLowerCase().replace('_', '-').split('-')[0] === b
+      && !MALE.test(v.name) && FEMALE.test(v.name));
     if (of.length) return of.sort((x, y) => score(y) - score(x))[0];
   }
   return null;
+}
+
+/** The browser loads its voices a moment after the page opens: wait for them (at most 1.5 s). */
+function voicesReady() {
+  const ss = window.speechSynthesis;
+  if (!ss || (ss.getVoices() || []).length) return Promise.resolve();
+  return new Promise((ok) => {
+    const t = setTimeout(ok, 1500);
+    ss.addEventListener('voiceschanged', () => { clearTimeout(t); ok(); }, { once: true });
+  });
 }
 
 /** WAV (any rate) -> raw PCM16, 16 kHz, mono, as Simli needs it. */
@@ -85,7 +99,11 @@ export default function JennyCall() {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState('full'); // full | side
   const [talkingNow, setTalkingNow] = useState(false);
+  const [faceShown, setFaceShown] = useState(false); // a talking clip is really playing
+  const [faceReady, setFaceReady] = useState(false); // her face video has started
   const [clipsReady, setClipsReady] = useState(false);
+  const talkingRef = useRef(false);
+  const warmed = useRef(false);
   const pool = useRef([]);          // Jenny's face clips, played WITHOUT sound while she talks
   const talkVid = useRef(null);
   const idleVid = useRef(null);
@@ -101,31 +119,59 @@ export default function JennyCall() {
 
   // ---------- Jenny's face clips (only the moving face is used, never their sound) ----------
   const loadClips = () => {
-    if (clipsReady) return;
+    if (clipsReady) { armClip(); return; }
     if (!audio.current) audio.current = new Audio();
     Promise.all(['en', 'hi'].map((lg) => api.jennyManifest(lg).catch(() => null))).then((all) => {
       const urls = [];
       all.forEach((r) => { if (r && r.success) (r.lines || []).forEach((l) => { const u = api.jennyClipUrl(l.clip); if (u) urls.push(u); }); });
       pool.current = urls;
       setClipsReady(true);
+      armClip();
     });
   };
 
   // ---------- how Jenny speaks ----------
-  const faceOn = () => {
+  // The talking face is shown only once a clip is really playing; until then (or with no clips) her normal
+  // face stays on screen, so the screen is never empty. The next clip is loaded in advance while she listens.
+  const armClip = () => {
     const v = talkVid.current;
-    if (!v || !pool.current.length) { setTalkingNow(true); return; }
-    if (!v.paused && v.src) { setTalkingNow(true); return; }
+    if (!v || !pool.current.length || talkingRef.current) return;
     v.muted = true;
     v.loop = true;
+    v.preload = 'auto';
     v.src = pool.current[Math.floor(Math.random() * pool.current.length)];
-    v.currentTime = 0.4;
-    v.play().then(() => setTalkingNow(true)).catch(() => setTalkingNow(true));
+    try { v.currentTime = 0.4; } catch (e) { /* ignore */ }
+  };
+  const onClipPlaying = () => { if (talkingRef.current) setFaceShown(true); else { try { talkVid.current.pause(); } catch (e) { /* ignore */ } } };
+  const onClipError = () => {
+    const v = talkVid.current;
+    if (!v || !v.getAttribute('src')) return;
+    const bad = v.src;
+    pool.current = pool.current.filter((u) => { try { return new URL(u, window.location.href).href !== bad; } catch (e) { return true; } });
+    setFaceShown(false);
+    v.removeAttribute('src');
+    if (!pool.current.length) return;
+    const was = talkingRef.current;
+    talkingRef.current = false;
+    armClip();
+    talkingRef.current = was;
+    if (was) v.play().catch(() => {});
+  };
+  const faceOn = () => {
+    talkingRef.current = true;
+    setTalkingNow(true);
+    const v = talkVid.current;
+    if (!v || !pool.current.length) return;
+    if (!v.getAttribute('src')) { talkingRef.current = false; armClip(); talkingRef.current = true; }
+    if (v.paused) v.play().catch(() => {});
   };
   const faceOff = () => {
+    talkingRef.current = false;
     setTalkingNow(false);
+    setFaceShown(false);
     const v = talkVid.current;
     if (v) { try { v.pause(); } catch (e) { /* ignore */ } }
+    setTimeout(armClip, 300); // a fresh clip for next time, after the face has faded back
   };
   const stopTalking = () => {
     token.current += 1;
@@ -138,16 +184,21 @@ export default function JennyCall() {
   };
 
   /** Browser voice (Hindi, other languages, or English when the server voice is not available). */
-  const browserSay = (text, lang, my, done) => {
+  const browserSay = (text, lang, my, done, waited = false) => {
     const ss = window.speechSynthesis;
+    if (ss && !waited && !(ss.getVoices() || []).length) {
+      voicesReady().then(() => { if (token.current === my) browserSay(text, lang, my, done, true); });
+      return;
+    }
     const voice = pickVoice(lang);
-    if (!ss || (!voice && (ss.getVoices() || []).length)) {
+    if (!ss || !voice) {
+      // no woman's voice for this language in this browser: words on screen only (never a man's voice)
       faceOff();
-      setTimeout(done, Math.min(8000, 1500 + String(text).length * 55)); // no voice for this language: words on screen only
+      setTimeout(done, Math.min(8000, 1500 + String(text).length * 55));
       return;
     }
     const u = new SpeechSynthesisUtterance(text);
-    if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = lang === 'en' ? 'en-IN' : lang;
+    u.voice = voice; u.lang = voice.lang;
     u.rate = 1;
     u.pitch = 1.08;
     u.onstart = () => { if (token.current === my) faceOn(); };
@@ -290,6 +341,13 @@ export default function JennyCall() {
     };
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // the call screen is up: load a talking clip in advance (the clips list may already be known)
+  useEffect(() => {
+    if (!open) return undefined;
+    const t = setTimeout(armClip, 0);
+    return () => clearTimeout(t);
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // split screen: website left, Jenny right
   useEffect(() => {
     const root = document.documentElement;
@@ -305,8 +363,17 @@ export default function JennyCall() {
     else if (wasLive.current && open) { wasLive.current = false; }
   }, [v.live, open]);
 
+  // her face video starts downloading as soon as the visitor points at the button, so it shows at once
+  const warm = () => {
+    if (warmed.current) return;
+    warmed.current = true;
+    try { fetch(IDLE).catch(() => {}); } catch (e) { /* ignore */ }
+  };
   const start = () => {
+    warm();
     loadClips();
+    setFaceReady(false);
+    setTimeout(() => setFaceReady(true), 4000); // never stuck on "Connecting…"
     setMode('full');
     setOpen(true);
     // first the live face (if set up), then the mic and the greeting
@@ -333,7 +400,8 @@ export default function JennyCall() {
 
   if (!open) {
     return createPortal(
-      <button type="button" className="wgj-launch" onClick={start} aria-label="Video call Jenny, your WOW GOA guide">
+      <button type="button" className="wgj-launch" onClick={start} onPointerEnter={warm} onTouchStart={warm} onFocus={warm}
+        aria-label="Video call Jenny, your WOW GOA guide">
         <img src={POSTER} alt="" />
         <span><b>Video call Jenny</b><em>Your Goa travel guide</em></span>
         <Video size={18} />
@@ -342,18 +410,22 @@ export default function JennyCall() {
     );
   }
 
-  const st = v.muted ? 'Muted' : { listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…' }[v.status] || 'Connected';
+  const connecting = !faceReady || simliWait;
+  const st = connecting ? 'Connecting…' : v.muted ? 'Muted'
+    : { listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…' }[v.status] || 'Connected';
+  const letMeSpeak = v.live && !v.muted && v.status === 'speaking';
   const caption = v.err || (v.lastAi && v.lastAi.text) || 'Say hello to Jenny, in any language.';
   const heard = v.lastMe && v.lastMe.text;
 
   return createPortal(
-    <div className={`wgj wgj-${mode}${talkingNow ? ' talking' : ''} st-${v.muted ? 'muted' : v.status}`} role="dialog" aria-label="Video call with Jenny">
+    <div className={`wgj wgj-${mode}${talkingNow ? ' talking' : ''} st-${connecting ? 'connecting' : v.muted ? 'muted' : v.status}`} role="dialog" aria-label="Video call with Jenny">
       <div className="wgj-stage">
-        <video ref={idleVid} className="wgj-v idle" src={IDLE} poster={POSTER} autoPlay muted loop playsInline />
-        <video ref={talkVid} className="wgj-v talk" playsInline />
+        <video ref={idleVid} className="wgj-v idle" src={IDLE} poster={POSTER} preload="auto" autoPlay muted loop playsInline
+          onPlaying={() => setFaceReady(true)} onError={() => setFaceReady(true)} />
+        <video ref={talkVid} className={`wgj-v talk${faceShown ? ' on' : ''}`} muted playsInline
+          onPlaying={onClipPlaying} onError={onClipError} />
         <video ref={simliVid} className={`wgj-v live${simliOn ? ' on' : ''}`} autoPlay playsInline />
         <audio ref={simliAud} autoPlay />
-        {simliWait && <div className="wgj-wait">Connecting the live face…</div>}
         <div className="wgj-top">
           <span className="wgj-live"><i /> Jenny · {st}</span>
           <button type="button" className="wgj-ic" onClick={() => setMode(mode === 'full' ? 'side' : 'full')}
@@ -367,18 +439,24 @@ export default function JennyCall() {
         </div>
       </div>
       <div className="wgj-bar">
-        <div className="wgj-lv" style={{ '--lv': v.status === 'listening' ? v.level : 0 }}><Mic size={14} /></div>
-        <button type="button" className={`wgj-b${v.speakOn ? '' : ' off'}`} onClick={v.toggleSpeak} aria-pressed={!v.speakOn}
-          title={v.speakOn ? 'Mute Jenny' : 'Hear Jenny'}>{v.speakOn ? <Volume2 size={18} /> : <VolumeX size={18} />}</button>
-        <button type="button" className={`wgj-b${v.muted ? ' off' : ''}`} onClick={v.live ? v.toggleMute : v.mic} aria-pressed={v.muted}
-          title={v.live ? (v.muted ? 'Unmute your mic' : 'Mute your mic') : 'Turn your mic on'}>{v.live && !v.muted ? <Mic size={18} /> : <MicOff size={18} />}</button>
-        {v.live && !v.muted && v.status === 'speaking' && (
-          <button type="button" className="wgj-b talk" onClick={v.interrupt} title="Stop Jenny and ask your question" aria-label="Stop Jenny and let me speak">
-            <Hand size={16} /><span>Let me speak</span>
-          </button>
-        )}
-        <button type="button" className="wgj-b end" onClick={end} title="End the call" aria-label="End the video call"><PhoneOff size={18} /></button>
-        {mode === 'full' && <button type="button" className="wgj-site" onClick={() => setMode('side')}>Show website</button>}
+        <div className="wgj-bar-l">
+          <div className="wgj-lv" style={{ '--lv': v.status === 'listening' ? v.level : 0 }} title="Your voice level"><Mic size={14} /></div>
+        </div>
+        <div className="wgj-bar-c">
+          <button type="button" className={`wgj-b${v.speakOn ? '' : ' off'}`} onClick={v.toggleSpeak} aria-pressed={!v.speakOn}
+            title={v.speakOn ? 'Mute Jenny' : 'Hear Jenny'}>{v.speakOn ? <Volume2 size={18} /> : <VolumeX size={18} />}</button>
+          <button type="button" className={`wgj-b${v.muted ? ' off' : ''}`} onClick={v.live ? v.toggleMute : v.mic} aria-pressed={v.muted}
+            title={v.live ? (v.muted ? 'Unmute your mic' : 'Mute your mic') : 'Turn your mic on'}>{v.live && !v.muted ? <Mic size={18} /> : <MicOff size={18} />}</button>
+          <button type="button" className="wgj-b end" onClick={end} title="End the call" aria-label="End the video call"><PhoneOff size={18} /></button>
+        </div>
+        <div className="wgj-bar-r">
+          {letMeSpeak && (
+            <button type="button" className="wgj-b talk" onClick={v.interrupt} title="Stop Jenny and ask your question" aria-label="Stop Jenny and let me speak">
+              <Hand size={16} /><span>Let me speak</span>
+            </button>
+          )}
+          {mode === 'full' && <button type="button" className="wgj-site" onClick={() => setMode('side')}>Show website</button>}
+        </div>
       </div>
     </div>,
     document.body,

@@ -308,7 +308,7 @@ a.wgxd-viator, a.wgxd-viator:hover { color: var(--wgx-navy); }
 .wgx-start span { font-size: 14px; color: #64748B; }
 
 /* ── Results page like the hotel list: filters on the left, one wide card per tour ── */
-.wgx-res { max-width: 1320px; margin: 0 auto 36px; }
+.wgx-res { max-width: calc(var(--wg-page-w, 1368px) - 48px); margin: 0 auto 36px; }
 .wgx-top { margin: 4px 0 14px; }
 .wgx-top h2 { font-size: 26px; font-weight: 800; margin: 0; letter-spacing: -.01em; }
 .wgx-top p { margin: 2px 0 0; color: var(--wgx-muted); font-size: 14px; }

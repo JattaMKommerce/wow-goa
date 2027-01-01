@@ -631,7 +631,7 @@ export default function HotelDetailsPage({
           backgroundColor: 'rgba(255, 255, 255, 0.96)' 
         }}
       >
-        <div className="container" style={{ maxWidth: '1200px' }}>
+        <div className="container" style={{ maxWidth: 'var(--wg-page-w, 1200px)' }}>
           <div 
             className="d-flex align-items-center gap-1 gap-md-2 py-2 overflow-auto text-nowrap"
             style={{ 
@@ -662,7 +662,7 @@ export default function HotelDetailsPage({
         </div>
       </div>
 
-      <div className="container py-4" style={{ maxWidth: '1200px' }}>
+      <div className="container py-4" style={{ maxWidth: 'var(--wg-page-w, 1200px)' }}>
 
         {/* ═══════════════════════════════════════════════════════════════
             SECTION 1: OVERVIEW (#overview)
@@ -1878,7 +1878,7 @@ export default function HotelDetailsPage({
           className="fixed-bottom bg-white border-top shadow-lg py-3 px-4 animate-fade-in-up"
           style={{ zIndex: 1025, boxShadow: '0 -4px 25px rgba(0,0,0,0.1)' }}
         >
-          <div className="container d-flex flex-column flex-md-row justify-content-between align-items-center gap-3" style={{ maxWidth: '1200px' }}>
+          <div className="container d-flex flex-column flex-md-row justify-content-between align-items-center gap-3" style={{ maxWidth: 'var(--wg-page-w, 1200px)' }}>
             <div className="d-flex align-items-center gap-3 flex-wrap">
               <div className="badge bg-warning text-dark px-3 py-2 rounded-pill fw-black fs-6 font-heading">
                 {totalSelectedRoomsCount} {totalSelectedRoomsCount === 1 ? 'Room' : 'Rooms'} Selected

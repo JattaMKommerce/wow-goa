@@ -7,7 +7,7 @@
 }
 .wgct::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: linear-gradient(90deg, #F5B82E, #F97316); }
 @keyframes wgctIn { from { transform: translateY(100%); } to { transform: none; } }
-.wgct-in { max-width: 1320px; margin: 0 auto; padding: 14px 24px 12px; display: flex; align-items: center; gap: 14px; }
+.wgct-in { max-width: var(--wg-page-w, 1320px); margin: 0 auto; padding: 14px 24px 12px; display: flex; align-items: center; gap: 14px; }
 .wgct-t { display: inline-flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 800; white-space: nowrap; }
 .wgct-t svg { color: #F97316; }
 .wgct-items { flex: 1; min-width: 0; display: flex; gap: 10px; overflow-x: auto; scrollbar-width: none; padding: 2px; }

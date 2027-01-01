@@ -227,6 +227,11 @@ class HotelVoiceAI
             . ($recorded ? "\n\nRECORDED LINES (id: text). Also return \"line\": the id of the ONE recorded line that says what your reply means "
                 . "(same meaning, not just the same topic), else \"\":\n" . implode("\n", array_map(fn($k, $v) => "$k: $v", array_keys($recorded), $recorded)) : '');
         $page0 = (string)($ctx['page'] ?? 'list');
+        // Jenny on the flight booking page: she takes the traveller details step by step (question -> normal answer below)
+        if ($matchSpoken && $page0 === 'flight_checkout' && is_array($ctx['flight_checkout'] ?? null)) {
+            $fcOut = self::flightCheckout($heard, $ctx['flight_checkout'], $lang, (string)($p['conv_lang'] ?? ''));
+            if ($fcOut !== null) return ['success' => true, 'heard' => $heard, 'focus' => null, 'line' => ''] + $fcOut;
+        }
         // Simple commands on the flights page (sort, filters, open fares, close) need no AI call
         $out = null;
         if ($matchSpoken) {
@@ -280,6 +285,14 @@ class HotelVoiceAI
         $listN = (int)($ctx['list_count'] ?? 0);
         $say = function ($en) use ($replyLang) { return self::tr($en, $replyLang); };
         $t = $action['type'];
+        if ($page === 'flight_checkout' && !in_array($t, ['none', 'back'], true)) {
+            // the flight booking form: a question is answered; nothing else moves the page (no new search from here)
+            $action = ['type' => 'none'];
+            if ($reply === '' || in_array($t, ['flight', 'search', 'service'], true)) {
+                $reply = $say('You are on the flight booking page. Tell me the traveller details, or say go back to choose another flight.');
+            }
+            $t = 'none';
+        }
         if ($t === 'rooms' && $page !== 'hotel' && empty($ctx['hotel']) && (($action['n'] ?? 0) > 0 || ($action['name'] ?? '') !== '')) {
             // "show the rooms of the second hotel" on the list: open that hotel, then the rooms tour follows
             $action = ['type' => 'open', 'n' => (int)$action['n'], 'name' => (string)$action['name'], 'rooms_after' => true];
@@ -635,7 +648,9 @@ Actions (pick exactly one):
 [[/FP]]    Any request to search / find / show / book flights uses this action (never "service"), even without a route: then leave from / to "".
     Reply: new search -> "Searching flights from Goa to Mumbai on 8 January."; sort / wish / clear -> "" (the new list is read out after).
 - {"type":"none"}  just answer (questions about the open hotel, the hotel booking, the flights shown) or ask what they want.
-
+[[FC]]- On the flight booking page (CONTEXT.page = "flight_checkout"; CONTEXT.flight_checkout = the chosen flight, its fare and the booking form):
+  answer questions about that flight and fare from it (baggage, refund, times, price, what is still needed) with {"type":"none"}. Never search there.
+[[/FC]]
 Rules:
 - Hotel names, prices, rooms, facilities, rules: use ONLY CONTEXT and HOTEL FACTS. Never invent or guess. If a fact is not there,
   say you do not have that detail and offer to show that part of the hotel page (use focus section).
@@ -658,6 +673,7 @@ TXT;
         };
         $part('BK', $page === '' || in_array($page, ['hotel', 'booking'], true));
         $part('FP', $page === '' || $page === 'flights');
+        $part('FC', $page === 'flight_checkout');
         if ($replyLang === '') return $t;
         // The customer picked another language for the website: reply in it ("english" stays English for the search).
         return str_replace(
@@ -949,6 +965,400 @@ TXT;
         $room = max(0, min(30, (int)($f['room'] ?? 0)));
         $sec = in_array($f['section'] ?? '', ['about', 'amenities', 'food', 'rooms', 'location', 'rules', 'reviews', 'photos'], true) ? $f['section'] : '';
         return ($n || $room || $sec !== '') ? ['n' => $n, 'room' => $room, 'section' => $sec] : null;
+    }
+
+    // ---------- Jenny on the flight booking page: she asks for each traveller's details and fills the form ----------
+    const FC_NATIONS = ['indian' => 'IN', 'british' => 'GB', 'english' => 'GB', 'uk' => 'GB', 'american' => 'US', 'usa' => 'US', 'russian' => 'RU',
+        'german' => 'DE', 'french' => 'FR', 'italian' => 'IT', 'dutch' => 'NL', 'israeli' => 'IL', 'emirati' => 'AE', 'australian' => 'AU',
+        'canadian' => 'CA', 'singaporean' => 'SG', 'nepali' => 'NP', 'nepalese' => 'NP', 'sri lankan' => 'LK', 'bangladeshi' => 'BD'];
+    const FC_CODES = ['IN', 'GB', 'US', 'RU', 'DE', 'FR', 'IT', 'NL', 'IL', 'AE', 'AU', 'CA', 'SG', 'NP', 'LK', 'BD'];
+    const FC_MONTHS = ['jan' => 1, 'feb' => 2, 'mar' => 3, 'apr' => 4, 'may' => 5, 'jun' => 6, 'jul' => 7, 'aug' => 8, 'sep' => 9, 'oct' => 10, 'nov' => 11, 'dec' => 12];
+    const FC_MONTHS_EN = ['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    const FC_MONTHS_HI = ['', 'जनवरी', 'फ़रवरी', 'मार्च', 'अप्रैल', 'मई', 'जून', 'जुलाई', 'अगस्त', 'सितंबर', 'अक्टूबर', 'नवंबर', 'दिसंबर'];
+
+    /**
+     * Jenny on the flight checkout page. The page sends what the form holds; she fills in what the customer said
+     * (no AI for plain English; one small AI call for Hindi or unclear speech) and asks for the next missing detail,
+     * in a fixed order. When everything is there she reads it back; "yes" presses Continue (holds the fare).
+     * She never presses Pay. Returns null for a question (the normal assistant answers it).
+     */
+    private static function flightCheckout(string $heard, array $fc, string $sttLang, string $conv): ?array
+    {
+        $words = count(preg_split('/\s+/u', trim($heard)) ?: []);
+        $hi = (bool)preg_match('/[\x{0900}-\x{097F}]/u', $heard) || strtolower($sttLang) === 'hindi' || ($words <= 3 && strtolower($conv) === 'hi');
+        $ascii = !preg_match('/[^\x00-\x7F]/', $heard);
+        $t = strtolower(trim((string)preg_replace('/\s+/u', ' ', $heard)));
+        $t = trim((string)preg_replace('/[!,;]+/', ' ', $t));
+        $t = (string)preg_replace('/\s+/', ' ', $t);
+        $pick = function (string $en, string $hiText) use ($hi) { return $hi ? $hiText : $en; };
+        $done = function (string $reply, array $action = ['type' => 'none'], string $english = '') use ($hi, $heard, $ascii) {
+            return ['english' => $english !== '' ? $english : ($ascii ? $heard : ''), 'lang' => $hi ? 'hi-IN' : 'en-IN', 'reply' => $reply, 'action' => $action];
+        };
+        $fc['pax'] = array_values(array_filter((array)($fc['pax'] ?? []), 'is_array'));
+        $fc['contact'] = is_array($fc['contact'] ?? null) ? $fc['contact'] : [];
+        if (!$fc['pax']) return null;
+        $step = (string)($fc['step'] ?? 'travellers');
+        $yes = '/\b(yes|yeah|yep|yup|ok|okay|correct|right|sure|haan|han|ji|theek|thik|continue|proceed|go ahead|confirm|book it|done|perfect|all good)\b|हाँ|हां|जी|ठीक|सही|आगे/u';
+        $no = '/\b(no|nope|wrong|not correct|galat|nahi|nahin)\b|नहीं|गलत/u';
+        $question = '/\?|^(what|how|why|when|where|which|who|can|could|do|does|is|are|will|should|shall)\b|\b(kya|kaise|kitna|kitne|kab|kyun)\b|क्या|कैसे|कितना|कितने|कब|क्यों/u';
+
+        if (preg_match('/\b(go back|back to (the )?flights?|previous page|change (the )?(flight|fare))\b|^back$|वापस/u', $t)) {
+            return $done($pick('Going back to the flights.', 'फ्लाइट्स पर वापस जा रही हूँ।'), ['type' => 'back']);
+        }
+        if (!empty($fc['expired'])) return $done($pick('The held fare has expired. Say go back, and choose the flight again for a fresh price.', 'होल्ड किया गया किराया खत्म हो गया है। वापस जाओ बोलिए, और फ्लाइट फिर से चुनिए।'));
+        if (!empty($fc['busy'])) return $done($pick('One moment, please. I am holding your fare.', 'एक पल रुकिए, आपका किराया होल्ड कर रही हूँ।'));
+
+        if ($step === 'review') {
+            if (preg_match($question, $t) && !preg_match('/\b(pay|book|confirm)\b|पे|बुक/u', $t)) return null;
+            $btn = !empty($fc['demo']) ? 'Confirm demo booking' : 'Pay';
+            return $done($pick("For your safety, I never press Pay. Please check the details, then press the $btn button yourself.",
+                "आपकी सुरक्षा के लिए मैं कभी Pay नहीं दबाती। कृपया विवरण जाँचकर $btn बटन खुद दबाइए।"));
+        }
+        if ($step === 'extras') {
+            if (preg_match('/\b(skip|no|nothing|none|continue|next|no thanks|not needed|done|proceed)\b|स्किप|नहीं|आगे/u', $t) || preg_match($yes, $t)) {
+                return $done($pick('Okay.', 'ठीक है।'), ['type' => 'flight_continue']);
+            }
+            if (preg_match($question, $t)) return null;
+            return $done($pick('You can choose seats or extra bags on the screen. Say skip when you are ready.', 'आप स्क्रीन पर सीट या अतिरिक्त बैग चुन सकते हैं। तैयार हों तो स्किप बोलिए।'));
+        }
+
+        // Traveller details
+        $nx = self::fcNext($fc);
+        $detailWords = '/\b(name|email|mail|mobile|phone|number|born|birth|passport|nationality|male|female|mr|mrs|ms|miss)\b/';
+        if (preg_match('/\b(fare|fares|flight|flights|another|different|cheaper)\b|फेयर|फ्लाइट/u', $t) && !preg_match($detailWords, $t)) {
+            if (preg_match($question, $t)) return null;
+            $fare = trim((string)($fc['fare'] ?? '')) ?: 'chosen';
+            return $done($pick("You are on the booking page of the $fare fare. To choose another fare or flight, say go back. ", "आप $fare फेयर के बुकिंग पेज पर हैं। दूसरा फेयर या फ्लाइट चुनने के लिए वापस जाओ बोलिए। ")
+                . self::fcAsk($nx, $fc, $hi));
+        }
+        if ($nx['k'] === 'confirm' && $words <= 8 && preg_match($yes, $t) && !preg_match($no, $t)) {
+            return $done($pick('Holding your fare now.', 'आपका किराया होल्ड कर रही हूँ।'), ['type' => 'flight_continue']);
+        }
+        if ($nx['k'] === 'confirm' && $words <= 4 && preg_match($no, $t)) {
+            return $done($pick('Tell me what to change, for example, change the email.', 'बताइए क्या बदलना है, जैसे ईमेल बदलो।'));
+        }
+        if ($ascii && preg_match($question, $t) && !preg_match('/^(is|it is|it\'s)\b.*\d/', $t)) return null; // a question: the assistant answers it
+        if ($ascii && $words <= 3 && preg_match($yes, $t)) return $done(self::fcAsk($nx, $fc, $hi)); // "ok" / "yes": ask for the detail again
+
+        $f = $ascii ? self::fcParse($t, $nx, $fc) : [];
+        $english = '';
+        if (!array_diff_key($f, ['n' => 1])) {
+            // Hindi, Hinglish or unclear English: one small AI call reads the details
+            $ai = self::fcExtract($heard, $nx);
+            if ($ai === null) return $done($pick('Sorry, I did not get that. ', 'माफ़ कीजिए, मैं समझ नहीं पाई। ') . self::fcAsk($nx, $fc, $hi));
+            $english = mb_substr(trim((string)($ai['english'] ?? '')), 0, 200);
+            if (!empty($ai['question'])) return null;
+            if ($nx['k'] === 'confirm' && !empty($ai['yes'])) return $done($pick('Holding your fare now.', 'आपका किराया होल्ड कर रही हूँ।'), ['type' => 'flight_continue'], $english);
+            if ($nx['k'] === 'confirm' && !empty($ai['no'])) return $done($pick('Tell me what to change, for example, change the email.', 'बताइए क्या बदलना है, जैसे ईमेल बदलो।'), ['type' => 'none'], $english);
+            $f = self::fcClean($ai, $nx, $fc) + ($f['bad'] ?? '' ? ['bad' => $f['bad']] : []);
+        }
+        $bad = (string)($f['bad'] ?? '');
+        unset($f['bad']);
+        $count = count($fc['pax']);
+        $i = max(1, min($count, (int)($f['n'] ?? ($nx['n'] ?? 1)))) - 1;
+        unset($f['n']);
+        $type = (string)($fc['pax'][$i]['type'] ?? 'ADT');
+        if (isset($f['title'])) {
+            if ($type !== 'ADT' && in_array($f['title'], ['MS', 'MRS'], true)) $f['title'] = 'MISS';
+            if ($type === 'ADT' && $f['title'] === 'MISS') $f['title'] = 'MS';
+            if (!isset($f['gender'])) $f['gender'] = $f['title'] === 'MR' ? 'M' : 'F';
+        }
+        if (isset($f['birthday']) && ($why = self::fcDobCheck($f['birthday'], $type, (string)($fc['depart'] ?? ''))) !== '') { unset($f['birthday']); $bad = $why; }
+        if (isset($f['document_expiry']) && $f['document_expiry'] <= (string)($fc['depart'] ?? '')) { unset($f['document_expiry']); $bad = 'expiry'; }
+        if (!$f) {
+            return $done(($bad !== '' ? self::fcBad($bad, $hi) : $pick('Sorry, I did not get that. ', 'माफ़ कीजिए, मैं समझ नहीं पाई। ') . self::fcAsk($nx, $fc, $hi)), ['type' => 'none'], $english);
+        }
+        // what is still missing once these are filled in
+        $fc2 = $fc;
+        foreach (['first_name', 'last_name', 'title', 'gender', 'birthday', 'nationality', 'document_number', 'document_expiry'] as $k) {
+            if (isset($f[$k])) $fc2['pax'][$i][$k] = $f[$k];
+        }
+        if (isset($f['gender'])) $fc2['pax'][$i]['gender_ok'] = true;
+        if (isset($f['phone'])) $fc2['contact']['phone'] = $f['phone'];
+        if (isset($f['email'])) $fc2['contact']['email'] = $f['email'];
+        $nx2 = self::fcNext($fc2);
+        $reply = $bad !== '' ? self::fcBad($bad, $hi) : ($nx2['k'] === 'confirm' ? '' : $pick('Thank you. ', 'धन्यवाद। ')) . self::fcAsk($nx2, $fc2, $hi);
+        return $done($reply, ['type' => 'flight_pax', 'n' => $i + 1] + $f, $english);
+    }
+
+    /** The next detail the form still needs: name, last name, gender, date of birth, passport, mobile, email, then confirm. */
+    private static function fcNext(array $fc): array
+    {
+        $doc = !empty($fc['doc_required']);
+        foreach ((array)($fc['pax'] ?? []) as $i => $p) {
+            if (!is_array($p)) continue;
+            $base = ['n' => (int)($p['n'] ?? ($i + 1)), 'label' => (string)($p['label'] ?? ('Traveller ' . ($i + 1))), 'type' => (string)($p['type'] ?? 'ADT'),
+                'first' => trim((string)($p['first_name'] ?? ''))];
+            if (trim((string)($p['first_name'] ?? '')) === '') return ['k' => 'name'] + $base;
+            if (trim((string)($p['last_name'] ?? '')) === '') return ['k' => 'last'] + $base;
+            if (empty($p['gender_ok'])) return ['k' => 'gender'] + $base;
+            if (trim((string)($p['birthday'] ?? '')) === '') return ['k' => 'dob'] + $base;
+            if ($doc && trim((string)($p['document_number'] ?? '')) === '') return ['k' => 'passport'] + $base;
+            if ($doc && trim((string)($p['document_expiry'] ?? '')) === '') return ['k' => 'expiry'] + $base;
+        }
+        $c = (array)($fc['contact'] ?? []);
+        if (self::fcPhone((string)($c['phone'] ?? '')) === '') return ['k' => 'phone', 'n' => 0];
+        if (self::fcEmail((string)($c['email'] ?? '')) === '') return ['k' => 'email', 'n' => 0];
+        return ['k' => 'confirm', 'n' => 0];
+    }
+
+    /** Jenny's question for the next detail (fixed words, English or Hindi). */
+    private static function fcAsk(array $nx, array $fc, bool $hi): string
+    {
+        $pax = (array)($fc['pax'] ?? []);
+        $multi = count($pax) > 1;
+        $first = ucwords((string)($nx['first'] ?? ''));
+        $child = ($nx['type'] ?? 'ADT') !== 'ADT';
+        $n = (int)($nx['n'] ?? 1);
+        switch ($nx['k']) {
+            case 'name':
+                if ($hi) return ($multi ? "यात्री $n का" : 'अपना') . ' पूरा नाम बताइए, ' . ($child ? 'मास्टर या मिस' : 'मिस्टर, मिसेज़ या मिस') . ' के साथ, जैसा ID पर लिखा है।' . ($multi ? '' : ' जैसे, मिस्टर Rahul Sharma.');
+                return $multi
+                    ? 'Please tell me the full name of ' . strtolower((string)$nx['label']) . ', with ' . ($child ? 'Master or Miss' : 'Mr, Mrs or Ms') . ', as on the ID.'
+                    : 'Please tell me your full name with Mr, Mrs or Ms, as on your ID. For example, Mr Rahul Sharma.';
+            case 'last':
+                return $hi ? ($first !== '' ? "$first का" : 'और') . ' सरनेम, यानी अंतिम नाम, क्या है?' : 'And the last name' . ($first !== '' ? " of $first" : '') . '?';
+            case 'gender':
+                return $hi ? "$first पुरुष हैं या महिला?" : ($child ? "Is $first a boy or a girl?" : "Is $first male or female?");
+            case 'dob':
+                if ($hi) return ($multi ? "$first की" : 'आपकी') . ' जन्म तारीख क्या है?' . ($multi ? '' : ' जैसे, 5 मई 1995.');
+                return $multi ? "What is the date of birth of $first?" : 'What is your date of birth? For example, 5 May 1995.';
+            case 'passport':
+                return $hi ? "$first का पासपोर्ट नंबर क्या है?" : "What is the passport number of $first?";
+            case 'expiry':
+                return $hi ? "$first का पासपोर्ट किस तारीख तक वैध है?" : "Until which date is $first's passport valid?";
+            case 'phone':
+                return $hi ? 'आपका 10 अंकों का मोबाइल नंबर क्या है?' : 'What is your 10-digit mobile number?';
+            case 'email':
+                return $hi ? 'और आपका ईमेल? जैसे, rahul at gmail dot com.' : 'And your email address? For example, rahul at gmail dot com.';
+        }
+        // everything is there: read it back
+        $items = [];
+        foreach ($pax as $p) {
+            $title = ['MR' => ($p['type'] ?? 'ADT') === 'ADT' ? 'Mr' : 'Master', 'MRS' => 'Mrs', 'MS' => 'Ms', 'MISS' => 'Miss'][$p['title'] ?? 'MR'] ?? '';
+            $name = trim($title . ' ' . ucwords((string)($p['first_name'] ?? '')) . ' ' . ucwords((string)($p['last_name'] ?? '')));
+            $d = (string)($p['birthday'] ?? '');
+            $born = preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $d, $m)
+                ? ((int)$m[3] . ' ' . ($hi ? self::FC_MONTHS_HI[(int)$m[2]] : self::FC_MONTHS_EN[(int)$m[2]]) . ' ' . $m[1]) : '';
+            $nat = (string)($p['nationality'] ?? '');
+            $items[] = $name . ($born !== '' ? ($hi ? ", जन्म $born" : ", born $born") : '') . ($nat !== '' && stripos($nat, 'ind') !== 0 && $nat !== 'IN' ? ", $nat" : '');
+        }
+        $c = (array)($fc['contact'] ?? []);
+        $phone = implode(' ', str_split(self::fcPhone((string)($c['phone'] ?? ''))));
+        $mail = str_replace(['@', '.'], [' at ', ' dot '], self::fcEmail((string)($c['email'] ?? '')));
+        return $hi
+            ? 'एक बार जाँच लेती हूँ। ' . implode('. ', $items) . ". मोबाइल $phone, ईमेल $mail. क्या मैं आगे बढ़ूँ?"
+            : 'Let me check. ' . implode('. ', $items) . ". Mobile $phone, email $mail. Shall I continue?";
+    }
+
+    /** What to say when a detail could not be used. */
+    private static function fcBad(string $why, bool $hi): string
+    {
+        $en = ['email' => 'I did not get the email right. Please say it slowly, like rahul at gmail dot com.',
+            'phone' => 'I did not get the mobile number. Please say all 10 digits slowly.',
+            'date' => 'I did not get the date. Please say it like 5 May 1995.',
+            'passport' => 'I did not get the passport number. Please say it letter by letter.',
+            'adult' => 'An adult must be 12 or older on the travel date. Please tell me the date of birth again.',
+            'child' => 'A child must be 2 to 11 years old on the travel date. Please tell me the date of birth again.',
+            'infant' => 'An infant must be under 2 on the travel date. Please tell me the date of birth again.',
+            'expiry' => 'The passport must be valid after the trip. Please tell me the expiry date again.'];
+        $hiT = ['email' => 'ईमेल ठीक से नहीं मिला। कृपया धीरे बोलिए, जैसे rahul at gmail dot com.',
+            'phone' => 'मोबाइल नंबर पूरा नहीं मिला। कृपया सभी 10 अंक धीरे-धीरे बोलिए।',
+            'date' => 'तारीख समझ नहीं आई। कृपया ऐसे बोलिए, जैसे 5 मई 1995.',
+            'passport' => 'पासपोर्ट नंबर समझ नहीं आया। कृपया एक-एक अक्षर बोलिए।',
+            'adult' => 'वयस्क यात्री यात्रा की तारीख पर 12 साल या उससे बड़े होने चाहिए। कृपया जन्म तारीख फिर से बताइए।',
+            'child' => 'बच्चा यात्रा की तारीख पर 2 से 11 साल का होना चाहिए। कृपया जन्म तारीख फिर से बताइए।',
+            'infant' => 'शिशु यात्रा की तारीख पर 2 साल से छोटा होना चाहिए। कृपया जन्म तारीख फिर से बताइए।',
+            'expiry' => 'पासपोर्ट यात्रा के बाद तक वैध होना चाहिए। कृपया समाप्ति की तारीख फिर से बताइए।'];
+        return ($hi ? $hiT : $en)[$why] ?? ($hi ? $hiT['date'] : $en['date']);
+    }
+
+    /** Age on the travel date fits the traveller type: '' when fine, else adult / child / infant. */
+    private static function fcDobCheck(string $dob, string $type, string $depart): string
+    {
+        $today = (new DateTime('now', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
+        $dep = preg_match('/^\d{4}-\d{2}-\d{2}$/', $depart) ? $depart : $today;
+        $minus = function (int $y) use ($dep) { $d = new DateTime($dep); $d->modify("-$y years"); return $d->format('Y-m-d'); };
+        if ($dob > $today) return $type === 'INF' ? 'infant' : ($type === 'CHD' ? 'child' : 'adult');
+        if ($type === 'ADT') return $dob <= $minus(12) ? '' : 'adult';
+        if ($type === 'CHD') return ($dob > $minus(12) && $dob <= $minus(2)) ? '' : 'child';
+        return $dob > $minus(2) ? '' : 'infant';
+    }
+
+    private static function fcPhone(string $s): string
+    {
+        $d = (string)preg_replace('/\D/', '', $s);
+        if (strlen($d) === 12 && strpos($d, '91') === 0) $d = substr($d, 2);
+        if (strlen($d) === 11 && $d[0] === '0') $d = substr($d, 1);
+        return preg_match('/^[6-9]\d{9}$/', $d) ? $d : '';
+    }
+
+    private static function fcEmail(string $s): string
+    {
+        $e = strtolower(trim($s));
+        return preg_match('/^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/', $e) ? $e : '';
+    }
+
+    /** "nine eight double seven..." -> digits (only used where a number is expected). */
+    private static function fcDigitWords(string $t): string
+    {
+        $map = ['zero' => '0', 'oh' => '0', 'one' => '1', 'two' => '2', 'three' => '3', 'four' => '4', 'five' => '5', 'six' => '6', 'seven' => '7', 'eight' => '8', 'nine' => '9'];
+        $t = (string)preg_replace_callback('/\b(double|triple)\s+(zero|oh|one|two|three|four|five|six|seven|eight|nine|\d)\b/', function ($m) use ($map) {
+            return str_repeat($map[$m[2]] ?? $m[2], $m[1] === 'double' ? 2 : 3);
+        }, $t);
+        return (string)preg_replace_callback('/\b(zero|oh|one|two|three|four|five|six|seven|eight|nine)\b/', function ($m) use ($map) { return $map[$m[1]]; }, $t);
+    }
+
+    /** A date in what was said: [YYYY-MM-DD, the words it came from], or ['', '']. Day first (Indian style) for 05/06/1995. */
+    private static function fcDate(string $t): array
+    {
+        $mon = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+        $mk = function ($y, $m, $d) {
+            $y = (int)$y; $m = (int)$m; $d = (int)$d;
+            return ($y >= 1900 && $y <= 2100 && checkdate($m, $d, $y)) ? sprintf('%04d-%02d-%02d', $y, $m, $d) : '';
+        };
+        if (preg_match('/\b(\d{1,2})(?:st|nd|rd|th)?(?:\s+of)?\s+' . $mon . '\.?,?\s+(\d{4})\b/', $t, $m)) return [$mk($m[3], self::FC_MONTHS[substr($m[2], 0, 3)], $m[1]), $m[0]];
+        if (preg_match('/\b' . $mon . '\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/', $t, $m)) return [$mk($m[3], self::FC_MONTHS[substr($m[1], 0, 3)], $m[2]), $m[0]];
+        if (preg_match('/\b(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})\b/', $t, $m)) return [$mk($m[1], $m[2], $m[3]), $m[0]];
+        if (preg_match('/\b(\d{1,2})[\/\-. ](\d{1,2})[\/\-. ](\d{4})\b/', $t, $m)) return [$mk($m[3], $m[2], $m[1]), $m[0]];
+        return ['', ''];
+    }
+
+    /** Plain English: the details in what was said. ['n' => traveller, field => value..., 'bad' => what could not be read]. */
+    private static function fcParse(string $t, array $nx, array $fc): array
+    {
+        $k = (string)$nx['k'];
+        $pax = (array)($fc['pax'] ?? []);
+        $f = ['n' => max(1, (int)($nx['n'] ?? 1))];
+        // another traveller named: "adult 2", "the second traveller", "child one"
+        $ord = ['one' => 1, 'first' => 1, '1' => 1, 'two' => 2, 'second' => 2, '2' => 2, 'three' => 3, 'third' => 3, '3' => 3, 'four' => 4, 'fourth' => 4, '4' => 4];
+        if (preg_match('/\b(adult|child|infant)\s+(one|two|three|four|[1-4])\b|\b(first|second|third|fourth)\s+(adult|child|infant|traveller|passenger)\b|\b(traveller|passenger)\s+(one|two|three|four|[1-4])\b/', $t, $m)) {
+            $kind = $m[1] ?: ($m[4] ?? '') ?: ($m[5] ?? '');
+            $num = $ord[$m[2] ?: ($m[3] ?? '') ?: ($m[6] ?? '')] ?? 1;
+            $type = ['adult' => 'ADT', 'child' => 'CHD', 'infant' => 'INF'][$kind] ?? '';
+            $seen = 0;
+            foreach ($pax as $idx => $p) {
+                if ($type === '' ? ++$seen === $num : (($p['type'] ?? '') === $type && ++$seen === $num)) { $f['n'] = $idx + 1; break; }
+            }
+        } elseif (in_array($k, ['phone', 'email', 'confirm'], true)) {
+            $f['n'] = 1; // a correction without a traveller named: the first traveller
+        }
+        $rest = $t;
+        // email
+        if ($k === 'email' || preg_match('/@|\b(email|e-mail|mail id|gmail|yahoo|hotmail|outlook|rediffmail|icloud|dot com)\b/', $t)) {
+            $s = $t;
+            if (preg_match('/\b(?:email|e-mail|mail)(?:\s+(?:id|address))?\s*(?:is|to|:)?\s+(.+)$/', $s, $m)) $s = $m[1];
+            elseif (preg_match('/([^,]*(?:@|\bat\b)[^,]*)/', $s, $m)) $s = $m[1];
+            $s = (string)preg_replace('/\b(it is|its|it\'s|my|is|please|the|okay|ok|and|to|change|update|new)\b/', ' ', $s);
+            $s = (string)preg_replace('/\s+at\s+the\s+rate\s+(of\s+)?|\s+at\s+/', '@', ' ' . $s . ' ');
+            $s = (string)preg_replace(['/\s*\bdot\b\s*/', '/\s*\bunderscore\b\s*/', '/\s*\b(dash|hyphen)\b\s*/'], ['.', '_', '-'], $s);
+            $s = rtrim((string)preg_replace('/\s+/', '', $s), '.');
+            if (preg_match('/[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}/', $s, $m) && self::fcEmail($m[0]) !== '') {
+                $f['email'] = self::fcEmail($m[0]);
+                $rest = str_replace($m[0], ' ', $rest);
+            } elseif ($k === 'email') {
+                $f['bad'] = 'email';
+            }
+        }
+        // a date: date of birth or passport expiry
+        [$iso, $raw] = self::fcDate($rest);
+        if ($raw !== '') {
+            $rest = str_replace($raw, ' ', $rest);
+            $isExp = $k === 'expiry' || preg_match('/\b(expir\w*|valid|validity)\b/', $t);
+            $isDob = $k === 'dob' || preg_match('/\b(born|birth|dob|birthday)\b/', $t);
+            if ($iso === '') { if ($k === 'dob' || $k === 'expiry') $f['bad'] = 'date'; }
+            elseif ($isExp && !preg_match('/\b(born|birth|dob|birthday)\b/', $t)) $f['document_expiry'] = $iso;
+            elseif ($isDob) $f['birthday'] = $iso;
+        } elseif (($k === 'dob' || $k === 'expiry') && preg_match('/\d/', $t)) {
+            $f['bad'] = 'date';
+        }
+        // mobile number
+        $num = self::fcDigitWords($rest);
+        $digits = preg_match_all('/\d/', $num);
+        if ($k === 'phone' || preg_match('/\b(mobile|phone|contact number|cell)\b/', $t) || $digits >= 10) {
+            $p = self::fcPhone($num);
+            if ($p !== '') { $f['phone'] = $p; $rest = (string)preg_replace('/[\d\s+-]{10,}/', ' ', $rest); }
+            elseif ($k === 'phone' && $digits > 0) $f['bad'] = 'phone';
+        }
+        // passport number
+        if ($k === 'passport' || preg_match('/\bpassport (number|no)\b/', $t)) {
+            $s = (string)preg_replace('/\b(passport|number|no|is|my|it|its|the|and)\b/', ' ', self::fcDigitWords($rest));
+            $s = strtoupper((string)preg_replace('/[^a-z0-9]/', '', $s));
+            if (preg_match('/^[A-Z0-9]{5,15}$/', $s) && preg_match('/\d/', $s)) $f['document_number'] = $s;
+            elseif ($k === 'passport') $f['bad'] = 'passport';
+        }
+        // nationality (said on its own, or with "nationality")
+        $nat = preg_match('/\b(nationality|citizen|national)\b/', $t) || count(explode(' ', $t)) <= 3;
+        if ($nat) foreach (self::FC_NATIONS as $w => $code) if (preg_match('/\b' . $w . '\b/', $t)) { $f['nationality'] = $code; break; }
+        // title / gender
+        if (preg_match('/\b(mrs|missus)\b/', $t)) $f['title'] = 'MRS';
+        elseif (preg_match('/\b(ms|miss)\b/', $t)) $f['title'] = 'MS';
+        elseif (preg_match('/\b(mr|mister|master)\b/', $t)) $f['title'] = 'MR';
+        if (preg_match('/\b(female|woman|lady|girl|mahila)\b/', $t)) $f['gender'] = 'F';
+        elseif (preg_match('/\b(male|man|boy|gent|gentleman|purush)\b/', $t)) $f['gender'] = 'M';
+        // the name
+        if (in_array($k, ['name', 'last'], true) || preg_match('/\b(name|surname)\b/', $t)) {
+            $s = ' ' . (string)preg_replace('/[^a-z\' -]/', ' ', $rest) . ' ';
+            $first = ''; $last = '';
+            if (preg_match('/\b(?:last name|surname)\s*(?:is\s+)?([a-z][a-z\'-]+)/', $s, $m)) $last = $m[1];
+            if (preg_match('/\bfirst name\s*(?:is\s+)?([a-z][a-z\'-]+(?:\s+(?!and\b|last\b|surname\b)[a-z][a-z\'-]+)?)/', $s, $m)) $first = $m[1];
+            if ($first === '' && $last === '') {
+                $s = preg_split('/\b(born|birth|date|dob|mobile|phone|number|email|mail|nationality|passport|male|female)\b/', $s)[0];
+                $s = (string)preg_replace('/\b(my|full|name|names|is|it|its|it\'s|i|am|i\'m|this|that|the|traveller|passenger|of|adult|child|infant|'
+                    . 'first|last|surname|mrs|missus|ms|miss|mr|mister|master|yes|ok|okay|sure|please|hello|hi|so|well|um|uh|her|his|he|she|and|change|to|'
+                    . 'update|correct|should|be|a|one|two|three|sir|madam|ji)\b/', ' ', $s);
+                $w = array_values(array_filter(preg_split('/\s+/', trim($s)) ?: [], function ($x) { return (bool)preg_match('/^[a-z][a-z\'-]{1,29}$/', $x); }));
+                if (count($w) >= 1 && count($w) <= 4) {
+                    if ($k === 'last' && count($w) === 1) $last = $w[0];
+                    elseif (count($w) === 1) $first = $w[0];
+                    else { $last = array_pop($w); $first = implode(' ', $w); }
+                }
+            }
+            if ($first !== '') $f['first_name'] = ucwords($first);
+            if ($last !== '') $f['last_name'] = ucwords($last);
+        }
+        return $f;
+    }
+
+    /** Hindi / unclear speech: one small AI call reads the details. Null when the AI is busy. */
+    private static function fcExtract(string $heard, array $nx): ?array
+    {
+        $today = (new DateTime('now', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
+        $sys = 'You read what a customer said on a flight booking page (Hindi, Hinglish or English) and pull out the traveller details. '
+            . 'Reply only JSON: {"first_name":"","last_name":"","title":"","gender":"","birthday":"","phone":"","email":"","nationality":"","document_number":"",'
+            . '"document_expiry":"","yes":false,"no":false,"question":false,"english":""}. '
+            . 'Names in English letters (transliterate, e.g. "राज कुमार शर्मा" -> first_name "Raj Kumar", last_name "Sharma"). title: MR, MRS, MS, MISS or "". '
+            . 'gender: M, F or "" (पुरुष/लड़का = M, महिला/लड़की = F). Dates as YYYY-MM-DD. phone: the 10 digits. email in lowercase (spoken "at" = @, "dot" = .). '
+            . 'nationality: 2-letter country code. yes / no: the customer agrees / disagrees. question: true if they asked a question instead of giving details. '
+            . 'english: what they said, in English. Use "" for anything not said. Never invent details.';
+        $out = self::chat($sys, 'THE ASSISTANT ASKED FOR: ' . $nx['k'] . "\nTODAY: " . $today . "\nCUSTOMER SAID: " . $heard, 260);
+        return is_array($out) ? $out : null;
+    }
+
+    /** The AI's details, checked like the form checks them. */
+    private static function fcClean(array $a, array $nx, array $fc): array
+    {
+        $f = ['n' => max(1, (int)($nx['n'] ?? 1))];
+        if (in_array($nx['k'], ['phone', 'email', 'confirm'], true)) $f['n'] = 1;
+        foreach (['first_name', 'last_name'] as $k) {
+            $v = trim((string)preg_replace('/\s+/', ' ', (string)($a[$k] ?? '')));
+            if (preg_match('/^[A-Za-z][A-Za-z \'-]{0,39}$/', $v)) $f[$k] = ucwords(strtolower($v));
+        }
+        $title = strtoupper(trim((string)($a['title'] ?? '')));
+        if (in_array($title, ['MR', 'MRS', 'MS', 'MISS'], true)) $f['title'] = $title;
+        $g = strtoupper(trim((string)($a['gender'] ?? '')));
+        if ($g === 'M' || $g === 'F') $f['gender'] = $g;
+        foreach (['birthday', 'document_expiry'] as $k) {
+            $v = trim((string)($a[$k] ?? ''));
+            if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $v, $m) && checkdate((int)$m[2], (int)$m[3], (int)$m[1])) $f[$k] = $v;
+        }
+        if (($p = self::fcPhone((string)($a['phone'] ?? ''))) !== '') $f['phone'] = $p;
+        if (($e = self::fcEmail((string)($a['email'] ?? ''))) !== '') $f['email'] = $e;
+        $nat = strtoupper(trim((string)($a['nationality'] ?? '')));
+        if (in_array($nat, self::FC_CODES, true)) $f['nationality'] = $nat;
+        $doc = strtoupper((string)preg_replace('/[^A-Za-z0-9]/', '', (string)($a['document_number'] ?? '')));
+        if (preg_match('/^[A-Z0-9]{5,15}$/', $doc)) $f['document_number'] = $doc;
+        return $f;
     }
 
     /**

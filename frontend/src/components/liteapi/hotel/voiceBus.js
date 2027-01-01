@@ -5,7 +5,7 @@ import { useEffect, useRef } from 'react';
  * Each page puts what it shows into the context (sent to the AI with every question) and listens for
  * the assistant's commands (search, open, photos, rooms, room_info, book, guest, back).
  */
-const ctx = { list: null, hotel: null, review: null, flights: null };
+const ctx = { list: null, hotel: null, review: null, flights: null, flight_checkout: null };
 
 export const voiceCtx = () => ctx;
 
@@ -36,8 +36,9 @@ export function voiceSay(kind, facts, turn) {
 }
 
 /** Pages -> assistant: a short note shown in the chat (e.g. "that stay is not in the list"). */
-export function voiceNote(text) {
-  window.dispatchEvent(new CustomEvent('wowgoa:voice-note', { detail: { text } }));
+export function voiceNote(text, wait = false) {
+  // wait: Jenny first finishes the line she is saying, then says this one
+  window.dispatchEvent(new CustomEvent('wowgoa:voice-note', { detail: { text, wait } }));
 }
 
 export const canRecord = () => typeof window !== 'undefined' && typeof window.MediaRecorder !== 'undefined'

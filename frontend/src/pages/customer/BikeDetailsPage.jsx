@@ -206,7 +206,7 @@ export default function BikeDetailsPage({
         </div>
       </div>
 
-      <div className="container py-4" style={{ maxWidth: '1200px' }}>
+      <div className="container py-4" style={{ maxWidth: 'var(--wg-page-w, 1200px)' }}>
 
         {/* ─── 2. BIKE HEADER & HIGHLIGHTS ─── */}
         <div className="bg-white rounded-4 shadow-sm p-4 mb-4 border" style={{ borderColor: '#E2E8F0' }}>

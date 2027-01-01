@@ -2096,7 +2096,7 @@ export default function CustomerCabsPage({ onBookCab, isNativeApp = false, cabUs
       
       {/* ── Sub Navigation Header: Clean, Simple, Light, NO Chunky Boxes ── */}
       <div className="border-bottom bg-white sticky-top" style={{ zIndex: 100, borderColor: '#f1f5f9' }}>
-        <div className="container d-flex flex-wrap align-items-center justify-content-between py-2 px-3 px-md-4" style={{ maxWidth: '1240px' }}>
+        <div className="container d-flex flex-wrap align-items-center justify-content-between py-2 px-3 px-md-4" style={{ maxWidth: 'var(--wg-page-w, 1240px)' }}>
           <div className="d-flex align-items-center gap-2">
             <span className="fw-semibold fs-5 text-dark" style={{ letterSpacing: '-0.02em' }}>Ride</span>
           </div>
@@ -2154,7 +2154,7 @@ export default function CustomerCabsPage({ onBookCab, isNativeApp = false, cabUs
         </div>
       </div>
 
-      <div className="container py-4 py-md-5 px-3 px-md-4" style={{ maxWidth: '1240px' }}>
+      <div className="container py-4 py-md-5 px-3 px-md-4" style={{ maxWidth: 'var(--wg-page-w, 1240px)' }}>
         
         {/* ══════════════════════════════════════════════════════════════════════
             1. HERO SECTION: "Request a ride" + Sleek Normal Map & Moving Pin Car

@@ -571,3 +571,6 @@
 
 /* Jenny (voice) is talking about this flight: lit up for a moment */
 .wgf-card.wgf-voice-on { border-color: var(--wg-gold); box-shadow: 0 0 0 3px rgba(245, 180, 0, .55), var(--wg-shadow); transform: translateY(-2px); }
+
+/* Flights results + booking: the same width as the white header and search bar above (App.css --wg-page-w) */
+.wgf.wgf-page.container-xl, .wfx-page > .container-xl { max-width: calc(var(--wg-page-w, 1344px) - 24px); }

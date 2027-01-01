@@ -22,7 +22,7 @@ const BARGE_WAIT_MS = 700;   // ... but not in the first moment of her line (the
 /** What the page shows now, small enough for the AI (sent with every question). */
 function pageContext() {
   const c = voiceCtx();
-  const page = c.review ? 'booking' : c.hotel ? 'hotel' : c.flights ? 'flights' : 'list';
+  const page = c.flight_checkout ? 'flight_checkout' : c.review ? 'booking' : c.hotel ? 'hotel' : c.flights ? 'flights' : 'list';
   const list = (c.list && c.list.stays) || [];
   return {
     page,
@@ -30,7 +30,8 @@ function pageContext() {
     list: page === 'list' ? list : list.slice(0, 5).map((h) => ({ n: h.n, name: h.name })),
     hotel: c.hotel || null,
     booking: c.review || null,
-    flights: c.flights || null,
+    flights: page === 'flight_checkout' ? null : (c.flights || null),
+    flight_checkout: c.flight_checkout || null,
   };
 }
 
@@ -303,6 +304,12 @@ export function useVoiceAssistant(ready = true, opts = {}) {
     const onNote = (e) => {
       const text = e.detail && e.detail.text;
       if (!text || !mine()) return;
+      // Jenny is still saying her line (or thinking): the note waits for it, then she says it (at most 15 s)
+      const d = e.detail;
+      if (isJenny && d.wait && (talking() || statusRef.current === 'thinking') && (d.tries || 0) < 50) {
+        setTimeout(() => onNote({ detail: { ...d, tries: (d.tries || 0) + 1 } }), 300);
+        return;
+      }
       add({ role: 'note', text });
       if (!speakRef.current || !window.speechSynthesis || statusRef.current === 'thinking') return;
       if (rec.current && !rec.current.spoke) abortListen();
@@ -454,11 +461,17 @@ export function useVoiceAssistant(ready = true, opts = {}) {
     stopTour();
     setStatus('thinking'); setErr('');
     const history = msgsRef.current.filter((m) => m.role !== 'note').slice(-6).map((m) => ({ role: m.role === 'ai' ? 'ai' : 'customer', text: m.text, act: m.act || '' }));
-    api.liteapiVoice({ ...payload, ctx: pageContext(), history, reply_lang: isJenny ? siteReplyLang() : replyLang(),
-      ...(isJenny ? { match_spoken: 1, conv_lang: jennyMode.lang || '', service_topic: serviceTopic.current, jenny_lines: optsRef.current.recordedLines ? optsRef.current.recordedLines() : [] } : {}) }).catch(() => null).then((res) => {
+    const body = { ...payload, ctx: pageContext(), history, reply_lang: isJenny ? siteReplyLang() : replyLang(),
+      ...(isJenny ? { match_spoken: 1, conv_lang: jennyMode.lang || '', service_topic: serviceTopic.current, jenny_lines: optsRef.current.recordedLines ? optsRef.current.recordedLines() : [] } : {}) };
+    const lost = (r) => !r || (!r.success && /cannot reach the server/i.test(r.error || ''));
+    // the connection dropped for a moment: send the same question once more before saying anything
+    api.liteapiVoice(body).catch(() => null)
+      .then((r) => (lost(r) ? new Promise((ok) => setTimeout(ok, 1200)).then(() => api.liteapiVoice({ ...body, ctx: pageContext() }).catch(() => null)) : r))
+      .then((res) => {
       if (!res || !res.success) {
         const code = res && res.http_code;
-        const msg = (res && res.error) || 'The assistant did not answer. Please try again.';
+        const msg = lost(res) ? 'Sorry, my connection dropped for a moment. Please say that again.'
+          : ((res && res.error) || 'The assistant did not answer. Please try again.');
         // Mic on and it only heard noise: just listen again, quietly.
         if (liveRef.current && /did not catch|didn't catch|too short/i.test(msg)) { setStatus('idle'); return; }
         setErr(msg);
@@ -467,7 +480,9 @@ export function useVoiceAssistant(ready = true, opts = {}) {
         else if (isJenny) {
           // Jenny says what went wrong (never silent); the mic stays on so the customer can ask again
           const busy = /many questions|few seconds/i.test(msg);
-          say(jennyMode.lang === 'hi' && busy ? 'अभी बहुत सवाल आ रहे हैं। कुछ सेकंड बाद फिर से पूछिए।' : msg);
+          const drop = /connection dropped/i.test(msg);
+          say(jennyMode.lang === 'hi' && busy ? 'अभी बहुत सवाल आ रहे हैं। कुछ सेकंड बाद फिर से पूछिए।'
+            : jennyMode.lang === 'hi' && drop ? 'माफ़ कीजिए, कनेक्शन एक पल के लिए टूट गया। कृपया फिर से बोलिए।' : msg);
           return;
         }
         setStatus('idle');

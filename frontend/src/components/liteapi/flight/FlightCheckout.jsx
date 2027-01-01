@@ -7,13 +7,17 @@ import { paxText } from '../flightUi';
 import { TripSummary } from './FareSelectPanel';
 import { payWithRazorpay } from './razorpay';
 import SeatMap from './SeatMap';
+import { setVoiceCtx, useVoiceCmd, voiceNote } from '../hotel/voiceBus';
+import { jennyMode } from '../hotel/VoiceAssistant';
 import './flight.css';
 
 const TYPE_LABEL = { ADT: 'Adult', CHD: 'Child', INF: 'Infant' };
 const TITLES = { ADT: [['MR', 'Mr'], ['MRS', 'Mrs'], ['MS', 'Ms']], CHD: [['MR', 'Master'], ['MISS', 'Miss']], INF: [['MR', 'Master'], ['MISS', 'Miss']] };
 const NATIONS = [['IN', 'Indian'], ['GB', 'British'], ['US', 'American'], ['RU', 'Russian'], ['DE', 'German'], ['FR', 'French'], ['IT', 'Italian'], ['NL', 'Dutch'],
   ['IL', 'Israeli'], ['AE', 'Emirati'], ['AU', 'Australian'], ['CA', 'Canadian'], ['SG', 'Singaporean'], ['NP', 'Nepali'], ['LK', 'Sri Lankan'], ['BD', 'Bangladeshi']];
+const NATION_NAME = Object.fromEntries(NATIONS);
 const NAME_RE = /^[A-Za-z][A-Za-z '-]{0,39}$/;
+const rupees = (n) => `${Math.round(Number(n) || 0).toLocaleString('en-IN')} rupees`;
 const HOLD_MINUTES = 25;
 const blank = (type) => ({ type, title: type === 'ADT' ? 'MR' : 'MR', first_name: '', last_name: '', birthday: '', gender: 'M', nationality: 'IN', document_number: '', document_expiry: '' });
 const isoMinus = (iso, years, days = 0) => {
@@ -72,6 +76,9 @@ export default function FlightCheckout({ ver, query, demo = false, onBack, onBoo
   const [total, setTotal] = useState(null); // { total_inr, extras_inr }
   const [fieldErr, setFieldErr] = useState({});
   const [payNote, setPayNote] = useState('');
+  const genderOk = useRef({});     // traveller index -> title / gender was said or picked (Jenny then does not ask it)
+  const contactAuto = useRef(false); // the contact name was copied from adult 1 by Jenny (follows later name changes)
+  const errsRef = useRef({});
 
   useEffect(() => { window.scrollTo({ top: 0, behavior: 'smooth' }); }, [step]);
   useEffect(() => {
@@ -94,7 +101,11 @@ export default function FlightCheckout({ ver, query, demo = false, onBack, onBoo
     return [['Base fare', fare - taxes], ['Taxes & airline fees', taxes]].filter(([, a]) => a > 0);
   }, [vj, totalInr, extrasInr]);
 
-  const setP = (i, k) => (e) => { const val = e.target.value; setPax((l) => l.map((p, j) => (j === i ? { ...p, [k]: val } : p))); setFieldErr({}); };
+  const setP = (i, k) => (e) => {
+    const val = e.target.value;
+    if (k === 'title' || k === 'gender') genderOk.current[i] = true;
+    setPax((l) => l.map((p, j) => (j === i ? { ...p, [k]: val } : p))); setFieldErr({});
+  };
   const setC = (k) => (e) => { const val = e.target.value; setContact((c) => ({ ...c, [k]: val })); setFieldErr({}); };
 
   const dobRange = (type) => {
@@ -121,20 +132,22 @@ export default function FlightCheckout({ ver, query, demo = false, onBack, onBoo
     const ph = contact.phone.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
     if (!/^[6-9]\d{9}$/.test(ph)) errs.c_phone = '10-digit Indian mobile number';
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(contact.email.trim())) errs.c_email = 'Valid email address';
+    errsRef.current = errs;
     setFieldErr(errs);
     return Object.keys(errs).length === 0;
   };
 
   const doHold = async (e) => {
-    e.preventDefault();
+    if (e && e.preventDefault) e.preventDefault();
     setError('');
-    if (!validate()) { setError('Please fix the highlighted fields.'); return; }
+    if (!validate()) { setError('Please fix the highlighted fields.'); return { ok: false, errs: errsRef.current }; }
     setBusy('hold');
     try {
       const res = await api.liteapiFlightPrebook({ offer_id: v.offer_id, passengers: pax.map((p) => ({ ...p, first_name: p.first_name.trim(), last_name: p.last_name.trim() })), ...contact });
-      if (!res.success) { setError(res.error || 'Could not hold this fare.'); return; }
+      if (!res.success) { setError(res.error || 'Could not hold this fare.'); return { ok: false, error: res.error || 'Could not hold this fare.' }; }
       setHold(res); setHeldAt(Date.now()); setPicks({}); setTotal({ total_inr: res.total_inr, extras_inr: 0 });
       setStep((res.bags && res.bags.length) || (res.seats && res.seats.length) ? 'extras' : 'review');
+      return { ok: true };
     } finally { setBusy(''); }
   };
 
@@ -202,6 +215,99 @@ export default function FlightCheckout({ ver, query, demo = false, onBack, onBoo
       onBooked(res);
     } finally { setBusy(''); }
   };
+
+  // ---------- Jenny (video call): she asks for the details, fills this form and presses Continue; never Pay ----------
+  const paxLabel = (i) => `${TYPE_LABEL[pax[i].type]} ${pax.slice(0, i + 1).filter((x) => x.type === pax[i].type).length}`;
+  useEffect(() => {
+    const seg = vj.segments || [];
+    setVoiceCtx('flight_checkout', {
+      step, busy: Boolean(busy), demo, expired, route: vj.route, fare: vj.fare_family || 'Standard', total: Math.round(totalInr),
+      depart: departDate, doc_required: docRequired, refundable: Boolean(vj.refundable), check_in_kg: vj.checked_kg || 0, cabin_kg: vj.cabin_kg || 0,
+      flights: seg.slice(0, 4).map((x) => `${x.airline || ''} ${x.flight_no || ''} ${x.from || ''} ${String(x.depart || '').slice(11, 16)} to ${x.to || ''} ${String(x.arrive || '').slice(11, 16)}`.replace(/\s+/g, ' ').trim()),
+      pax: pax.map((p, i) => ({
+        n: i + 1, type: p.type, label: paxLabel(i), title: p.title, first_name: p.first_name, last_name: p.last_name, birthday: p.birthday,
+        gender: p.gender, gender_ok: Boolean(genderOk.current[i]), nationality: NATION_NAME[p.nationality] || p.nationality,
+        ...(docRequired ? { document_number: p.document_number, document_expiry: p.document_expiry } : {}),
+      })),
+      contact: { ...contact }, errors: Object.keys(fieldErr), error: error || '', extras: hasExtras,
+    });
+  }, [step, busy, pax, contact, fieldErr, error, totalInr, expired, hasExtras]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => setVoiceCtx('flight_checkout', null), []);
+
+  // What still needs fixing, in words Jenny can say
+  const errWords = (errs) => {
+    const out = [];
+    Object.keys(errs || {}).forEach((k) => {
+      const m = /^p(\d+)_(first|last|dob|doc|exp)$/.exec(k);
+      const who = m ? (pax.length > 1 ? ` of ${paxLabel(Number(m[1])).toLowerCase()}` : '') : '';
+      const w = m ? { first: 'the first name', last: 'the last name', dob: 'the date of birth', doc: 'the passport number', exp: 'the passport expiry date' }[m[2]] + who
+        : { c_first: 'the contact first name', c_last: 'the contact last name', c_phone: 'the mobile number', c_email: 'the email' }[k];
+      if (w && !out.includes(w)) out.push(w);
+    });
+    return out;
+  };
+
+  useVoiceCmd((a) => {
+    if (a.type === 'flight_pax' && step === 'travellers') {
+      const i = Math.max(0, Math.min(pax.length - 1, (Number(a.n) || 1) - 1));
+      const p = pax[i];
+      const f = {};
+      ['first_name', 'last_name', 'birthday', 'document_number', 'document_expiry'].forEach((k) => { if (a[k]) f[k] = String(a[k]); });
+      if (a.nationality && NATION_NAME[a.nationality]) f.nationality = a.nationality;
+      if (a.gender === 'M' || a.gender === 'F') f.gender = a.gender;
+      if (a.title && TITLES[p.type].some(([k]) => k === a.title)) f.title = a.title;
+      // title and gender always agree
+      if (f.title && !f.gender) f.gender = f.title === 'MR' ? 'M' : 'F';
+      if (f.gender && !f.title) f.title = f.gender === 'M' ? 'MR' : p.type === 'ADT' ? (p.title === 'MRS' ? 'MRS' : 'MS') : 'MISS';
+      if (f.title || f.gender) genderOk.current[i] = true;
+      if (Object.keys(f).length) setPax((l) => l.map((x, j) => (j === i ? { ...x, ...f } : x)));
+      // the contact: adult 1's name (kept in step when Jenny changes that name), the mobile and email heard
+      const c = {};
+      if (a.phone) c.phone = String(a.phone);
+      if (a.email) c.email = String(a.email);
+      if (i === 0 && (f.first_name || f.last_name)) {
+        if (contactAuto.current || (!contact.first_name && !contact.last_name)) {
+          contactAuto.current = true;
+          c.first_name = f.first_name || p.first_name;
+          c.last_name = f.last_name || p.last_name;
+        }
+      }
+      if (Object.keys(c).length) setContact((x) => ({ ...x, ...c }));
+      setFieldErr({}); setError('');
+      return;
+    }
+    if (a.type === 'flight_continue') {
+      if (busy || expired) return;
+      if (step === 'travellers') {
+        doHold().then((r) => {
+          if (!r || r.ok) return;
+          if (r.error) { voiceNote(r.error, true); return; }
+          const w = errWords(r.errs);
+          voiceNote(w.length ? `Please check ${w.join(', ')}. Tell me again and I will fix it.` : 'Please check the highlighted fields.', true);
+        });
+      } else if (step === 'extras') {
+        applyExtras();
+      }
+    }
+  });
+
+  // Jenny says what comes next on each step of the booking
+  const spokeStep = useRef('');
+  useEffect(() => {
+    if (!jennyMode.on || spokeStep.current === step) return;
+    const first = spokeStep.current === '';
+    spokeStep.current = step;
+    const n = pax.length > 1 ? ` of ${paxLabel(0).toLowerCase()}` : '';
+    if (step === 'travellers') {
+      voiceNote(first
+        ? `The ${vj.fare_family || 'chosen'} fare is ready, ${rupees(totalInr)}. To book, please tell me the full name${n} with Mr, Mrs or Ms, as on the ID. For example, Mr Rahul Sharma.`
+        : 'Tell me what to change, for example, change the email.', true);
+    } else if (step === 'extras') {
+      voiceNote(`Your fare is held for ${HOLD_MINUTES} minutes. You can add seats or extra bags on the screen now, or say skip.`, true);
+    } else if (step === 'review') {
+      voiceNote(`Everything is ready. The total is ${rupees(totalInr)}. Please check the details, then press the ${demo ? 'Confirm demo booking' : 'Pay'} button yourself to finish.`, true);
+    }
+  }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="wfx wfx-page">

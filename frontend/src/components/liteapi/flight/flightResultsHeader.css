@@ -133,7 +133,7 @@
 
   /* One white band: header + search together, same width as the flight list below (1320px) */
   .premium-navbar.wg-flight-nav { background: #fff !important; box-shadow: none !important; border-bottom: 1px solid #F1F5F9 !important; padding-bottom: 6px; }
-  .wg-flight-nav .container-fluid { max-width: 1320px !important; padding-left: 24px !important; padding-right: 24px !important; }
+  .wg-flight-nav .container-fluid { max-width: var(--wg-page-w, 1320px) !important; padding-left: 24px !important; padding-right: 24px !important; }
   .wg-flight-nav .navbar-brand .text-white { color: #0B1E3F !important; }
   .wg-flight-nav .navbar-nav .nav-link { color: #0B1E3F !important; font-weight: 700; }
   .wg-flight-nav .navbar-nav .nav-link:hover { color: #EA580C !important; }
@@ -142,7 +142,7 @@
     background: #fff; border-bottom: 1px solid #ECE5D8; padding: 12px 0 18px;
     box-shadow: 0 8px 20px rgba(11, 30, 63, 0.06);
   }
-  .wg-fl-modify .hero-compact .hero-search-wrapper { max-width: 1320px; padding: 0 24px; }
+  .wg-fl-modify .hero-compact .hero-search-wrapper { max-width: var(--wg-page-w, 1320px); padding: 0 24px; }
   .wg-fl-modify .hero-compact .hero-search-glass-card {
     background: transparent !important; padding: 0 216px 0 0 !important; border-radius: 0; overflow: visible;
   }
@@ -246,7 +246,7 @@ body.wg-flight-results .luzia-chooser { bottom: 130px; }
 /* 6. Thin footer on the flight results page (policies, phone, WhatsApp, copyright).
    Space at the bottom so the "Scroll to top" button never covers the text. */
 .wg-slim-footer { background: #07101D; color: #94A3B8; border-top: 1px solid rgba(255, 255, 255, .08); padding: 14px 0 64px; font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif; }
-.wg-slim-in { max-width: 1320px; margin: 0 auto; padding: 0 24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; font-size: 13px; }
+.wg-slim-in { max-width: var(--wg-page-w, 1320px); margin: 0 auto; padding: 0 24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; font-size: 13px; }
 .wg-slim-links, .wg-slim-contact { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
 .wg-slim-links button { border: 0; background: none; padding: 0; color: #CBD5E1; font: inherit; cursor: pointer; }
 .wg-slim-links button:hover { color: #F5B82E; }
@@ -265,8 +265,6 @@ body.wg-flight-results .luzia-chooser { bottom: 130px; }
   .wgfh-services button svg { width: 22px; height: 22px; }
 }
 @media (min-width: 1500px) {
-  .wg-flight-nav .container-fluid { max-width: 1440px !important; }
-  .wg-fl-modify .hero-compact .hero-search-wrapper { max-width: 1440px; }
   .wgfh-services button { min-width: 0; padding: 6px 7px 5px; font-size: 11.5px; }
 }
 @media (min-width: 900px) {

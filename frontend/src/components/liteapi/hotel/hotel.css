@@ -182,6 +182,18 @@
 .wgh-cta:hover { transform: translateY(-1px); filter: brightness(1.05); }
 .wgh-card-photo:focus-visible, .wgh-cta:focus-visible { outline: 3px solid #F5B82E; outline-offset: 2px; }
 @media (max-width: 1199.98px) { .wgh-card { grid-template-columns: 210px minmax(0, 1fr) 190px; } }
+/* Wide screens: filters keep a fixed width, the list gets the rest; bigger photos and price column, taller cards */
+@media (min-width: 1500px) {
+  .wgh-results > .row > aside.col-lg-3 { width: 320px; }
+  .wgh-results > .row > aside.col-lg-3 + .col-lg-9 { width: auto; flex: 1 1 0; min-width: 0; }
+  .wgh-card { grid-template-columns: 290px minmax(0, 1fr) 236px; }
+  .wgh-card-photo { min-height: 224px; }
+}
+@media (min-width: 1850px) {
+  .wgh-results > .row > aside.col-lg-3 { width: 340px; }
+  .wgh-card { grid-template-columns: 320px minmax(0, 1fr) 250px; }
+  .wgh-card-photo { min-height: 244px; }
+}
 @media (max-width: 767.98px) {
   .wgh-card { grid-template-columns: 1fr; }
   .wgh-card-photo { min-height: 190px; }

@@ -2149,7 +2149,7 @@ export default function Hero({
           z-index: 20;
         }
         .hero-compact .hero-inner-container { flex: none; }
-        .hero-compact .hero-search-wrapper { margin: 0 auto; max-width: 1240px; }
+        .hero-compact .hero-search-wrapper { margin: 0 auto; max-width: var(--wg-page-w, 1240px); }
         .hero-compact .hero-search-glass-card { margin-top: 0; padding: 0 228px 12px 12px; border-radius: 14px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35); animation: wgHeroCompactIn .45s cubic-bezier(.2,.8,.2,1); }
         @keyframes wgHeroCompactIn { from { opacity: 0; transform: translateY(-14px) scale(.985); } to { opacity: 1; transform: none; } }
         @media (prefers-reduced-motion: reduce) { .hero-compact .hero-search-glass-card { animation: none; } }

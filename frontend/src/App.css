@@ -139,6 +139,17 @@
   }
 }
 
+/* One width for every service page (results, details, booking) and its white header + search bar, so they line up.
+   It grows with the screen: small side margins on big monitors (user asked, 1 Jan 2027). */
+:root { --wg-page-w: 1320px; }
+@media (min-width: 1500px) { :root { --wg-page-w: 1440px; } }
+@media (min-width: 1700px) { :root { --wg-page-w: 1600px; } }
+@media (min-width: 1850px) { :root { --wg-page-w: 1720px; } }
+@media (min-width: 2200px) { :root { --wg-page-w: 2000px; } }
+@media (min-width: 1500px) and (max-width: 1599.98px) {
+  .container, .container-lg, .container-xl, .container-xxl { max-width: 1440px; }
+}
+
 /* Large desktop monitors (1600px+, e.g. 1920px / 2560px screens): widen the navbar and the
    page sections so content uses the screen instead of sitting in a narrow middle strip.
    Matches .hero-inner-container in Hero.jsx; small side margins only (user asked, 1 Jan 2027). (!important beats the navbar's inline maxWidth.) */

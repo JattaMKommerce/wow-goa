@@ -271,7 +271,7 @@ export default function HotelsPage({
   const hotelsToRender = filteredHotels;
 
   return (
-    <div className="wowgoa-hotels-container animate-fade-in-up pb-5" style={{ maxWidth: '1240px', margin: '0 auto' }}>
+    <div className="wowgoa-hotels-container animate-fade-in-up pb-5" style={{ maxWidth: 'calc(var(--wg-page-w, 1288px) - 48px)', margin: '0 auto' }}>
       <style>{PROXIMITY_CSS}</style>
 
       {/* ─── 0. NUITEE (LiteAPI) GOA HOTELS WITH LIVE PRICES: the main hotel list (only when backend/.env has LITEAPI_KEY) ─── */}
