@@ -8,7 +8,7 @@ import { TripSummary } from './FareSelectPanel';
 import { payWithRazorpay } from './razorpay';
 import SeatMap from './SeatMap';
 import { setVoiceCtx, useVoiceCmd, voiceNote } from '../hotel/voiceBus';
-import { jennyMode } from '../hotel/VoiceAssistant';
+import { jennyMode, jennyServices } from '../hotel/VoiceAssistant';
 import './flight.css';
 
 const TYPE_LABEL = { ADT: 'Adult', CHD: 'Child', INF: 'Infant' };
@@ -294,7 +294,7 @@ export default function FlightCheckout({ ver, query, demo = false, onBack, onBoo
   // Jenny says what comes next on each step of the booking
   const spokeStep = useRef('');
   useEffect(() => {
-    if (!jennyMode.on || spokeStep.current === step) return;
+    if (!jennyMode.on || !jennyServices.flights || spokeStep.current === step) return;
     const first = spokeStep.current === '';
     spokeStep.current = step;
     const n = pax.length > 1 ? ` of ${paxLabel(0).toLowerCase()}` : '';

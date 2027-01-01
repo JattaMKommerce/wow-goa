@@ -23,6 +23,15 @@ class HotelVoiceAI
     const MAX_AUDIO_BYTES = 3000000;   // about 1-2 minutes of compressed speech; the page stops at 30 s
     const DEFAULT_DAILY = 3000;
     const AUDIO_TYPES = ['webm' => 'audio/webm', 'ogg' => 'audio/ogg', 'mp4' => 'audio/mp4', 'm4a' => 'audio/m4a', 'mp3' => 'audio/mpeg', 'wav' => 'audio/wav'];
+    /**
+     * What Jenny (video call) handles now. Only hotels + general WOW GOA answers from her notebook library
+     * (jenny_knowledge.php); the other services are switched on one by one (user, 1 Jan 2027) by adding
+     * 'flights' (search + booking) and / or 'services' (cars, bikes, taxi, packages, tours... via Luzia) here
+     * or in .env: JENNY_SERVICES=hotels,flights,services
+     */
+    const JENNY_SERVICES = ['hotels'];
+    const JENNY_NOT_YET = 'For now I can help you with hotels in Goa. For other services, please use the menu at the top of the page.';
+
     const ACTIONS = ['search', 'open', 'photos', 'rooms', 'room_info', 'book', 'guest', 'confirm_ask', 'confirm', 'scroll', 'back', 'service', 'flight', 'none'];
     const SERVICE_TOPICS = ['car', 'bike', 'taxi', 'package', 'activity', 'guide', 'visa', 'flight', 'trip', 'policy', 'booking', 'other'];
     const REPLY_WORDS = 30;      // spoken replies are cut to this many words (whole sentences)
@@ -35,6 +44,7 @@ class HotelVoiceAI
         'Closing the flight details.' => 'फ़्लाइट की जानकारी बंद कर रही हूँ।',
         'Going back to the flights.' => 'फ़्लाइट्स पर वापस जा रही हूँ।',
         'On which date would you like to fly?' => 'आप किस तारीख को जाना चाहेंगे?',
+        'For now I can help you with hotels in Goa. For other services, please use the menu at the top of the page.' => 'अभी मैं गोवा के होटल में आपकी मदद कर सकती हूँ। दूसरी सेवाओं के लिए कृपया पेज के ऊपर का मेनू देखिए।',
         'Sure. Tell me where you want to fly, from Goa to which city, and the date.' => 'ज़रूर। बताइए, गोवा से किस शहर जाना है, और किस तारीख को?',
         'Online booking for these flights is coming soon. To book now, please contact WOW GOA.' => 'इन फ़्लाइट्स की ऑनलाइन बुकिंग जल्द शुरू होगी। अभी बुक करने के लिए कृपया WOW GOA से संपर्क करें।',
         'Tell me a new route and date, or say fastest, non stop, or book the first flight.' => 'नया रूट और तारीख बताइए, या बोलिए सबसे तेज़, नॉन स्टॉप, या पहली फ़्लाइट बुक करो।',
@@ -215,6 +225,11 @@ class HotelVoiceAI
         // Jenny: the last turns were about another service (cars, a trip plan...): a follow-up ("15 January", "4 people",
         // "the second one", "yes") continues it with the website's assistant, not with the hotels
         $svc = in_array($p['service_topic'] ?? '', self::SERVICE_TOPICS, true) ? (string)$p['service_topic'] : '';
+        // Jenny: only the services switched on for her (hotels for now); general WOW GOA questions from her notebook facts
+        $jFlights = !$matchSpoken || self::jennyHas('flights');
+        $jServices = !$matchSpoken || self::jennyHas('services');
+        if (!$jServices) $svc = '';
+        $facts = (!$jServices && $matchSpoken) ? self::jennyFacts($heard . ' ' . implode(' ', array_slice($history, -1))) : '';
         $today = new DateTime('now', new DateTimeZone('Asia/Kolkata'));
         $user = "CUSTOMER SAID: " . $heard . "\n"
             . ($matchSpoken ? "TODAY: " . $today->format('Y-m-d (l)') . "\n" : '')
@@ -222,13 +237,14 @@ class HotelVoiceAI
                 . "gives dates, numbers, names, a choice, yes/no), use {\"type\":\"service\",\"topic\":\"" . $svc . "\"}. Use a hotel action only if they clearly ask about hotels.\n" : '')
             . ($lang !== '' ? "SPEECH LANGUAGE (detected): " . $lang . "\n" : '')
             . ($hotelFacts !== '' ? "HOTEL FACTS (the open hotel's own data; answer questions about this hotel from these and CONTEXT only):\n" . $hotelFacts . "\n" : '')
+            . ($facts !== '' ? "WOW GOA FACTS (for general questions about WOW GOA; say them in your own short words):\n" . $facts . "\n" : '')
             . ($history ? "EARLIER IN THIS CHAT:\n" . implode("\n", $history) . "\n" : '')
             . "CONTEXT (what the page shows now):\n" . json_encode($ctx, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
             . ($recorded ? "\n\nRECORDED LINES (id: text). Also return \"line\": the id of the ONE recorded line that says what your reply means "
                 . "(same meaning, not just the same topic), else \"\":\n" . implode("\n", array_map(fn($k, $v) => "$k: $v", array_keys($recorded), $recorded)) : '');
         $page0 = (string)($ctx['page'] ?? 'list');
         // Jenny on the flight booking page: she takes the traveller details step by step (question -> normal answer below)
-        if ($matchSpoken && $page0 === 'flight_checkout' && is_array($ctx['flight_checkout'] ?? null)) {
+        if ($matchSpoken && $jFlights && $page0 === 'flight_checkout' && is_array($ctx['flight_checkout'] ?? null)) {
             $fcOut = self::flightCheckout($heard, $ctx['flight_checkout'], $lang, (string)($p['conv_lang'] ?? ''));
             if ($fcOut !== null) return ['success' => true, 'heard' => $heard, 'focus' => null, 'line' => ''] + $fcOut;
         }
@@ -237,11 +253,13 @@ class HotelVoiceAI
         if ($matchSpoken) {
             $hist = (array)($p['history'] ?? []);
             // talking about another service just now: its follow-ups go there first ("the second one", "3 days", "yes")
-            $out = $svc !== ''
-                ? (self::quickService($heard, $svc) ?? self::quickFlight($heard, $ctx, $lang) ?? self::quickHotel($heard, $ctx, $lang, $hist))
-                : (self::quickFlight($heard, $ctx, $lang) ?? self::quickHotel($heard, $ctx, $lang, $hist) ?? self::quickService($heard, ''));
+            // a service Jenny does not do yet: one fixed line, no AI
+            if (!$jFlights || !$jServices) $out = self::notYetService($heard, $jFlights, $jServices);
+            if ($out === null) $out = $svc !== ''
+                ? (self::quickService($heard, $svc) ?? ($jFlights ? self::quickFlight($heard, $ctx, $lang) : null) ?? self::quickHotel($heard, $ctx, $lang, $hist))
+                : (($jFlights ? self::quickFlight($heard, $ctx, $lang) : null) ?? self::quickHotel($heard, $ctx, $lang, $hist) ?? ($jServices ? self::quickService($heard, '') : null));
         }
-        if ($out === null) $out = self::chat($matchSpoken ? self::spokenPrompt($page0) : self::turnPrompt($replyLang, $page0), $user, 450);
+        if ($out === null) $out = self::chat($matchSpoken ? self::spokenPrompt($page0, $jFlights, $jServices) : self::turnPrompt($replyLang, $page0), $user, 450);
         if ($out === null) return self::err('I am getting many questions right now. Please ask me again in a few seconds.', 502);
         // Jenny: the fixed lines below (booking questions, read-back) are put into the language the customer spoke.
         $wrongLang = false;
@@ -285,6 +303,13 @@ class HotelVoiceAI
         $listN = (int)($ctx['list_count'] ?? 0);
         $say = function ($en) use ($replyLang) { return self::tr($en, $replyLang); };
         $t = $action['type'];
+        if ($matchSpoken && (($t === 'service' && !$jServices) || ($t === 'flight' && !$jFlights))) {
+            // not switched on for Jenny yet: general WOW GOA questions keep the AI's answer, other services get the fixed line
+            $topic = (string)($action['topic'] ?? '');
+            $action = ['type' => 'none'];
+            if ($t === 'flight' || !in_array($topic, ['policy', 'booking', 'other'], true) || $reply === '') $reply = $say(self::JENNY_NOT_YET);
+            $t = 'none';
+        }
         if ($page === 'flight_checkout' && !in_array($t, ['none', 'back'], true)) {
             // the flight booking form: a question is answered; nothing else moves the page (no new search from here)
             $action = ['type' => 'none'];
@@ -586,7 +611,7 @@ class HotelVoiceAI
         return ['success' => true, 'reply' => implode(' ', array_column($lines, 'text')), 'lines' => $lines, 'lang' => $lang];
     }
 
-    private static function turnPrompt(string $replyLang = '', string $page = ''): string
+    private static function turnPrompt(string $replyLang = '', string $page = '', bool $flightsOn = true, bool $servicesOn = true): string
     {
         $t = <<<TXT
 You are the WOW GOA voice assistant on a website for booking hotels in Goa, India. Customers may speak any language; you always answer in simple English.
@@ -627,12 +652,12 @@ Actions (pick exactly one):
     "scroll down", "neeche", "नीचे करो", "aur dikhao" -> down; "scroll up", "upar", "ऊपर" -> up. Reply "" (empty) for scroll.
 - {"type":"back"}  go back to the list of stays. On the flights page: close the open fares window or flight details
     ("back", "close", "close this", "band karo", "वापस"), or leave the flight checkout.
-- {"type":"service","topic":"car"}  ANY question that is NOT about hotels / stays: topic "car" (self-drive cars), "bike" (bikes, scooters),
+[[SV]]- {"type":"service","topic":"car"}  ANY question that is NOT about hotels / stays: topic "car" (self-drive cars), "bike" (bikes, scooters),
     "taxi" (taxi, airport cab, driver), "package" (trip packages), "activity" (tours, activities, sightseeing, water sports, cruises),
     "guide" (tour guide), "visa", "flight" (flight rules only; searching flights is the flight action), "trip" (plan a trip with car + hotel + activities, itinerary), "policy" (cancellation, refund,
     payment, GST, deposit rules), "booking" (my bookings, voucher, booking status), "other" (anything else about WOW GOA or Goa travel).
     The website's own assistant answers it with real data: reply "" (empty) and no focus.
-- {"type":"flight","from":"GOI","to":"BOM","from_city":"Goa","to_city":"Mumbai","date":"2027-01-08","return_date":"","adults":1,"children":0,"sort":"","wish":"","clear":false,"view":0,"fare":0}
+[[/SV]][[FL]]- {"type":"flight","from":"GOI","to":"BOM","from_city":"Goa","to_city":"Mumbai","date":"2027-01-08","return_date":"","adults":1,"children":0,"sort":"","wish":"","clear":false,"view":0,"fare":0}
     search, sort or filter FLIGHTS (we only sell flights to or from Goa).
     New search: from / to = 3-letter IATA airport codes (Goa = GOI; GOX only if they say Mopa; Mumbai BOM, Delhi DEL, Bengaluru BLR,
       Hyderabad HYD, Chennai MAA, Kolkata CCU, Pune PNQ, Ahmedabad AMD, Jaipur JAI, Kochi COK ...); from_city / to_city = city names in English;
@@ -647,8 +672,12 @@ Actions (pick exactly one):
       fare: n to book fare n of the open fares window (CONTEXT.flights.fares, when fares_open is true): "the first fare", "book the saver fare".
 [[/FP]]    Any request to search / find / show / book flights uses this action (never "service"), even without a route: then leave from / to "".
     Reply: new search -> "Searching flights from Goa to Mumbai on 8 January."; sort / wish / clear -> "" (the new list is read out after).
-- {"type":"none"}  just answer (questions about the open hotel, the hotel booking, the flights shown) or ask what they want.
-[[FC]]- On the flight booking page (CONTEXT.page = "flight_checkout"; CONTEXT.flight_checkout = the chosen flight, its fare and the booking form):
+[[/FL]]- {"type":"none"}  just answer (questions about the open hotel, the hotel booking, the flights shown) or ask what they want.
+[[HO]]- For now you help ONLY with hotels in Goa and general questions about WOW GOA. General questions (contact, office, payment, cancellation,
+  refund, safety, app, sign in, my bookings, Goa tips): answer from WOW GOA FACTS with {"type":"none"}; if they do not have it, say you are
+  not sure and our team can help on call or WhatsApp. Flights, cars, bikes, scooters, taxis, packages, tours, activities, visa or a trip plan:
+  {"type":"none"} and reply exactly: "For now I can help you with hotels in Goa. For other services, please use the menu at the top of the page."
+[[/HO]][[FC]]- On the flight booking page (CONTEXT.page = "flight_checkout"; CONTEXT.flight_checkout = the chosen flight, its fare and the booking form):
   answer questions about that flight and fare from it (baggage, refund, times, price, what is still needed) with {"type":"none"}. Never search there.
 [[/FC]]
 Rules:
@@ -672,6 +701,9 @@ TXT;
             $t = (string)preg_replace('/\[\[' . $tag . '\]\](.*?)\[\[\/' . $tag . '\]\]/s', $on ? '$1' : '', $t);
         };
         $part('BK', $page === '' || in_array($page, ['hotel', 'booking'], true));
+        $part('FL', $flightsOn);
+        $part('SV', $servicesOn);
+        $part('HO', !$flightsOn || !$servicesOn);
         $part('FP', $page === '' || $page === 'flights');
         $part('FC', $page === 'flight_checkout');
         if ($replyLang === '') return $t;
@@ -687,7 +719,7 @@ TXT;
     }
 
     /** The same prompt, but the reply is in the language the customer spoke (Jenny's video call). */
-    private static function spokenPrompt(string $page = ''): string
+    private static function spokenPrompt(string $page = '', bool $flightsOn = true, bool $servicesOn = true): string
     {
         return str_replace(
             ['you always answer in simple English.', 'ALWAYS in simple English (even when the customer spoke another language)', 'Always reply in English.', 'Prices are Indian rupees (say "rupees").'],
@@ -695,7 +727,7 @@ TXT;
              'ALWAYS in the same language the customer just spoke; keep hotel names, place names and numbers as they are',
              "Always reply in the customer's own language.",
              'Prices are Indian rupees (say "rupees" in the customer\'s language).'],
-            self::turnPrompt('', $page)
+            self::turnPrompt('', $page, $flightsOn, $servicesOn)
         );
     }
 
@@ -965,6 +997,72 @@ TXT;
         $room = max(0, min(30, (int)($f['room'] ?? 0)));
         $sec = in_array($f['section'] ?? '', ['about', 'amenities', 'food', 'rooms', 'location', 'rules', 'reviews', 'photos'], true) ? $f['section'] : '';
         return ($n || $room || $sec !== '') ? ['n' => $n, 'room' => $room, 'section' => $sec] : null;
+    }
+
+    /** A service switched on for Jenny? ('hotels', 'flights', 'services'); .env JENNY_SERVICES overrides the list in the code. */
+    private static function jennyHas(string $s): bool
+    {
+        $env = trim((string)self::env('JENNY_SERVICES'));
+        $on = $env !== '' ? array_map('trim', explode(',', strtolower($env))) : self::JENNY_SERVICES;
+        return in_array($s, $on, true);
+    }
+
+    /**
+     * Jenny: the customer asks for a service she does not do yet (flights, cars, bikes, taxi, packages, tours, visa, trip plan).
+     * Word matching only (no AI): the fixed "hotels only for now" line. Null when it is about hotels or general WOW GOA questions.
+     */
+    private static function notYetService(string $heard, bool $flightsOn, bool $servicesOn): ?array
+    {
+        $t = mb_strtolower($heard);
+        $hi = (bool)preg_match('/[\x{0900}-\x{097F}]/u', $heard);
+        if (preg_match('/\b(hotels?|stays?|rooms?|resorts?|villas?|homestays?|hostels?|apartments?|check.?in|check.?out)\b|होटल|कमरा|कमरे|रूम|रिसॉर्ट/u', $t)) return null;
+        $hit = false;
+        if (!$flightsOn && preg_match('/\b(flights?|fly|flying|airfare|air ?tickets?|plane|airlines?|indigo|air india|akasa|spicejet)\b|फ्लाइट|फ़्लाइट|हवाई|विमान/u', $t)) $hit = true;
+        if (!$servicesOn && !$hit) {
+            $q = self::quickService($heard, '');
+            if ($q && !in_array($q['action']['topic'] ?? '', ['policy', 'booking', 'other'], true)) $hit = true;
+            if (preg_match('/कार|बाइक|स्कूटर|स्कूटी|टैक्सी|कैब|पैकेज|टूर|घूमने|वीज़ा|वीजा|गाइड|एक्टिविटी/u', $t)) $hit = true;
+        }
+        if (!$hit) return null;
+        return ['english' => $hi ? '' : $heard, 'lang' => $hi ? 'hi-IN' : 'en-IN', 'reply' => self::JENNY_NOT_YET, 'action' => ['type' => 'none'], 'quick' => true];
+    }
+
+    /** Jenny's notebook facts (jenny_knowledge.php) that match the question: the best 4 lines, or ''. */
+    private static function jennyFacts(string $q): string
+    {
+        static $rows = null;
+        if ($rows === null) {
+            $f = __DIR__ . '/jenny_knowledge.php';
+            $rows = is_file($f) ? (array)(include $f) : [];
+        }
+        if (!$rows) return '';
+        $t = mb_strtolower($q);
+        // Hindi words -> the English keywords of the facts
+        $map = ['रिफंड' => 'refund', 'पैसा वापस' => 'refund', 'पैसे वापस' => 'refund', 'कैंसल' => 'cancel', 'रद्द' => 'cancel', 'नंबर' => 'contact phone',
+            'फोन' => 'phone', 'फ़ोन' => 'phone', 'संपर्क' => 'contact', 'व्हाट्सएप' => 'whatsapp', 'ईमेल' => 'email', 'पेमेंट' => 'payment', 'भुगतान' => 'payment',
+            'यूपीआई' => 'upi', 'ऑफिस' => 'office address', 'पता' => 'address', 'सुरक्षित' => 'safe', 'भरोसा' => 'trust genuine', 'ऐप' => 'app',
+            'लॉगिन' => 'login sign', 'ओटीपी' => 'otp code', 'बुकिंग' => 'my bookings', 'मौसम' => 'best time weather', 'बारिश' => 'monsoon',
+            'बीच' => 'beaches', 'खाना' => 'food', 'नाइटलाइफ' => 'nightlife', 'पार्टी' => 'parties', 'चर्च' => 'churches', 'कितने दिन' => 'how many days',
+            'उत्तर गोवा' => 'north goa', 'दक्षिण गोवा' => 'south goa', 'कौन हो' => 'who are you', 'क्या कर सकती' => 'what can you do', 'डिस्काउंट' => 'discount',
+            'ऑफर' => 'offer', 'कूपन' => 'coupon', 'जीएसटी' => 'gst invoice', 'बिल' => 'bill', 'शिकायत' => 'complaint', 'इंसान' => 'talk to human',
+            'पालतू' => 'pets', 'कपल' => 'couple', 'चेक इन' => 'check in time'];
+        foreach ($map as $h => $en) if (mb_strpos($t, $h) !== false) $t .= ' ' . $en;
+        $stop = ['the', 'and', 'for', 'you', 'your', 'are', 'what', 'how', 'can', 'is', 'do', 'does', 'my', 'me', 'a', 'an', 'of', 'to', 'in', 'on', 'i', 'it', 'with', 'this', 'that', 'please', 'tell', 'about', 'want', 'goa', 'wow'];
+        $words = array_diff(preg_split('/[^a-z0-9]+/', $t) ?: [], $stop, ['']);
+        if (!$words) return '';
+        $scored = [];
+        foreach ($rows as $r) {
+            [$id, $ask, $body] = $r;
+            $score = 0.0;
+            foreach (array_filter(array_map('trim', explode(';', strtolower($ask)))) as $phrase) {
+                if ($phrase !== '' && strpos(' ' . $t . ' ', $phrase) !== false) $score += 3;
+                foreach (preg_split('/[^a-z0-9]+/', $phrase) ?: [] as $w) if (strlen($w) > 2 && in_array($w, $words, true)) $score += 1;
+            }
+            foreach (array_unique(preg_split('/[^a-z0-9]+/', strtolower($body)) ?: []) as $w) if (strlen($w) > 3 && in_array($w, $words, true)) $score += 0.3;
+            if ($score >= 1) $scored[] = [$score, $body];
+        }
+        usort($scored, function ($a, $b) { return $b[0] <=> $a[0]; });
+        return implode("\n", array_map(function ($x) { return '- ' . $x[1]; }, array_slice($scored, 0, 4)));
     }
 
     // ---------- Jenny on the flight booking page: she asks for each traveller's details and fills the form ----------

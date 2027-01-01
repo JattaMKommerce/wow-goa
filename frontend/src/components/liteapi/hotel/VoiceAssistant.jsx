@@ -41,6 +41,8 @@ function pageContext() {
  * speaker(text, onEnd, langCode), busy() -> she is still talking, stop() -> stop talking now.
  */
 export const jennyMode = { on: false, lang: '', speaker: null, busy: null, stop: null };
+/** What Jenny handles now (same as HotelVoiceAI::JENNY_SERVICES on the server): hotels only; flights / services one by one. */
+export const jennyServices = { flights: false, services: false };
 
 const talking = () => {
   if (jennyMode.on && jennyMode.busy && jennyMode.busy()) return true;
