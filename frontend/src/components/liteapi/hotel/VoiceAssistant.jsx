@@ -34,6 +34,8 @@ function pageContext() {
     list: page === 'list' ? list : list.slice(0, 5).map((h) => ({ n: h.n, name: h.name })),
     hotel: c.hotel || null,
     booking: c.review || null,
+    // the hotel search now (dates, guests), so "change the dates" knows what is there
+    stay: page === 'flights' || page === 'flight_checkout' ? null : (c.stay || null),
     flights: page === 'flight_checkout' ? null : (c.flights || null),
     flight_checkout: c.flight_checkout || null,
   };
@@ -164,6 +166,9 @@ export function useVoiceAssistant(ready = true, opts = {}) {
   const nextT = useRef(null);
   const lastVoice = useRef(0);     // when the customer last spoke (for the 5-minute safety)
   const deadMic = useRef(0);       // listens in a row with no sound at all (mic muted / wrong mic)
+  const hangUp = useRef(false);    // the customer said bye: the call ends once her goodbye is done
+  const typingRef = useRef(false); // the customer is typing: the mic does not listen (key clicks are not questions)
+  const [typing, setTyping] = useState(false);
   const msgsRef = useRef(msgs);
   msgsRef.current = msgs;
   const waitHotel = useRef(null);  // after "open": describe the hotel once its page has loaded
@@ -191,9 +196,9 @@ export function useVoiceAssistant(ready = true, opts = {}) {
   // Mic on: after every answer, listen again (once the assistant has finished talking).
   const scheduleNext = () => {
     clearTimeout(nextT.current);
-    if (!liveRef.current || muteRef.current) return;
+    if (!liveRef.current || muteRef.current || typingRef.current) return;
     nextT.current = setTimeout(() => {
-      if (!liveRef.current || muteRef.current || rec.current || statusRef.current !== 'idle') return;
+      if (!liveRef.current || muteRef.current || typingRef.current || rec.current || statusRef.current !== 'idle') return;
       if (talking()) { scheduleNext(); return; }
       if (listenRef.current) listenRef.current();
     }, NEXT_MS);
@@ -451,6 +456,7 @@ export function useVoiceAssistant(ready = true, opts = {}) {
   };
 
   const ask = (payload) => {
+    hangUp.current = false;
     stopTour();
     setStatus('thinking'); setErr('');
     const history = msgsRef.current.filter((m) => m.role !== 'note').slice(-6).map((m) => ({ role: m.role === 'ai' ? 'ai' : 'customer', text: m.text, act: m.act || '' }));
@@ -466,7 +472,7 @@ export function useVoiceAssistant(ready = true, opts = {}) {
         const msg = lost(res) ? 'Sorry, my connection dropped for a moment. Please say that again.'
           : ((res && res.error) || 'The assistant did not answer. Please try again.');
         // The mic only heard her own voice from the speakers: just listen again, quietly
-        if (liveRef.current && /own voice/i.test(msg)) { setStatus('idle'); return; }
+        if (liveRef.current && /own voice|only noise/i.test(msg)) { setStatus('idle'); return; }
         // Mic on and it only heard noise: listen again (Jenny shows that she did not catch it, so it never looks stuck)
         if (liveRef.current && /did not catch|didn't catch|too short/i.test(msg)) {
           const sorry = jennyMode.lang === 'hi' ? 'माफ़ कीजिए, मैं सुन नहीं पाई। कृपया फिर से बोलिए।' : "Sorry, I didn't catch that. Please say it again.";
@@ -503,6 +509,13 @@ export function useVoiceAssistant(ready = true, opts = {}) {
       // Not about hotels (cars, bikes, packages, tours, taxi, visa, a trip plan...): Luzia's brain answers, Jenny says it
       if (isJenny && a.type === 'service') { askLuzia(res, a.topic); return; }
       if (isJenny && a.type === 'flight') { runFlight(a, res); return; }
+      // "bye" / "end the call": the mic stops at once, she says goodbye, then the call ends
+      if (a.type === 'end') {
+        micOff();
+        hangUp.current = true;
+        say(res.reply || 'Thank you for calling WOW GOA. Goodbye!', 'end');
+        return;
+      }
       if (a.type !== 'none') serviceTopic.current = '';
       if (a.type === 'scroll') { scrollPage(a.dir); setStatus('idle'); return; } // move the page, no talking
       // "Show the rooms of this hotel" while the list is still showing: open the hotel first, then go to its rooms
@@ -520,7 +533,10 @@ export function useVoiceAssistant(ready = true, opts = {}) {
       }
       // Jenny: a plain answer that has a recorded line shows that line's own words (nothing guessed on screen)
       const spoken = isJenny && optsRef.current.lineFor ? optsRef.current.lineFor(a, res) : '';
-      say(a.type === 'none' && spoken ? spoken : res.reply, a.type, spoken);
+      // the screen shows the mobile number and email as written (9916..., raj@gmail.com); she says them digit by digit
+      const shown = res.show && res.show !== res.reply ? String(res.show) : '';
+      if (shown) say(shown, a.type, res.reply);
+      else say(a.type === 'none' && spoken ? spoken : res.reply, a.type, spoken);
       // Jenny may first open the right page (e.g. hotels from the home page), then send the command
       const handled = a.type !== 'none' && optsRef.current.beforeCmd ? optsRef.current.beforeCmd({ ...a, ...turn }) : false;
       if (a.type !== 'none' && !handled) sendVoiceCmd({ ...a, ...turn });
@@ -685,9 +701,20 @@ export function useVoiceAssistant(ready = true, opts = {}) {
     return () => clearTimeout(t);
   }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // After her goodbye has been said (or shown, with the sound off): the call ends
+  useEffect(() => {
+    if (status !== 'idle' || !hangUp.current) return undefined;
+    const t = setTimeout(() => {
+      if (!hangUp.current || statusRef.current !== 'idle') return;
+      hangUp.current = false;
+      if (optsRef.current.onHangUp) optsRef.current.onHangUp(); else end();
+    }, 900);
+    return () => clearTimeout(t);
+  }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
+
   /** Jenny's call: stop talking now and listen to the customer (they talked over her, or tapped "Let me speak"). */
   const interrupt = (barge = false, pre = null) => {
-    if (!liveRef.current || muteRef.current || statusRef.current !== 'speaking') { dropRecorder(pre); return; }
+    if (!liveRef.current || muteRef.current || typingRef.current || statusRef.current !== 'speaking') { dropRecorder(pre); return; }
     stopSpeaking();
     clearTimeout(nextT.current);
     statusRef.current = 'idle';
@@ -702,7 +729,7 @@ export function useVoiceAssistant(ready = true, opts = {}) {
   // voice is really playing (jennyMode.audible): the customer must be clearly louder than it, for about half a
   // second. Recording starts at the first loud sound, so the customer's first words are kept.
   useEffect(() => {
-    if (!isJenny || status !== 'speaking' || !live || muted) return undefined;
+    if (!isJenny || status !== 'speaking' || !live || muted || typing) return undefined;
     const st = stream.current;
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!st || !st.active || !AC) return undefined;
@@ -751,7 +778,25 @@ export function useVoiceAssistant(ready = true, opts = {}) {
       requestAnimationFrame(loop);
     } catch (e) { /* no meter: the "Let me speak" button still works */ }
     return () => { stopped = true; dropCand(); if (ac) ac.close().catch(() => {}); };
-  }, [isJenny, status, live, muted]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isJenny, status, live, muted, typing]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /**
+   * The customer is typing (on) or stopped (off): while typing the mic does not listen and talking over her is not
+   * checked, so key clicks and the room are never sent as a question. Off: it listens again once she is quiet.
+   */
+  const holdMic = (on) => {
+    const v = Boolean(on);
+    if (typingRef.current === v) return;
+    typingRef.current = v;
+    setTyping(v);
+    if (v) {
+      clearTimeout(nextT.current);
+      abortListen(); // a listen that is open now holds key clicks, not a question
+    } else {
+      lastVoice.current = Date.now();
+      if (statusRef.current === 'idle') scheduleNext();
+    }
+  };
 
   /**
    * A typed question (the customer cannot talk now): the same brain and the same answers as speaking.
@@ -799,6 +844,7 @@ export function useVoiceAssistant(ready = true, opts = {}) {
   };
   const reset = () => {
     stopSpeaking(); setMsgs([]); setErr('');
+    typingRef.current = false; setTyping(false);
     if (statusRef.current === 'speaking') setStatus('idle');
   };
 
@@ -806,6 +852,7 @@ export function useVoiceAssistant(ready = true, opts = {}) {
   const lastMe = [...msgs].reverse().find((m) => m.role === 'me') || null;
   return {
     status, live, muted, callStart, level, err, speakOn, toggleSpeak, toggleMute, end, mic, reset, interrupt: () => interrupt(false), askText,
+    holdMic, typing,
     used: msgs.length > 0, lastAi, lastMe, available: canRecord(), msgs,
   };
 }

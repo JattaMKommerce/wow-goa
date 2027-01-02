@@ -35,7 +35,8 @@ class HotelVoiceAI
     // Other languages (not English / Hindi): each translation is saved, so the same line never uses the free AI twice
     const TR_CACHE_DAYS = 30;
 
-    const ACTIONS = ['search', 'open', 'photos', 'rooms', 'room_info', 'book', 'guest', 'confirm_ask', 'confirm', 'scroll', 'back', 'service', 'flight', 'none'];
+    const ACTIONS = ['search', 'open', 'photos', 'rooms', 'room_info', 'book', 'guest', 'confirm_ask', 'confirm', 'scroll', 'back', 'service', 'flight', 'dates', 'end', 'none'];
+    const GOODBYE = 'Thank you for calling WOW GOA. Goodbye!';
     const SERVICE_TOPICS = ['car', 'bike', 'taxi', 'package', 'activity', 'guide', 'visa', 'flight', 'trip', 'policy', 'booking', 'other'];
     const REPLY_WORDS = 30;      // spoken replies are cut to this many words (whole sentences)
     const AMENITIES = ['pool', 'spa', 'beach', 'free_wifi', 'free_parking', 'family', 'pets', 'bar', 'restaurant', 'airport_shuttle', 'lake_view', 'room_service', 'easy_checkin'];
@@ -69,6 +70,11 @@ class HotelVoiceAI
         'Online booking is not open on this site yet. Please call or WhatsApp WOW GOA to book.' => 'इस साइट पर अभी ऑनलाइन बुकिंग शुरू नहीं हुई है। बुक करने के लिए WOW GOA को कॉल या WhatsApp कीजिए।',
         'Please pay with the UPI QR and type the UTR number, then say confirm.' => 'कृपया UPI QR से पेमेंट करके UTR नंबर लिखिए, फिर बोलिए कन्फ़र्म।',
         'We only have flights to or from Goa. Which city do you want to fly to from Goa?' => 'हमारे पास सिर्फ़ गोवा से या गोवा के लिए फ़्लाइट्स हैं। आप गोवा से किस शहर जाना चाहेंगे?',
+        'Thank you for calling WOW GOA. Goodbye!' => 'WOW GOA को कॉल करने के लिए धन्यवाद। नमस्ते!',
+        'Which dates would you like? For example, 20 to 22 January.' => 'आप किन तारीखों के लिए रुकना चाहेंगे? जैसे, 20 से 22 जनवरी।',
+        'Which date do you want to check in? For example, 20 January.' => 'आप किस तारीख को चेक-इन करना चाहेंगे? जैसे, 20 जनवरी।',
+        'Please choose 30 nights or fewer.' => 'कृपया 30 रातों या उससे कम का स्टे चुनिए।',
+        'Please choose dates within the next year.' => 'कृपया अगले एक साल के अंदर की तारीखें चुनिए।',
     ];
     // City -> airport, to correct a wrong code from the AI (e.g. "GOA" is Genoa, Italy; Goa is GOI)
     const CITY_AIRPORTS = ['goa' => 'GOI', 'dabolim' => 'GOI', 'mopa' => 'GOX', 'north goa' => 'GOX', 'mumbai' => 'BOM', 'bombay' => 'BOM',
@@ -314,6 +320,8 @@ class HotelVoiceAI
         if (mb_strlen($heard) < 2) return self::err('Sorry, I did not catch that. Please try again.', 400);
         // Her own voice came back through the mic (laptop speakers, no headphones): never answer her own words.
         if ($audio !== '' && self::isOwnEcho($heard, $p['history'] ?? [])) return self::err('I heard my own voice.', 409);
+        // Noise the speech-to-text turned into words (keys, breath, a fan): never answered, she just listens again
+        if ($audio !== '' && self::isNoise($heard)) return self::err('Only noise.', 409);
 
         // Jenny (video call): she answers in the language the customer just spoke, not the website's language.
         $matchSpoken = !empty($p['match_spoken']);
@@ -349,7 +357,7 @@ class HotelVoiceAI
         $facts = (!$jServices && $matchSpoken) ? self::jennyFacts($heard . ' ' . implode(' ', array_slice($history, -1))) : '';
         $today = new DateTime('now', new DateTimeZone('Asia/Kolkata'));
         $user = "CUSTOMER SAID: " . $heard . "\n"
-            . ($matchSpoken ? "TODAY: " . $today->format('Y-m-d (l)') . "\n" : '')
+            . "TODAY: " . $today->format('Y-m-d (l)') . "\n"
             . ($svc !== '' ? "ONGOING TOPIC: the customer is talking about \"" . $svc . "\" (not hotels) with the website's assistant. If this continues it (answers its question, "
                 . "gives dates, numbers, names, a choice, yes/no), use {\"type\":\"service\",\"topic\":\"" . $svc . "\"}. Use a hotel action only if they clearly ask about hotels.\n" : '')
             . ($lang !== '' ? "SPEECH LANGUAGE (detected): " . $lang . "\n" : '')
@@ -360,8 +368,10 @@ class HotelVoiceAI
             . ($recorded ? "\n\nRECORDED LINES (id: text). Also return \"line\": the id of the ONE recorded line that says what your reply means "
                 . "(same meaning, not just the same topic), else \"\":\n" . implode("\n", array_map(fn($k, $v) => "$k: $v", array_keys($recorded), $recorded)) : '');
         $page0 = (string)($ctx['page'] ?? 'list');
+        // "bye", "end the call": a goodbye and the call ends (no AI call), on every page
+        $bye = self::quickEnd($heard, $lang);
         // Jenny on the flight booking page: she takes the traveller details step by step (question -> normal answer below)
-        if ($matchSpoken && $jFlights && $page0 === 'flight_checkout' && is_array($ctx['flight_checkout'] ?? null)) {
+        if ($bye === null && $matchSpoken && $jFlights && $page0 === 'flight_checkout' && is_array($ctx['flight_checkout'] ?? null)) {
             $fcOut = self::flightCheckout($heard, $ctx['flight_checkout'], $lang, (string)($p['conv_lang'] ?? ''));
             if ($fcOut !== null) {
                 // another language (not English / Hindi): her fixed checkout line is said in it (saved translations)
@@ -372,12 +382,17 @@ class HotelVoiceAI
                     $fcOut['reply'] = self::inLang((string)$fcOut['reply'], self::jennyLangName($fcCode), false); // not saved: names, dates of birth
                     $fcOut['lang'] = self::langTag($fcCode);
                 }
+                // the screen shows the mobile number and email as written (9916..., raj@gmail.com), not as she says them
+                if (self::$fcShowMap) {
+                    $show = strtr((string)$fcOut['reply'], self::$fcShowMap);
+                    if ($show !== $fcOut['reply']) $fcOut['show'] = $show;
+                }
                 return ['success' => true, 'heard' => $heard, 'focus' => null, 'line' => ''] + $fcOut;
             }
         }
         // Simple commands on the flights page (sort, filters, open fares, close) need no AI call
-        $out = null;
-        if ($matchSpoken) {
+        $out = $bye;
+        if ($out === null && $matchSpoken) {
             $hist = (array)($p['history'] ?? []);
             // talking about another service just now: its follow-ups go there first ("the second one", "3 days", "yes")
             // a service Jenny does not do yet: one fixed line, no AI
@@ -414,13 +429,14 @@ class HotelVoiceAI
         $action = self::cleanAction(is_array($out['action'] ?? null) ? $out['action'] : []);
         if ($matchSpoken && $action['type'] === 'service' && ($action['topic'] ?? '') === 'flight') $action = self::cleanAction(['type' => 'flight']);
         $english = mb_substr(trim((string)($out['english'] ?? '')), 0, 200);
-        if ($english === '' && !preg_match('/[^\x00-\x7F]/u', $heard)) $english = $heard;
+        // said or typed in English: shown as the customer's own words (never "customer wants to ...")
+        if (!preg_match('/[^\x00-\x7F]/u', $heard) && ($english === '' || self::englishShare($heard) >= 0.25 || preg_match('/^(the )?customer\b/i', $english))) $english = $heard;
         $reply = self::shortReply((string)($out['reply'] ?? ''), $action['type'] === 'room_info' ? 40 : self::REPLY_WORDS);
         if ($action['type'] === 'scroll') $reply = ''; // just move the page, no talking
         if (!empty($out['quick'])) { if ($reply !== '') $reply = self::tr($reply, $replyLang); } // fixed line of a no-AI command
         elseif ($wrongLang && $reply !== '') $reply = self::inLang($reply, $replyLang !== '' ? $replyLang : 'English'); // the AI wrote in a stray language
         $focus = self::cleanFocus(is_array($out['focus'] ?? null) ? $out['focus'] : []);
-        if (in_array($action['type'], ['search', 'open', 'back', 'scroll', 'book', 'guest', 'confirm', 'confirm_ask'], true)) $focus = null;
+        if (in_array($action['type'], ['search', 'open', 'back', 'scroll', 'book', 'guest', 'confirm', 'confirm_ask', 'dates', 'end'], true)) $focus = null;
 
         // Page check: an action that cannot work on the page the customer is on never reaches the page (no wrong jumps)
         $page = (string)($ctx['page'] ?? 'list');
@@ -530,6 +546,42 @@ class HotelVoiceAI
             }
             $focus = null;
         }
+        // Hotel stay dates / guests: checked here, and she only says she changed them when the page really does it
+        if ($action['type'] === 'dates' && in_array($page, ['flights', 'flight_checkout'], true)) {
+            $action = ['type' => 'none'];
+            $reply = $say('For flights, tell me the new date, like flights to Mumbai on 20 January.');
+        } elseif (in_array($action['type'], ['dates', 'search'], true)) {
+            $stay = is_array($ctx['stay'] ?? null) ? $ctx['stay'] : [];
+            $bad = self::fixStayDates($action, $today->format('Y-m-d'), (int)($stay['nights'] ?? 2));
+            if ($bad !== '') {
+                $action = ['type' => 'none'];
+                $reply = $say($bad);
+            } elseif ($action['type'] === 'dates') {
+                $newDates = $action['checkin'] !== '' && ($action['checkin'] !== (string)($stay['checkin'] ?? '') || $action['checkout'] !== (string)($stay['checkout'] ?? ''));
+                $newAdults = $action['adults'] > 0 && $action['adults'] !== (int)($stay['adults'] ?? 0);
+                $newRooms = $action['rooms'] > 0 && $action['rooms'] !== (int)($stay['rooms'] ?? 0);
+                if (!$newDates && !$newAdults && !$newRooms) {
+                    $action = ['type' => 'none'];
+                    $reply = !empty($stay['checkin']) && !empty($stay['checkout'])
+                        ? $say('Your stay is already ' . self::stayRange((string)$stay['checkin'], (string)$stay['checkout']) . '. Which dates would you like instead?')
+                        : $say('Which dates would you like? For example, 20 to 22 January.');
+                } else {
+                    $what = [];
+                    if ($newDates) $what[] = self::stayRange($action['checkin'], $action['checkout']);
+                    if ($newAdults) $what[] = 'for ' . $action['adults'] . ' adult' . ($action['adults'] === 1 ? '' : 's');
+                    if ($newRooms) $what[] = $action['rooms'] . ' room' . ($action['rooms'] === 1 ? '' : 's');
+                    $line = 'Changing your stay to ' . implode(', ', $what) . '.';
+                    if ($page === 'hotel') $line .= ' The room prices will update in a moment.';
+                    if ($page === 'booking') $line .= ' Prices change with the dates, so please choose your room again.';
+                    $reply = $say($line);
+                }
+            }
+            $focus = null;
+        }
+        if ($action['type'] === 'end') { $focus = null; if (trim($reply) === '') $reply = $say(self::GOODBYE); }
+        // The AI asked "Shall I confirm the booking?" on its own (not the real read-back): it becomes the real read-back,
+        // with the hotel, room, dates and price the page really has
+        if ($action['type'] === 'none' && $page === 'booking' && stripos($reply, 'confirm the booking') !== false) $action = ['type' => 'confirm_ask'];
         if ($action['type'] === 'none' && in_array($t, ['open', 'photos', 'rooms', 'room_info', 'book', 'guest', 'confirm_ask', 'confirm'], true)) $focus = null;
 
         if ($action['type'] === 'flight' && !$matchSpoken) $action = ['type' => 'service', 'topic' => 'flight'];
@@ -586,7 +638,8 @@ class HotelVoiceAI
             foreach (array_reverse((array)($p['history'] ?? [])) as $h) {
                 if (is_array($h) && ($h['role'] ?? '') === 'ai') { $lastAi = (string)($h['text'] ?? ''); $lastAct = (string)($h['act'] ?? ''); break; }
             }
-            $readBack = stripos($lastAi, 'confirm the booking?') !== false || $lastAct === 'confirm_ask';
+            // only her real read-back counts (act confirm_ask), never an AI line that merely sounds like it
+            $readBack = $lastAct === 'confirm_ask' && $lastAi !== '';
             if (!$bk || !empty($bk['booked'])) {
                 $action = ['type' => 'none'];
             } elseif ($missing) {
@@ -746,7 +799,7 @@ class HotelVoiceAI
         $t = <<<TXT
 You are the WOW GOA voice assistant on a website for booking hotels in Goa, India. Customers may speak any language; you always answer in simple English.
 Answer ONLY with one JSON object:
-{"english": "what the customer asked, in short plain English",
+{"english": "the customer's own words in English, first person, as they said them (if they spoke English, copy their words)",
  "lang": "language code of the language the customer spoke, e.g. hi-IN, mr-IN, en-IN, ru-RU",
  "reply": "what you say back, ALWAYS in simple English (even when the customer spoke another language). ONE short sentence, at most 20 words (room_info: at most 2 short sentences). No lists, no markdown, no emojis",
  "action": { ... one action ... },
@@ -759,7 +812,8 @@ focus = what your reply is about, so the page can scroll to it and show it to th
   e.g. "does it have a pool?" -> "amenities"; "is breakfast included?" -> "food"; "how far is the beach?" -> "location"; "check-in time?" -> "rules"; "what do guests say?" -> "reviews".
 
 Actions (pick exactly one):
-- {"type":"search","query":"","stars":[],"sort":"","amenities":[],"meals":[],"area":""}  find stays in Goa.
+- {"type":"search","query":"","stars":[],"sort":"","amenities":[],"meals":[],"area":"","checkin":"","checkout":"","adults":0,"rooms":0}  find stays in Goa.
+    checkin / checkout: YYYY-MM-DD from TODAY only if they said the stay dates, else ""; adults / rooms: only if said, else 0.
     stars: wanted star ratings, numbers 2 to 5 ("best 5 star hotel" -> [5]).
     sort: "rating" (best / top rated), "price" (cheapest), "price_desc" (most expensive), "beach" (nearest the beach), "popular", or "".
     amenities: only from this list: pool, spa, beach, free_wifi, free_parking, family, pets, bar, restaurant, airport_shuttle, lake_view, room_service.
@@ -778,7 +832,11 @@ Actions (pick exactly one):
     reply with ONE sentence reading back hotel, room, dates and total rupees, ending "Shall I confirm the booking?".
 - {"type":"confirm"}  ONLY when your previous reply asked "Shall I confirm the booking?" and the customer now clearly says yes
     (yes / haan / confirm / book it / ok). Reply "Booking it now." Never use confirm in any other case.
-[[/BK]]- {"type":"scroll","dir":"down"}  move the page: dir "down" / "up" (one screen), "top" or "bottom".
+[[/BK]]- {"type":"dates","checkin":"2027-01-20","checkout":"2027-01-22","adults":0,"rooms":0}  change the hotel stay dates or the number of
+    adults / rooms (on the list, the open hotel or the hotel booking page): "book from 20 to 22 January", "change the dates", "make it 3 adults".
+    Dates YYYY-MM-DD from TODAY; only check-in said: checkout "". adults / rooms 0 = no change. Reply "" (the page changes, then she says it).
+- {"type":"end"}  the customer wants to end the call or says goodbye ("bye", "end the call", "that's all, thanks"). Reply a short goodbye.
+- {"type":"scroll","dir":"down"}  move the page: dir "down" / "up" (one screen), "top" or "bottom".
     "scroll down", "neeche", "नीचे करो", "aur dikhao" -> down; "scroll up", "upar", "ऊपर" -> up. Reply "" (empty) for scroll.
 - {"type":"back"}  go back to the list of stays. On the flights page: close the open fares window or flight details
     ("back", "close", "close this", "band karo", "वापस"), or leave the flight checkout.
@@ -800,6 +858,8 @@ Actions (pick exactly one):
         "under 5000", "IndiGo", "arriving in the evening"; clear: true to remove all filters ("show all flights");
       view: n to open the fares of flight n (CONTEXT.flights.top n) to book it ("book the first flight", "prices of the second one").
       fare: n to book fare n of the open fares window (CONTEXT.flights.fares, when fares_open is true): "the first fare", "book the saver fare".
+      CONTEXT.flights.booked (when there) is the flight booking the customer just made: booking ID, PNR, route, total, email.
+      Questions about it ("is it booked?", "my booking ID?") are answered from it with {"type":"none"}; if test is true it is a test booking, not valid for travel.
 [[/FP]]    Any request to search / find / show / book flights uses this action (never "service"), even without a route: then leave from / to "".
     Reply: new search -> "Searching flights from Goa to Mumbai on 8 January."; sort / wish / clear -> "" (the new list is read out after).
 [[/FL]]- {"type":"none"}  just answer (questions about the open hotel, the hotel booking, the flights shown) or ask what they want.
@@ -816,6 +876,7 @@ Rules:
 - "first / second / third" means n = 1 / 2 / 3 in the list shown.
 - Prices are Indian rupees (say "rupees").
 - You never pay and never cancel.
+- Never say you did something (changed the dates, booked, filled the form, opened a page) unless your action does it: "none" changes nothing.
 [[BK]]- If CONTEXT.booking.payment_needed is true and utr_filled is false, the customer must first
   pay with the UPI QR and type the UTR number themselves: tell them that instead of confirming.
 - Booking flow: book -> guest details -> confirm_ask (read back) -> customer says yes -> confirm.
@@ -1279,11 +1340,29 @@ TXT;
         if (!empty($fc['expired'])) return $done($pick('The held fare has expired. Say go back, and choose the flight again for a fresh price.', 'होल्ड किया गया किराया खत्म हो गया है। वापस जाओ बोलिए, और फ्लाइट फिर से चुनिए।'));
         if (!empty($fc['busy'])) return $done($pick('One moment, please. I am holding your fare.', 'एक पल रुकिए, आपका किराया होल्ड कर रही हूँ।'));
 
+        // "scroll down / up / to the top": move the page (every step), no talking
+        $ts = rtrim($t, ' .?');
+        if (preg_match('/^(please )?scroll( the page)?( down| up| to the top| to the bottom)?( please)?$|^(go |move )?(down|up)( please)?$|^(go to the |scroll to the )?(top|bottom)$|neeche (karo|jao)|upar (karo|jao)|नीचे (करो|जाओ)|ऊपर (करो|जाओ)/u', $ts)) {
+            $dir = preg_match('/\bup\b|upar|ऊपर/u', $ts) ? 'up' : (preg_match('/\btop\b/', $ts) ? 'top' : (preg_match('/\bbottom\b/', $ts) ? 'bottom' : 'down'));
+            return $done('', ['type' => 'scroll', 'dir' => $dir]);
+        }
+
         if ($step === 'review') {
-            if (preg_match($question, $t) && !preg_match('/\b(pay|book|confirm)\b|पे|बुक/u', $t)) return null;
             $btn = !empty($fc['demo']) ? 'Confirm demo booking' : 'Pay';
-            return $done($pick("For your safety, I never press Pay. Please check the details, then press the $btn button yourself.",
-                "आपकी सुरक्षा के लिए मैं कभी Pay नहीं दबाती। कृपया विवरण जाँचकर $btn बटन खुद दबाइए।"));
+            $payWords = '/\b(pay|book|booking|confirm|proceed|go ahead|finish)\b|पे|बुक|कन्फ़?र्म/u';
+            // "show / read / check the details": she reads back what is being booked, and who presses the button
+            if (preg_match('/\b(details?|summary|review|read|check|show|total|price|amount)\b|डिटेल|विवरण|कुल/u', $t) && !preg_match('/\b(pay|confirm)\b|पे/u', $t)
+                && !preg_match('/\b(bag|bags|baggage|luggage|kg|refund\w*|cancel\w*|meals?|seats?|time|timing|depart\w*|arriv\w*|airline|terminal|stops?)\b|सामान|रिफंड/u', $t)) {
+                $total = number_format((int)($fc['total'] ?? 0));
+                return $done(self::fcSummary($fc, $hi) . $pick(" The total is $total rupees. When it is all correct, press the $btn button yourself.",
+                    " कुल $total रुपये। सब सही हो तो $btn बटन खुद दबाइए।"));
+            }
+            // asked to pay / book / confirm (or just "yes"): she never presses Pay herself
+            if (preg_match($payWords, $t) || ($words <= 3 && preg_match($yes, $t))) {
+                return $done($pick("For your safety, I never press Pay. Please check the details, then press the $btn button yourself.",
+                    "आपकी सुरक्षा के लिए मैं कभी Pay नहीं दबाती। कृपया विवरण जाँचकर $btn बटन खुद दबाइए।"));
+            }
+            return null; // a question or anything else: the assistant answers it from the page
         }
         if ($step === 'extras') {
             if (preg_match('/\b(skip|no|nothing|none|continue|next|no thanks|not needed|done|proceed)\b|स्किप|नहीं|आगे/u', $t) || preg_match($yes, $t)) {
@@ -1348,7 +1427,9 @@ TXT;
         if (isset($f['phone'])) $fc2['contact']['phone'] = $f['phone'];
         if (isset($f['email'])) $fc2['contact']['email'] = $f['email'];
         $nx2 = self::fcNext($fc2);
-        $reply = $bad !== '' ? self::fcBad($bad, $hi) : ($nx2['k'] === 'confirm' ? '' : $pick('Thank you. ', 'धन्यवाद। ')) . self::fcAsk($nx2, $fc2, $hi);
+        // "Thank you" only when this answer moved the form on (a title alone, "Mr", still needs the name)
+        $moved = $nx2['k'] !== $nx['k'] || (int)($nx2['n'] ?? 0) !== (int)($nx['n'] ?? 0);
+        $reply = $bad !== '' ? self::fcBad($bad, $hi) : (($nx2['k'] === 'confirm' || !$moved) ? '' : $pick('Thank you. ', 'धन्यवाद। ')) . self::fcAsk($nx2, $fc2, $hi);
         return $done($reply, ['type' => 'flight_pax', 'n' => $i + 1] + $f, $english);
     }
 
@@ -1404,8 +1485,18 @@ TXT;
                 return $hi ? 'और आपका ईमेल? जैसे, rahul at gmail dot com.' : 'And your email address? For example, rahul at gmail dot com.';
         }
         // everything is there: read it back
+        return ($hi ? 'एक बार जाँच लेती हूँ। ' : 'Let me check. ') . self::fcSummary($fc, $hi) . ($hi ? ' क्या मैं आगे बढ़ूँ?' : ' Shall I continue?');
+    }
+
+    /** Spoken forms in her line ("9 9 1 6 ...", "raj at gmail dot com") -> how the screen shows them (9916..., raj@gmail.com). */
+    private static $fcShowMap = [];
+
+    /** The travellers and contact in words: "Mr Raj Sharma, born 9 August 2004. Mobile 9 9 1 6 ..., email raj at gmail dot com." */
+    private static function fcSummary(array $fc, bool $hi): string
+    {
         $items = [];
-        foreach ($pax as $p) {
+        foreach ((array)($fc['pax'] ?? []) as $p) {
+            if (!is_array($p)) continue;
             $title = ['MR' => ($p['type'] ?? 'ADT') === 'ADT' ? 'Mr' : 'Master', 'MRS' => 'Mrs', 'MS' => 'Ms', 'MISS' => 'Miss'][$p['title'] ?? 'MR'] ?? '';
             $name = trim($title . ' ' . ucwords((string)($p['first_name'] ?? '')) . ' ' . ucwords((string)($p['last_name'] ?? '')));
             $d = (string)($p['birthday'] ?? '');
@@ -1415,11 +1506,28 @@ TXT;
             $items[] = $name . ($born !== '' ? ($hi ? ", जन्म $born" : ", born $born") : '') . ($nat !== '' && stripos($nat, 'ind') !== 0 && $nat !== 'IN' ? ", $nat" : '');
         }
         $c = (array)($fc['contact'] ?? []);
-        $phone = implode(' ', str_split(self::fcPhone((string)($c['phone'] ?? ''))));
-        $mail = str_replace(['@', '.'], [' at ', ' dot '], self::fcEmail((string)($c['email'] ?? '')));
-        return $hi
-            ? 'एक बार जाँच लेती हूँ। ' . implode('. ', $items) . ". मोबाइल $phone, ईमेल $mail. क्या मैं आगे बढ़ूँ?"
-            : 'Let me check. ' . implode('. ', $items) . ". Mobile $phone, email $mail. Shall I continue?";
+        $phoneRaw = self::fcPhone((string)($c['phone'] ?? ''));
+        $mailRaw = self::fcEmail((string)($c['email'] ?? ''));
+        $phone = implode(' ', str_split($phoneRaw));
+        $mail = str_replace(['@', '.'], [' at ', ' dot '], $mailRaw);
+        if ($phoneRaw !== '') self::$fcShowMap[$phone] = $phoneRaw;
+        if ($mailRaw !== '') self::$fcShowMap[$mail] = $mailRaw;
+        return implode('. ', $items) . ($hi ? ". मोबाइल $phone, ईमेल $mail." : ". Mobile $phone, email $mail.");
+    }
+
+    /** A month said with a typo next to a number ("aagust 9 2004", "9 setember 2004") -> the month's name. */
+    private static function fcMonthFix(string $t): string
+    {
+        $months = ['january', 'february', 'march', 'april', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+        $fix = function (array $m) use ($months) {
+            $w = $m[0];
+            foreach ($months as $mo) if (strpos($mo, $w) === 0) return $w; // a month or its short form already
+            $best = $w; $bd = 99;
+            foreach ($months as $mo) { $d = levenshtein($w, $mo); if ($d < $bd) { $bd = $d; $best = $mo; } }
+            return $bd <= (strlen($w) >= 6 ? 2 : 1) ? $best : $w;
+        };
+        $t = (string)preg_replace_callback('/\b[a-z]{4,10}\b(?=\s+\d)/', $fix, $t);
+        return (string)preg_replace_callback('/(?<=\d |\dst |\dnd |\drd |\dth |\d of )[a-z]{4,10}\b/', $fix, $t);
     }
 
     /** What to say when a detail could not be used. */
@@ -1490,6 +1598,9 @@ TXT;
         };
         if (preg_match('/\b(\d{1,2})(?:st|nd|rd|th)?(?:\s+of)?\s+' . $mon . '\.?,?\s+(\d{4})\b/', $t, $m)) return [$mk($m[3], self::FC_MONTHS[substr($m[2], 0, 3)], $m[1]), $m[0]];
         if (preg_match('/\b' . $mon . '\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/', $t, $m)) return [$mk($m[3], self::FC_MONTHS[substr($m[1], 0, 3)], $m[2]), $m[0]];
+        // typed without separators: 09082004 (day month year), or 20040809 (year month day)
+        if (preg_match('/\b(\d{2})(\d{2})(\d{4})\b/', $t, $m) && ($d = $mk($m[3], $m[2], $m[1])) !== '') return [$d, $m[0]];
+        if (preg_match('/\b(\d{4})(\d{2})(\d{2})\b/', $t, $m) && ($d = $mk($m[1], $m[2], $m[3])) !== '') return [$d, $m[0]];
         if (preg_match('/\b(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})\b/', $t, $m)) return [$mk($m[1], $m[2], $m[3]), $m[0]];
         if (preg_match('/\b(\d{1,2})[\/\-. ](\d{1,2})[\/\-. ](\d{4})\b/', $t, $m)) return [$mk($m[3], $m[2], $m[1]), $m[0]];
         return ['', ''];
@@ -1531,7 +1642,8 @@ TXT;
                 $f['bad'] = 'email';
             }
         }
-        // a date: date of birth or passport expiry
+        // a date: date of birth or passport expiry (a month typed with a typo is read as that month)
+        $rest = self::fcMonthFix($rest);
         [$iso, $raw] = self::fcDate($rest);
         if ($raw !== '') {
             $rest = str_replace($raw, ' ', $rest);
@@ -2017,7 +2129,10 @@ TXT;
             foreach (array_slice(array_values(array_filter((array)($f['top'] ?? []), 'is_array')), 0, 3) as $i => $x) {
                 $stops = (string)($x['stops'] ?? '');
                 if ($hi) $stops = $stops === 'non stop' ? 'नॉन स्टॉप' : (string)preg_replace('/(\d+) stops?/', '$1 स्टॉप', $stops);
-                $parts = array_filter([trim((string)($x['airline'] ?? '')), $clock((string)($x['departs'] ?? '')), $span((string)($x['flight_time'] ?? '')), $stops,
+                // a different airport from the one searched (Mopa, not Dabolim; Navi Mumbai, not Mumbai): she names both airports
+                $ap = trim((string)($x['airports'] ?? ''));
+                if ($ap !== '') $ap = $hi ? str_replace(' to ', ' से ', $ap) : 'from ' . $ap;
+                $parts = array_filter([trim((string)($x['airline'] ?? '')), $ap, $clock((string)($x['departs'] ?? '')), $span((string)($x['flight_time'] ?? '')), $stops,
                     number_format((int)($x['price'] ?? 0)) . ($hi ? ' रुपये' : ' rupees') . (stripos((string)($x['price_for'] ?? ''), 'total') !== false ? ($hi ? ' कुल' : ' in total') : '')]);
                 $lines[] = ['text' => ($hi ? $ordHi[$i] : $ordEn[$i]) . ', ' . implode(', ', $parts) . ($hi ? '।' : '.'), 'n' => (int)($x['n'] ?? $i + 1)];
             }
@@ -2087,6 +2202,92 @@ TXT;
         return self::inLang($en, $replyLang);
     }
 
+    /** Hotel stay dates and guests from the AI: dates as YYYY-MM-DD or '', adults / rooms 0 = keep what the page has. */
+    private static function cleanStay(array $a): array
+    {
+        $day = function ($v) { $d = trim((string)(is_scalar($v) ? $v : '')); return preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) && strtotime($d) ? $d : ''; };
+        return [
+            'checkin' => $day($a['checkin'] ?? ''),
+            'checkout' => $day($a['checkout'] ?? ''),
+            'adults' => max(0, min(16, (int)($a['adults'] ?? 0))),
+            'rooms' => max(0, min(8, (int)($a['rooms'] ?? 0))),
+        ];
+    }
+
+    /**
+     * Stay dates checked here, not left to the AI: a date said without a year is the next such date, check-out is after
+     * check-in (none said: the same number of nights as now), at most 30 nights, within the next year.
+     * Returns '' when the dates are fine (or none were said), else what Jenny says instead.
+     */
+    private static function fixStayDates(array &$a, string $todayIso, int $nightsNow): string
+    {
+        $ci = (string)($a['checkin'] ?? '');
+        $co = (string)($a['checkout'] ?? '');
+        if ($ci === '' && $co === '') return '';
+        $next = function (string $d) use ($todayIso) {
+            if ($d === '' || $d >= $todayIso) return $d;
+            $n = date('Y-m-d', strtotime($d . ' +1 year'));
+            return $n >= $todayIso ? $n : '';
+        };
+        $ci = $next($ci);
+        $co = $next($co);
+        if ($ci === '') { $a['checkin'] = ''; $a['checkout'] = ''; return 'Which date do you want to check in? For example, 20 January.'; }
+        if ($co !== '' && $co <= $ci) {
+            // "30 December to 2 January": the check-out is in the next year
+            $later = date('Y-m-d', strtotime($co . ' +1 year'));
+            $co = $later > $ci ? $later : '';
+        }
+        if ($co === '') $co = date('Y-m-d', strtotime($ci . ' +' . max(1, min(30, $nightsNow)) . ' days'));
+        $a['checkin'] = $ci;
+        $a['checkout'] = $co;
+        if ((strtotime($co) - strtotime($ci)) / 86400 > 30) return 'Please choose 30 nights or fewer.';
+        if ($ci > date('Y-m-d', strtotime($todayIso . ' +350 days'))) return 'Please choose dates within the next year.';
+        return '';
+    }
+
+    /** "20 to 22 January" / "30 January to 2 February". */
+    private static function stayRange(string $ci, string $co): string
+    {
+        $a = strtotime($ci); $b = strtotime($co);
+        return date('Y-m', $a) === date('Y-m', $b) ? date('j', $a) . ' to ' . date('j F', $b) : date('j F', $a) . ' to ' . date('j F', $b);
+    }
+
+    /**
+     * Speech-to-text made words out of noise: "Pfff. Pfff. Pfff.", "The first resort is a The first resort is a",
+     * "Thanks for watching". A real answer repeated once ("yes yes", "bye bye") is not noise.
+     */
+    private static function isNoise(string $heard): bool
+    {
+        $t = trim((string)preg_replace('/\s+/u', ' ', mb_strtolower((string)preg_replace('/[^\p{L}\p{M}\p{N}\' ]+/u', ' ', $heard))));
+        if ($t === '') return true;
+        if (preg_match('/^((p+f+|p+h+|h+m+|u+h+|u+m+|a+h+|o+h+|s+h+|m+|t+s+k*|h+u+h+)( |$))+$/u', $t)) return true;
+        if (preg_match('/\b(thanks? (you )?for watching|like and subscribe|subscribe to (my|the|our) channel|subtitles? by|amara org|transcribed by)\b/u', $t)) return true;
+        // the same few words again and again, and nothing else
+        $w = explode(' ', $t);
+        $n = count($w);
+        for ($len = 2; $len * 2 <= $n; $len++) {
+            if (count(array_unique(array_slice($w, 0, $len))) < 2) continue; // "ok ok ok ok", "no no no no" are real answers
+            $same = true;
+            for ($i = $len; $i < $n; $i++) if ($w[$i] !== $w[$i % $len]) { $same = false; break; }
+            if ($same) return true;
+        }
+        return false;
+    }
+
+    /** "bye", "end the call", "that's all, thank you", "call band karo": the customer is done (no AI call). */
+    private static function quickEnd(string $heard, string $sttLang): ?array
+    {
+        $t = ' ' . trim((string)preg_replace('/\s+/u', ' ', mb_strtolower((string)preg_replace('/[^\p{L}\p{M}\p{N}\' ]+/u', ' ', $heard)))) . ' ';
+        if (count(preg_split('/\s+/u', trim($t)) ?: []) > 8) return null;
+        $end = '/^ (ok |okay |thanks |thank you |thank you so much |no |no thanks |nothing )*(bye|bye bye|goodbye|good bye|tata|alvida)( jenny| thanks| thank you)? $'
+            . '|\b(end|cut|close|stop|disconnect|finish) (the |this |my )?call\b|\bhang up\b|^ (that\'s all|that is all|nothing else|no more questions)( thanks| thank you)? $'
+            . '|call (band|cut|khatam) (karo|kar do|kijiye)|फ़?ोन (रखो|रख दो|काटो)|कॉल (बंद|काटो|खत्म)|^ (बाय|अलविदा|धन्यवाद बाय) $/u';
+        if (!preg_match($end, $t)) return null;
+        $hi = preg_match('/[\x{0900}-\x{097F}]/u', $heard) || strtolower($sttLang) === 'hindi';
+        return ['english' => preg_match('/[^\x00-\x7F]/u', $heard) ? 'End the call' : $heard, 'lang' => $hi ? 'hi-IN' : 'en-IN',
+            'reply' => self::GOODBYE, 'action' => ['type' => 'end'], 'focus' => [], 'line' => '', 'quick' => true];
+    }
+
     /** Only known action types and fields, with safe values, reach the page. */
     private static function cleanAction(array $a): array
     {
@@ -2103,6 +2304,7 @@ TXT;
             $out['area'] = $s($a['area'] ?? '', 40);
             $q = $s($a['query'] ?? '', 160);
             $out['query'] = preg_match('/[^\x00-\x7F]/u', $q) ? '' : $q;
+            $out += self::cleanStay($a); // stay dates / guests, when the customer said them with the search
         } elseif ($type === 'open') {
             $out['n'] = max(0, min(50, (int)($a['n'] ?? 0)));
             $out['name'] = $s($a['name'] ?? '', 80);
@@ -2139,6 +2341,8 @@ TXT;
             $out['name'] = $s($a['name'] ?? '', 80);
         } elseif ($type === 'scroll') {
             $out['dir'] = in_array($a['dir'] ?? '', ['up', 'down', 'top', 'bottom'], true) ? $a['dir'] : 'down';
+        } elseif ($type === 'dates') {
+            $out += self::cleanStay($a);
         } elseif ($type === 'guest') {
             $out['first_name'] = $s($a['first_name'] ?? '', 40);
             $out['last_name'] = $s($a['last_name'] ?? '', 40);

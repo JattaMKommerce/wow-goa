@@ -109,7 +109,7 @@ function sendSmtpEmail($toEmail, $subject, $htmlContent, $textFallback = '', $at
  * $attachments: optional list of ['filename' => 'x.pdf', 'content' => <raw bytes>, 'mime' => 'application/pdf'].
  */
 function smtpSendInternal($host, $port, $isTls, $isSsl, $user, $pass, $from, $fromName, $to, $subject, $html, $textFallback, $attachments = []) {
-    $timeout = 4;
+    $timeout = 6; // connect + each command (the message itself gets longer, below)
     $errno = 0;
     $errstr = '';
 
@@ -285,6 +285,9 @@ function smtpSendInternal($host, $port, $isTls, $isSsl, $user, $pass, $from, $fr
     }
     $body .= ".";
 
+    // A message with a PDF attached takes the mail server longer to accept (it scans it): 4 s was too short,
+    // the reply came after we had given up and the voucher was reported as "Failed to send".
+    stream_set_timeout($socket, 30);
     fputs($socket, $body . "\r\n");
     $sendResp = $getResponse();
     $sendCode = (int)substr($sendResp, 0, 3);

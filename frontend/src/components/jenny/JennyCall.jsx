@@ -26,7 +26,7 @@ import './jenny.css';
 const PHOTO = '/jenny/jenny.jpg';
 const AVATAR = '/jenny/avatar.jpg'; // her face only, for the round pictures
 const TRY = ['Hotels in Baga with a pool','Flights from Goa to Mumbai on 10 January', 'मुझे सस्ते होटल दिखाओ'];
-const PAGE_ACTIONS = ['search', 'open', 'photos', 'rooms', 'room_info', 'book', 'guest', 'back', 'confirm_ask', 'confirm', 'service', 'flight'];
+const PAGE_ACTIONS = ['search', 'open', 'photos', 'rooms', 'room_info', 'book', 'guest', 'back', 'confirm_ask', 'confirm', 'service', 'flight', 'dates'];
 const GREET = {
   en: "Hello, and welcome to WOW GOA! I'm Jenny, your holiday guide. How can I help you today?",
   hi: 'नमस्ते, WOW GOA में आपका स्वागत है! मैं जेनी हूँ, आपकी हॉलिडे गाइड। बताइए, मैं आपकी क्या मदद करूँ?',
@@ -160,8 +160,13 @@ export default function JennyCall() {
 
   // ---------- open the website page first when needed ----------
   const beforeCmd = (a) => {
-    if (a.type !== 'search' || hotelsShown()) return false;
-    const url = '/hotels?' + hotelResultsQuery({ area: a.area || '', checkin: inDays(7), checkout: inDays(9), adults: 2 });
+    if (!['search', 'dates'].includes(a.type) || hotelsShown()) return false;
+    // the dates / guests the customer said (checked on the server), else a week from now for 2 nights, 2 adults
+    const dated = Boolean(a.checkin && a.checkout);
+    const url = '/hotels?' + hotelResultsQuery({
+      area: a.area || '', checkin: dated ? a.checkin : inDays(7), checkout: dated ? a.checkout : inDays(9),
+      adults: a.adults || 2, rooms: a.rooms || 1,
+    });
     try {
       window.history.pushState({ wgResults: true }, '', url);
       window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
@@ -187,6 +192,7 @@ export default function JennyCall() {
     jenny: true,
     beforeCmd,
     onTurn: (a) => { if (PAGE_ACTIONS.includes(a.type)) setMode('side'); },
+    onHangUp: () => end(), // the customer said bye: her goodbye is done, the call ends
     intro: (lang) => GREET[lang] || GREET.en,
   });
 
@@ -227,6 +233,8 @@ export default function JennyCall() {
     if (!audio.current) audio.current = new Audio(); // made on the click, so the browser lets it play
     callAt.current = Date.now();
     setNow(Date.now());
+    v.reset(); // a new call starts with a clean conversation
+    setTyped('');
     setMode('full');
     setOpen(true);
     setTimeout(() => v.mic(), 60); // the mic, then her greeting
@@ -279,8 +287,8 @@ export default function JennyCall() {
   const connecting = !v.live && !v.err && !v.used; // waiting for the mic to be allowed
   const stKey = connecting ? 'connecting'
     : (['thinking', 'speaking'].includes(v.status) ? v.status
-      : (v.muted || !v.live) ? 'muted' : (v.status === 'listening' ? 'listening' : 'idle'));
-  const stLabel = { connecting: 'Connecting…', muted: 'Mic off', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…', idle: 'Connected' }[stKey];
+      : (v.muted || !v.live) ? 'muted' : v.typing ? 'typing' : (v.status === 'listening' ? 'listening' : 'idle'));
+  const stLabel = { connecting: 'Connecting…', muted: 'Mic off', typing: 'Mic paused while you type', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…', idle: 'Connected' }[stKey];
   const letMeSpeak = v.live && !v.muted && v.status === 'speaking';
   const caption = v.err || (v.lastAi && v.lastAi.text) || 'Say hello to Jenny, in any language.';
   const heard = v.lastMe && v.lastMe.text;
@@ -339,8 +347,12 @@ export default function JennyCall() {
         )}
       </div>
 
-      <form className="wgj-type" onSubmit={(e) => { e.preventDefault(); if (v.askText(typed)) setTyped(''); }}>
-        <input type="text" value={typed} onChange={(e) => setTyped(e.target.value)} maxLength={300} enterKeyHint="send"
+      <form className="wgj-type" autoComplete="off" onSubmit={(e) => { e.preventDefault(); if (v.askText(typed)) { setTyped(''); v.holdMic(false); } }}>
+        {/* while typing the mic pauses (key clicks are never sent as a question); no browser autofill over the chat */}
+        <input type="text" name="wgj-chat-msg" autoComplete="off" autoCorrect="off" aria-autocomplete="none" spellCheck={false} data-lpignore="true" data-form-type="other"
+          value={typed} onChange={(e) => { setTyped(e.target.value); v.holdMic(e.target.value.length > 0); }}
+          onFocus={(e) => { if (e.target.value) v.holdMic(true); }} onBlur={(e) => { if (!e.target.value.trim()) v.holdMic(false); }}
+          maxLength={300} enterKeyHint="send"
           placeholder="Can't talk? Type your question here…" aria-label="Type your question for Jenny" />
         <button type="submit" disabled={typed.trim().length < 2 || v.status === 'thinking'} title="Send" aria-label="Send your question">
           <SendHorizontal size={17} />

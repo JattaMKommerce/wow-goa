@@ -105,7 +105,7 @@
 .wgj.st-thinking .wgj-ind b:nth-child(2), .wgj.st-connecting .wgj-ind b:nth-child(2) { animation-delay: .15s; }
 .wgj.st-thinking .wgj-ind b:nth-child(3), .wgj.st-connecting .wgj-ind b:nth-child(3) { animation-delay: .3s; }
 .wgj.st-thinking .wgj-ind b:nth-child(4), .wgj.st-connecting .wgj-ind b:nth-child(4) { display: none; }
-.wgj.st-muted .wgj-ind b { background: #9AA5B8; }
+.wgj.st-muted .wgj-ind b, .wgj.st-typing .wgj-ind b { background: #9AA5B8; }
 @keyframes wgj-eq { 0%, 100% { height: 4px; } 50% { height: 14px; } }
 @keyframes wgj-dot { 0%, 80%, 100% { transform: translateY(0); opacity: .45; } 40% { transform: translateY(-4px); opacity: 1; } }
 @keyframes wgj-blink { 50% { opacity: .35; } }
@@ -159,7 +159,7 @@
   background: linear-gradient(135deg, #F8C64A, #E3A41C); color: #1A1205; transition: filter .2s ease, opacity .2s ease, transform .12s ease; }
 .wgj-type button:hover:not(:disabled) { filter: brightness(1.06); }
 .wgj-type button:active:not(:disabled) { transform: scale(.94); }
-.wgj-type button:disabled { opacity: .4; cursor: default; }
+.wgj-type button:disabled { background: rgba(255, 255, 255, .1); color: rgba(255, 255, 255, .45); cursor: default; }
 .wgj-type button:focus-visible { outline: 3px solid var(--wgj-gold); outline-offset: 2px; }
 
 /* ---------- full screen ---------- */
@@ -202,7 +202,8 @@ html.wg-jenny-full body { overflow: hidden; }
   .wgj-side .wgj-head { flex: none; padding: 12px 14px; border-bottom: 1px solid rgba(255, 255, 255, .06); }
   .wgj-side .wgj-main { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding-top: 12px; }
   .wgj-side .wgj-glow { display: none; }
-  .wgj-side .wgj-tile { flex: none; margin: 0 12px; height: min(42vh, calc(var(--wgj-dock) - 24px)); border-radius: 20px; cursor: zoom-in; }
+  /* a smaller photo, so the conversation has room */
+  .wgj-side .wgj-tile { flex: none; margin: 0 12px; height: clamp(170px, 30vh, 270px); border-radius: 20px; cursor: zoom-in; }
   .wgj-side .wgj-type { flex: none; max-width: none; margin: 0; padding: 10px 12px 0; border-top: 1px solid rgba(255, 255, 255, .06); }
   .wgj-side .wgj-type input { height: 42px; padding: 0 15px; font-size: 14px; }
   .wgj-side .wgj-type button { width: 42px; height: 42px; }
@@ -210,7 +211,13 @@ html.wg-jenny-full body { overflow: hidden; }
   .wgj-side .wgj-dock-l, .wgj-side .wgj-dock-r { display: none; }
   .wgj-side .wgj-ctl { justify-self: center; gap: 10px; padding: 6px; }
   .wgj-side .wgj-b { width: 46px; height: 46px; }
-  .wgj-side .wgj-b.end { padding: 0 16px; }
+  .wgj-side .wgj-b.end { width: auto; padding: 0 18px 0 16px; } /* (the 46 px above cut "End" off) */
+  .wgj-side .wgj-b.talk { width: auto; height: 40px; padding: 0 16px; } /* "Let me speak" keeps its words */
+
+  /* the website next to her panel is narrower than the screen: the results header shows its service icons
+     without their labels (as it does on narrower screens), so nothing runs into the logo */
+  html.wg-jenny-side .wgfh-services button { min-width: 0; padding: 6px 6px 5px; font-size: 0; gap: 0; }
+  html.wg-jenny-side .wgfh-services button svg { width: 22px; height: 22px; }
 
   /* the website shrinks to the space left of Jenny's panel: nothing is hidden under her */
   html.wg-jenny-side body { padding-right: var(--wgj-dock) !important; }
@@ -244,7 +251,7 @@ html.wg-jenny-full body { overflow: hidden; }
   .wgj-side .wgj-b.end { width: 38px; padding: 0; justify-content: center; border-radius: 50%; }
   .wgj-side .wgj-b.end span, .wgj-side .wgj-b.spk { display: none; }
   .wgj-side .wgj-tile-talk { bottom: 58px; }
-  .wgj-side .wgj-tile-talk .wgj-b.talk { height: 34px; padding: 0 12px; font-size: 12px; }
+  .wgj-side .wgj-tile-talk .wgj-b.talk { width: auto; height: 34px; padding: 0 12px; font-size: 12px; }
   .wgj-side .wgj-tile-talk .wgj-b.talk span { display: none; }
 }
 @keyframes wgj-pop { from { opacity: 0; transform: translateY(12px) scale(.96); } to { opacity: 1; transform: none; } }

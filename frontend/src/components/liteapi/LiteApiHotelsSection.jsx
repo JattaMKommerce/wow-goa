@@ -212,14 +212,42 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
     setVoiceCtx('list', { count: filtered.length, stays: filtered.slice(0, 8).map((h, i) => voiceStay(h, i, nights)) });
   }, [filtered, nights]);
   useEffect(() => () => setVoiceCtx('list', null), []);
-  // (the stays are read out only once the list has loaded, never from a list that is still loading)
+  // the search now (dates, guests): the assistant knows what "change the dates" changes
+  useEffect(() => {
+    setVoiceCtx('stay', { checkin: ci, checkout: co, nights, adults: adultsN, rooms: roomsN });
+  }, [ci, co, nights, adultsN, roomsN]);
+  useEffect(() => () => setVoiceCtx('stay', null), []);
+  // (the stays are read out only once the list has loaded, never from a list that is still loading, nor the
+  // list of the old dates after the dates were changed by voice)
   useEffect(() => {
     const turn = sayAfter.current;
     if (!turn || state.loading) return;
+    const w = turn.want;
+    if (w && !(state.query && state.query.checkin === w.checkin && state.query.checkout === w.checkout
+      && state.query.adults === w.adults && state.query.rooms === w.rooms)) return;
     sayAfter.current = null;
     if (turn.agent) return;
     voiceSay('results', { found: filtered.length, place: f.address.trim() || 'Goa', top: filtered.slice(0, 5).map((h, i) => voiceStay(h, i, nights)) }, turn);
-  }, [sayTick, state.loading]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sayTick, state.loading, state.query]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Dates / guests from the assistant (missing = as now), limited exactly like the page limits the address's numbers
+  const voiceOcc = (a) => {
+    const r = Math.min(HOTEL_MAX_ROOMS, Math.max(1, Number(a.rooms) || roomsN));
+    return {
+      checkin: a.checkin || ci, checkout: a.checkout || co, rooms: r,
+      adults: Math.min(HOTEL_MAX_ADULTS * r, Math.max(r, Number(a.adults) || adultsN)),
+    };
+  };
+  // New dates / guests said to the assistant: the same page (list, hotel, or back from the booking step to the hotel)
+  // with the new search in the address; App reads it from there, and the list / room prices load again.
+  const voiceStaySearch = (a) => {
+    const q = { ...voiceOcc(a), children: kidsList, pets: Boolean(pets) };
+    if (q.checkin === ci && q.checkout === co && q.adults === adultsN && q.rooms === roomsN) return null;
+    try {
+      window.history.pushState(stayId ? { wgResults: true, wgStay: true } : { wgResults: true }, '', stayUrl(stayId, q));
+      window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+    } catch (e) { /* ignore */ }
+    return q;
+  };
   const enrichedRef = useRef(enriched);
   enrichedRef.current = enriched;
   useVoiceCmd((a) => {
@@ -228,23 +256,32 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
       const nf = { ...EMPTY_FILTERS, address: a.area || '', stars: a.stars || [], amenities: a.amenities || [], meals: a.meals || [] };
       setF(nf);
       setVoiceBox({ text: a.english || a.query || '', key: Date.now() });
+      // dates / guests said with the search ("hotels in Baga from 20 to 22 January"): the list loads for them
+      const q = { ...occ, ...voiceOcc(a), area: a.area || '' };
+      const moved = q.checkin !== ci || q.checkout !== co || q.adults !== adultsN || q.rooms !== roomsN;
+      if (stayId || moved) {
+        // from a hotel page, or with new dates / guests: the list of this search in the address (App reads it)
+        try {
+          window.history.pushState({ wgResults: true }, '', stayUrl('', q));
+          window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+        } catch (e) { /* ignore */ }
+      }
       const apply = (aiRes) => {
         // The AI match must never hide every stay: when none of its matches passes the filters (e.g. "near Baga
         // Beach" with the area Baga), the plain list for the area is shown and read out instead of "none found".
         const useAi = Boolean(aiRes) && enrichedRef.current.some((h) => aiRes.order[h.id] !== undefined && hotelMatches(h, nf) && applyRoomFilters(h, nf));
         setAi(useAi ? aiRes : null);
         setSort(a.sort || (useAi ? 'ai' : 'price'));
-        sayAfter.current = { lang: a.lang, english: a.english, agent: a.from === 'jenny' };
+        sayAfter.current = { lang: a.lang, english: a.english, agent: a.from === 'jenny', ...(moved ? { want: q } : {}) };
         setSayTick((t) => t + 1);
       };
       if (a.query) api.liteapiAiSearch(a.query).then((res) => apply(res && res.success ? aiFromResult(res, a.query) : null));
       else apply(null);
-      if (stayId) {
-        try {
-          window.history.pushState({ wgResults: true }, '', stayUrl('', { checkin: ci, checkout: co, ...occ }));
-          window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
-        } catch (e) { /* ignore */ }
-      }
+    } else if (a.type === 'dates') {
+      const q = voiceStaySearch(a);
+      // on the list: the stays for the new dates are read out once they have loaded (the hotel page reloads its rooms)
+      // (from the home page the list already opened with these dates: nothing changes, the stays are still read out)
+      if (!stayId) { sayAfter.current = { lang: a.lang, english: a.english, agent: a.from === 'jenny', ...(q ? { want: q } : {}) }; setSayTick((t) => t + 1); }
     } else if (a.type === 'open') {
       let h = a.n ? filtered[a.n - 1] : null;
       const k = (a.name || '').toLowerCase().trim();
@@ -283,7 +320,7 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
   }, []);
 
   const stayUrl = (id, q) => `/hotels?${hotelResultsQuery({
-    area, checkin: q.checkin, checkout: q.checkout, adults: q.adults, stay: id,
+    area: q.area !== undefined ? q.area : area, checkin: q.checkin, checkout: q.checkout, adults: q.adults, stay: id,
     rooms: q.rooms || roomsN, children: q.children || kidsList, pets: q.pets ?? Boolean(pets),
   })}`;
   // opts.photos: open the hotel page straight on its photo page (the "N Photos" button on a card)

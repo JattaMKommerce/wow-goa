@@ -21,6 +21,8 @@ import { dayShift, dur, hhmm, legGroups } from './flightUi';
 
 const GOA_AIRPORTS = ['GOI', 'GOX']; // Dabolim, Mopa: every flight must start or end in Goa
 const GOA_NAMES = { GOI: 'Goa Dabolim (GOI)', GOX: 'Goa Mopa (GOX)' };
+// Airport names Jenny says when a flight uses another airport of the city searched
+const VOICE_PORTS = { GOI: 'Goa Dabolim', GOX: 'Goa Mopa', BOM: 'Mumbai', NMI: 'Navi Mumbai', DEL: 'Delhi', BLR: 'Bengaluru', HYD: 'Hyderabad', MAA: 'Chennai', CCU: 'Kolkata', PNQ: 'Pune', COK: 'Kochi', AMD: 'Ahmedabad', JAI: 'Jaipur' };
 const PAGE = 15;
 const SLOTS = [
   ['early', 'Before 6 AM', 0, 6, Sunrise],
@@ -577,8 +579,12 @@ export default function LiteApiFlightsSection() {
     const l = j.legs[0];
     const d = state.data || {};
     const pax = (d.adults || 1) + (d.children || 0) + (d.infants || 0);
+    // another airport than the one searched (Goa Mopa, Navi Mumbai): Jenny names both airports
+    const portName = (c) => VOICE_PORTS[c] || c;
+    const otherPort = (l.from && d.from && l.from !== d.from) || (l.to && d.to && l.to !== d.to);
     return {
       n: i + 1, airline: Object.values(j.airlines || {}).join(' + ') || l.airline || '', departs: hhmm(l.depart), arrives: hhmm(l.arrive),
+      ...(otherPort ? { airports: `${portName(l.from)} to ${portName(l.to)}` } : {}),
       flight_time: dur(l.minutes), stops: l.stops === 0 ? 'non stop' : `${l.stops} stop${l.stops > 1 ? 's' : ''}`,
       price: Math.round(j.price), price_for: pax > 1 ? `total for ${pax} travellers` : 'per adult',
       check_in_kg: j.offers[0].checked_kg || 0, refundable: j.offers.some((o) => o.refundable),
@@ -598,8 +604,14 @@ export default function LiteApiFlightsSection() {
         n: i + 1, name: o.fare_family || 'Standard fare', price: Math.round(o.price), cabin_kg: o.cabin_kg || 0, check_in_kg: o.checked_kg || 0,
         refundable: Boolean(o.refundable), free: (o.amenities || []).filter((x) => x.status === 'free').map((x) => x.name).join(', '),
       })) : [],
+      // the booking just made (confirmation screen): Jenny can answer "is it booked?", "my booking ID?"
+      booked: view === 'done' && booked && booked.booking ? {
+        booking_id: booked.booking.booking_id || '', pnr: booked.booking.pnr || '', route: booked.booking.route || '',
+        total_inr: Math.round(Number(booked.booking.total_inr) || 0), email: (booked.booking.contact && booked.booking.contact.email) || '',
+        status: booked.booking.status || '', test: Boolean(booked.booking.environment && booked.booking.environment !== 'live'),
+      } : null,
     });
-  }, [state, list, sort, open, detailsFor, view, canBook]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [state, list, sort, open, detailsFor, view, canBook, booked]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => setVoiceCtx('flights', null), []);
 
   // Set the sort / filters Jenny heard, then (next render, with the new list) ask her to read out the top flights.
@@ -859,6 +871,13 @@ export default function LiteApiFlightsSection() {
   };
   const onBooked = (res) => {
     setBooked(res); setView('done');
+    // Jenny says it out loud (after the line she is saying)
+    const b = (res && res.booking) || {};
+    if (b.booking_id) {
+      const test = b.environment && b.environment !== 'live';
+      const mail = b.contact && b.contact.email ? ` The details are sent to ${b.contact.email}.` : '';
+      voiceNote(`Your flight is booked${test ? ' as a test booking, not valid for travel' : ''}. Your booking ID is ${b.booking_id}${b.pnr ? `, and the airline PNR is ${b.pnr}` : ''}.${mail} Have a wonderful trip!`, true);
+    }
     try { window.history.replaceState({ ...(window.history.state || {}), wgResults: true, wgFlightView: 'done' }, '', window.location.href); } catch (e) { /* ignore */ }
   };
 
