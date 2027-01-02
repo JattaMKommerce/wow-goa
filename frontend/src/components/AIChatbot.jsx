@@ -13,6 +13,7 @@ import { chatWithAI, createAiLead, updateAiLeadChat, getAIChatbotSettings } from
 import { lockScroll, unlockScroll } from '../utils/scrollLock';
 import { normalizeUrl } from '../utils/bookingImageHelper';
 import { useIntroDone } from '../utils/introGate';
+import { pickWomanVoice } from '../utils/womanVoice';
 
 const aiMessages = [
   "Hi! I'm Luzia 👋",
@@ -818,24 +819,8 @@ export default function AIChatbot() {
     };
   }, [isOpen]);
 
-  // Tiered Natural Female Voice Selection
-  const getBestFemaleEnglishVoice = (voices) => {
-    if (!voices || voices.length === 0) return null;
-    const isEnglish = (v) => (v.lang || '').toLowerCase().startsWith('en');
-    const isIndian = (v) => (v.lang || '').toLowerCase().includes('in') || (v.name || '').toLowerCase().includes('india');
-    const isFemale = (v) => {
-      const n = (v.name || '').toLowerCase();
-      if (/\b(male|david|mark|george|ravi|guy)\b/i.test(n)) return false;
-      return /\b(female|heera|neerja|veena|aditi|priya|sonia|libby|jenny|samantha|victoria|karen|serena|zira|fiona|ava)\b/i.test(n);
-    };
-
-    const enVoices = voices.filter(isEnglish);
-    const tier1 = enVoices.find(v => isIndian(v) && isFemale(v));
-    if (tier1) return tier1;
-    const tier2 = enVoices.find(isFemale);
-    if (tier2) return tier2;
-    return enVoices[0] || voices[0];
-  };
+  // A woman's English voice only (natural / Indian first); none in this browser -> null, and nothing is spoken
+  const getBestFemaleEnglishVoice = (voices) => pickWomanVoice(voices, 'en-IN');
 
   const cleanTextForSpeech = (text) => {
     if (!text || typeof text !== 'string') return '';
@@ -864,7 +849,9 @@ export default function AIChatbot() {
 
       const voicesToUse = availableVoices.length > 0 ? availableVoices : window.speechSynthesis.getVoices();
       const best = getBestFemaleEnglishVoice(voicesToUse);
-      if (best) utterance.voice = best;
+      if (!best) return; // never a man's voice: the reply is shown as text only
+      utterance.voice = best;
+      utterance.lang = best.lang || 'en-IN';
 
       window.speechSynthesis.speak(utterance);
     } catch (err) {

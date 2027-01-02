@@ -5,6 +5,7 @@ import * as api from '../../../services/api';
 import { canRecord, sendVoiceCmd, voiceCtx } from './voiceBus';
 import { toQuery } from '../flight/flightQuery';
 import { LANGS, getSiteLanguage } from '../../../utils/siteLanguage';
+import { pickWomanVoice } from '../../../utils/womanVoice';
 
 const SPEAK_KEY = 'wg_voice_speak';
 const VOICE_LANG = 'en-IN';  // English voice (site in English, and the pages' own notes)
@@ -13,10 +14,13 @@ const QUIET_MS = 1500;       // a question ends after 1.5 s of quiet once the cu
 const NO_SPEECH_MS = 8000;   // nothing said for 8 s: start a fresh listen (the mic stays on)
 const IDLE_OFF_MS = 300000;  // safety: nobody spoke for 5 minutes -> mic off (a forgotten tab, a noisy room)
 const NEXT_MS = 450;         // pause between the reply and listening again
-const SPEECH_RMS = 0.045;    // loudness that counts as speaking
+const SPEECH_RMS = 0.045;    // loudness that counts as speaking (in a quiet room less is enough, down to SPEECH_MIN_RMS)
+const SPEECH_MIN_RMS = 0.018; // a quiet laptop mic: speech this loud still counts when the room is silent
+const DEAD_MIC_RMS = 0.004;  // quieter than this for a whole listen = no sound reaches the page (mic muted or the wrong mic)
 const SPEECH_MIN_MS = 400;   // at least this much loud sound before it counts as a question (not a cough, a fan, a click)
 const BARGE_RMS = 0.07;      // Jenny's call: the customer talks over her this loud -> she stops and listens
-const BARGE_MS = 450;        // ... for at least this long (her own voice coming back through the mic stays below it)
+const BARGE_ECHO_X = 2.5;    // ... and this many times louder than her own voice coming back through the mic
+const BARGE_MS = 550;        // ... for at least this long (her own voice coming back through the mic stays below it)
 const BARGE_WAIT_MS = 700;   // ... but not in the first moment of her line (the speakers start up)
 
 /** What the page shows now, small enough for the AI (sent with every question). */
@@ -40,9 +44,11 @@ function pageContext() {
  * replies come in the language the customer last spoke, and the hotels section's own assistant stays quiet.
  * speaker(text, onEnd, langCode), busy() -> she is still talking, stop() -> stop talking now.
  */
-export const jennyMode = { on: false, lang: '', speaker: null, busy: null, stop: null };
-/** What Jenny handles now (same as HotelVoiceAI::JENNY_SERVICES on the server): hotels only; flights / services one by one. */
-export const jennyServices = { flights: false, services: false };
+// audible / audibleAt: her voice is really coming out of the speakers now (since when) — set by her call screen,
+// so the "customer talks over her" check knows when the mic is hearing her own voice.
+export const jennyMode = { on: false, lang: '', speaker: null, busy: null, stop: null, prefetch: null, audible: false, audibleAt: 0 };
+/** What Jenny handles now (same as HotelVoiceAI::JENNY_SERVICES on the server): hotels + flights; other services one by one. */
+export const jennyServices = { flights: true, services: false };
 
 const talking = () => {
   if (jennyMode.on && jennyMode.busy && jennyMode.busy()) return true;
@@ -74,10 +80,8 @@ const INTRO = {
     booking: 'नमस्ते! मैं WOW GOA होटल असिस्टेंट हूँ। अपना नाम, मोबाइल नंबर और ईमेल बताइए, मैं आपकी बुकिंग भर दूँगी।',
   },
 };
-// Google's language codes -> the codes browser voices use.
+// Google's language codes -> the codes browser voices use (a Hindi voice stands in for Konkani, Marathi, ...).
 const TTS_CODE = { iw: 'he', jw: 'jv', gom: 'kok', 'mni-Mtei': 'mni', pt: 'pt-BR' };
-// Most browsers have no voice for these: a Hindi voice reads Devanagari well enough.
-const TTS_FALLBACK = { kok: 'hi', mr: 'hi', ne: 'hi', sa: 'hi', mai: 'hi', bho: 'hi', doi: 'hi', awa: 'hi' };
 
 /** The website's language (globe button at the top or in the Smart Search box): { code, name }, or null for English. */
 /** The language picked on the website (null for English). Jenny's speech check uses this, never her last guess. */
@@ -97,16 +101,6 @@ function replyLang() {
   return { code, name: NAMES[code] || code };
 }
 
-/** A voice for a language tag ("hi", "ru", "zh-CN"): exact, then the Indian one, then any of that language. */
-function findVoice(voices, tag) {
-  const norm = (t) => (t || '').toLowerCase().replace('_', '-');
-  const want = norm(tag);
-  const base = want.split('-')[0];
-  return voices.find((x) => norm(x.lang) === want)
-    || (want.includes('-') ? null : voices.find((x) => norm(x.lang) === base + '-in'))
-    || voices.find((x) => norm(x.lang).split('-')[0] === base) || null;
-}
-
 /**
  * Speaks text with the browser's own voice. english = the pages' own notes (always English); other replies are
  * in the site's language and get a voice for it. If the browser has no voice for that language nothing is
@@ -124,18 +118,12 @@ function speakOut(text, onEnd, english = false) {
   const u = new SpeechSynthesisUtterance(text);
   const voices = ss.getVoices() || [];
   const site = english ? null : replyLang();
-  let v = null;
-  if (site) {
-    const tag = TTS_CODE[site.code] || site.code;
-    const fb = TTS_FALLBACK[tag.split('-')[0]];
-    v = findVoice(voices, tag) || (fb ? findVoice(voices, fb) : null);
-    if (!v && voices.length) { onEnd(); return; }
-    u.lang = v ? v.lang : tag;
-  } else {
-    u.lang = VOICE_LANG;
-    v = voices.find((x) => x.lang === VOICE_LANG) || voices.find((x) => (x.lang || '').toLowerCase().startsWith('en'));
-  }
-  if (v) u.voice = v;
+  // Always a woman's voice: with none for this language in this browser, nothing is spoken (the words still show)
+  const tag = site ? (TTS_CODE[site.code] || site.code) : VOICE_LANG;
+  const v = pickWomanVoice(voices, tag);
+  if (!v) { setTimeout(onEnd, Math.min(7000, 1500 + String(text).length * 45)); return; } // time to read it
+  u.voice = v;
+  u.lang = v.lang || tag;
   u.onend = onEnd;
   u.onerror = onEnd;
   ss.speak(u);
@@ -175,6 +163,7 @@ export function useVoiceAssistant(ready = true, opts = {}) {
   const statusRef = useRef('idle');
   const nextT = useRef(null);
   const lastVoice = useRef(0);     // when the customer last spoke (for the 5-minute safety)
+  const deadMic = useRef(0);       // listens in a row with no sound at all (mic muted / wrong mic)
   const msgsRef = useRef(msgs);
   msgsRef.current = msgs;
   const waitHotel = useRef(null);  // after "open": describe the hotel once its page has loaded
@@ -272,8 +261,10 @@ export function useVoiceAssistant(ready = true, opts = {}) {
       if (i >= lines.length) { setStatus('idle'); return; }
       const line = lines[i];
       i += 1;
-      if (line.n || line.room || line.section) sendVoiceCmd({ type: 'focus', n: line.n || 0, room: line.room || 0, section: line.section || '' });
+      if (line.n || line.room || line.section || line.fare) sendVoiceCmd({ type: 'focus', n: line.n || 0, room: line.room || 0, section: line.section || '', fare: line.fare || 0 });
       add({ role: 'ai', text: line.text, act: i === lines.length ? 'tour_end' : 'tour' });
+      // Jenny: the next line's voice is fetched now, so it starts right after this one (no gap, her face keeps moving)
+      if (isJenny && jennyMode.prefetch && lines[i] && speakRef.current) { const s = replyLang(); jennyMode.prefetch(lines[i].text, s ? s.code : 'en'); }
       setStatus('speaking');
       if (!speakRef.current || (!window.speechSynthesis && !isJenny)) {
         tourT.current = setTimeout(next, Math.min(7000, 1800 + line.text.length * 45));
@@ -474,8 +465,16 @@ export function useVoiceAssistant(ready = true, opts = {}) {
         const code = res && res.http_code;
         const msg = lost(res) ? 'Sorry, my connection dropped for a moment. Please say that again.'
           : ((res && res.error) || 'The assistant did not answer. Please try again.');
-        // Mic on and it only heard noise: just listen again, quietly.
-        if (liveRef.current && /did not catch|didn't catch|too short/i.test(msg)) { setStatus('idle'); return; }
+        // The mic only heard her own voice from the speakers: just listen again, quietly
+        if (liveRef.current && /own voice/i.test(msg)) { setStatus('idle'); return; }
+        // Mic on and it only heard noise: listen again (Jenny shows that she did not catch it, so it never looks stuck)
+        if (liveRef.current && /did not catch|didn't catch|too short/i.test(msg)) {
+          const sorry = jennyMode.lang === 'hi' ? 'माफ़ कीजिए, मैं सुन नहीं पाई। कृपया फिर से बोलिए।' : "Sorry, I didn't catch that. Please say it again.";
+          const lastMsg = msgsRef.current[msgsRef.current.length - 1];
+          if (isJenny && !(lastMsg && lastMsg.text === sorry)) add({ role: 'note', text: sorry });
+          setStatus('idle');
+          return;
+        }
         setErr(msg);
         // Busy / switched off on the server: stop, so it does not keep failing.
         if (liveRef.current && (code === 429 || code === 503 || /limit|not available|too many/i.test(msg))) micOff();
@@ -492,9 +491,9 @@ export function useVoiceAssistant(ready = true, opts = {}) {
       }
       // Jenny answers in the language the customer just spoke (also the tours that follow).
       if (isJenny && res.lang) {
-        // only English, Hindi or the website's language: a wrong guess must never stick for the next answers
+        // any language she speaks (the server has already checked Whisper's guess); tours and notes follow it
         const l = String(res.lang).split('-')[0].toLowerCase();
-        jennyMode.lang = (l === 'en' || l === 'hi' || l === (getSiteLanguage() || 'en')) ? l : (getSiteLanguage() || 'en');
+        jennyMode.lang = /^[a-z]{2,3}$/.test(l) ? l : 'en';
       }
       // What the customer said is shown in English only.
       add({ role: 'me', text: res.english || res.heard });
@@ -547,21 +546,38 @@ export function useVoiceAssistant(ready = true, opts = {}) {
     fr.readAsDataURL(blob);
   };
 
-  /** One listen on the open microphone: ends by itself after a short quiet and sends the question. */
-  const listen = (barge = false) => {
-    const st = stream.current;
-    if (!st || !st.active) { micOff(); return; }
-    if (Date.now() - lastVoice.current > IDLE_OFF_MS) { micOff('The mic turned off because nobody spoke for 5 minutes. Tap the mic to talk again.'); return; }
+  /** Starts recording the open microphone: { mr, chunks, mime }, or null when it cannot. */
+  const startRecorder = (st) => {
     const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/ogg'];
     const mime = types.find((t) => window.MediaRecorder.isTypeSupported && window.MediaRecorder.isTypeSupported(t)) || '';
-    let mr;
-    try { mr = new window.MediaRecorder(st, mime ? { mimeType: mime } : undefined); } catch (e) {
-      micOff(); setErr('The microphone could not start. Please type your search.'); return;
-    }
-    const chunks = [];
-    mr.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-    const r = { mr, ac: null, timer: null, spoke: barge, discard: false };
+    try {
+      const mr = new window.MediaRecorder(st, mime ? { mimeType: mime } : undefined);
+      const chunks = [];
+      mr.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+      mr.start(250);
+      return { mr, chunks, mime };
+    } catch (e) { return null; }
+  };
+  /** Throws away a recording that was started in advance. */
+  const dropRecorder = (p) => {
+    if (!p) return;
+    try { p.mr.ondataavailable = null; if (p.mr.state !== 'inactive') p.mr.stop(); } catch (e) { /* ignore */ }
+  };
+
+  /**
+   * One listen on the open microphone: ends by itself after a short quiet and sends the question.
+   * pre: a recording already running (the customer started talking over Jenny: their first words are kept).
+   */
+  const listen = (barge = false, pre = null) => {
+    const st = stream.current;
+    if (!st || !st.active) { dropRecorder(pre); micOff(); return; }
     if (barge) lastVoice.current = Date.now();
+    if (Date.now() - lastVoice.current > IDLE_OFF_MS) { dropRecorder(pre); micOff('The mic turned off because nobody spoke for 5 minutes. Tap the mic to talk again.'); return; }
+    const got = (pre && pre.mr.state === 'recording') ? pre : startRecorder(st);
+    if (got !== pre) dropRecorder(pre);
+    if (!got) { micOff(); setErr('The microphone could not start. Please type your search.'); return; }
+    const { mr, chunks, mime } = got;
+    const r = { mr, ac: null, timer: null, spoke: barge, discard: false };
     mr.onstop = () => {
       const type = mr.mimeType || mime || 'audio/webm';
       if (rec.current === r) rec.current = null;
@@ -572,8 +588,7 @@ export function useVoiceAssistant(ready = true, opts = {}) {
       if (r.discard || !r.spoke) { if (statusRef.current === 'listening') setStatus('idle'); return; }
       send(new Blob(chunks, { type }), type);
     };
-    rec.current = r;
-    mr.start(250);
+    rec.current = r; // (the recorder is already running)
     setStatus('listening');
     r.timer = setTimeout(finishListen, MAX_MS);
     // Loudness: moves the ring round the mic, ends the question after a short quiet.
@@ -581,6 +596,7 @@ export function useVoiceAssistant(ready = true, opts = {}) {
       const AC = window.AudioContext || window.webkitAudioContext;
       const ac = new AC();
       r.ac = ac;
+      if (ac.state === 'suspended') ac.resume().catch(() => {});
       const an = ac.createAnalyser();
       an.fftSize = 1024;
       ac.createMediaStreamSource(st).connect(an);
@@ -589,22 +605,35 @@ export function useVoiceAssistant(ready = true, opts = {}) {
       let quietFrom = t0;
       let last = t0;
       let loudMs = 0; // how long it has been loud: speech, not a single bang
+      let floor = 0.02; // the room's own sound (learnt as it listens): in a quiet room a soft voice still counts
+      let peak = 0;
       const loop = () => {
         if (rec.current !== r || mr.state !== 'recording') return;
         an.getByteTimeDomainData(buf);
         let sum = 0;
         for (let i = 0; i < buf.length; i += 1) { const x = (buf[i] - 128) / 128; sum += x * x; }
         const rms = Math.sqrt(sum / buf.length);
-        setLevel(Math.min(1, rms * 6));
+        setLevel(Math.min(1, rms * 10));
+        if (rms > peak) peak = rms;
+        floor = rms < floor ? rms : floor + (rms - floor) * 0.002;
+        const need = Math.min(SPEECH_RMS, Math.max(SPEECH_MIN_RMS, floor * 3));
         const now = Date.now();
-        if (rms > SPEECH_RMS) {
+        if (rms > need) {
           loudMs += Math.min(100, now - last);
           quietFrom = now;
-          if (loudMs >= SPEECH_MIN_MS) { r.spoke = true; lastVoice.current = now; }
+          if (loudMs >= SPEECH_MIN_MS) { r.spoke = true; lastVoice.current = now; deadMic.current = 0; }
         }
         last = now;
         if (r.spoke && now - quietFrom > QUIET_MS) { finishListen(); return; }
-        if (!r.spoke && now - t0 > NO_SPEECH_MS) { abortListen(); return; } // silence: start a fresh listen
+        if (!r.spoke && now - t0 > NO_SPEECH_MS) { // silence: start a fresh listen
+          // no sound at all twice in a row: the mic is muted or the wrong one is picked -> say so once
+          deadMic.current = peak < DEAD_MIC_RMS ? deadMic.current + 1 : 0;
+          if (deadMic.current === 2) {
+            add({ role: 'note', text: "I can't hear your microphone. Please check it is switched on and not muted. In Chrome, click the icon left of the web address, then Microphone, and pick the right mic." });
+          }
+          abortListen();
+          return;
+        }
         requestAnimationFrame(loop);
       };
       requestAnimationFrame(loop);
@@ -625,7 +654,7 @@ export function useVoiceAssistant(ready = true, opts = {}) {
     if (!canRecord()) { setErr('This browser cannot use the microphone. Please type your search.'); return; }
     let st;
     try { st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); } catch (e) {
-      setErr('Please allow the microphone to speak your search.'); return;
+      setErr(isJenny ? 'Microphone not allowed. You can type your question in the box below.' : 'Please allow the microphone to speak your search.'); return;
     }
     stream.current = st;
     liveRef.current = true;
@@ -657,18 +686,21 @@ export function useVoiceAssistant(ready = true, opts = {}) {
   }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Jenny's call: stop talking now and listen to the customer (they talked over her, or tapped "Let me speak"). */
-  const interrupt = (barge = false) => {
-    if (!liveRef.current || muteRef.current || statusRef.current !== 'speaking') return;
+  const interrupt = (barge = false, pre = null) => {
+    if (!liveRef.current || muteRef.current || statusRef.current !== 'speaking') { dropRecorder(pre); return; }
     stopSpeaking();
     clearTimeout(nextT.current);
     statusRef.current = 'idle';
     setStatusState('idle');
-    listen(barge);
+    listen(barge, pre);
   };
   const interruptRef = useRef(interrupt);
   interruptRef.current = interrupt;
 
-  // While Jenny talks, keep an ear open: if the customer speaks over her, she stops and listens.
+  // While Jenny talks, keep an ear open: if the customer speaks over her, she stops and listens (no button).
+  // Her own voice also comes back through the mic, so the check learns how loud that echo is, but only while her
+  // voice is really playing (jennyMode.audible): the customer must be clearly louder than it, for about half a
+  // second. Recording starts at the first loud sound, so the customer's first words are kept.
   useEffect(() => {
     if (!isJenny || status !== 'speaking' || !live || muted) return undefined;
     const st = stream.current;
@@ -676,16 +708,18 @@ export function useVoiceAssistant(ready = true, opts = {}) {
     if (!st || !st.active || !AC) return undefined;
     let ac;
     let stopped = false;
+    let cand = null; // the recording started at the first loud sound (thrown away if it was only a noise)
+    const dropCand = () => { dropRecorder(cand); cand = null; };
     try {
       ac = new AC();
+      if (ac.state === 'suspended') ac.resume().catch(() => {});
       const an = ac.createAnalyser();
       an.fftSize = 1024;
       ac.createMediaStreamSource(st).connect(an);
       const buf = new Uint8Array(an.fftSize);
-      const t0 = Date.now();
-      let last = t0;
+      let last = Date.now();
       let loudMs = 0;
-      let echo = 0; // how loud her own voice comes back through the mic (grows slowly)
+      let echo = 0; // how loud her own voice comes back through the mic
       const loop = () => {
         if (stopped) return;
         an.getByteTimeDomainData(buf);
@@ -695,17 +729,45 @@ export function useVoiceAssistant(ready = true, opts = {}) {
         const now = Date.now();
         const step = Math.min(100, now - last);
         last = now;
-        if (now - t0 < BARGE_WAIT_MS) { echo = Math.max(echo, rms); requestAnimationFrame(loop); return; }
-        const need = Math.max(BARGE_RMS, echo * 2.2);
-        if (rms > need) loudMs += step;
-        else { loudMs = Math.max(0, loudMs - step * 2); echo = echo * 0.98 + rms * 0.02; }
-        if (loudMs >= BARGE_MS) { stopped = true; interruptRef.current(true); return; }
+        const on = jennyMode.audible;
+        // her voice has just started: learn how loud it comes back (nothing counts yet)
+        if (on && now - jennyMode.audibleAt < BARGE_WAIT_MS) {
+          echo = Math.max(echo, rms); loudMs = 0; dropCand();
+          requestAnimationFrame(loop);
+          return;
+        }
+        const need = on ? Math.max(BARGE_RMS, echo * BARGE_ECHO_X) : BARGE_RMS;
+        if (rms > need) {
+          if (!cand) cand = startRecorder(st);
+          loudMs += step;
+        } else {
+          loudMs = Math.max(0, loudMs - step * 2);
+          if (on) echo = echo * 0.98 + rms * 0.02;
+          if (!loudMs) dropCand();
+        }
+        if (loudMs >= BARGE_MS) { stopped = true; const c = cand; cand = null; interruptRef.current(true, c); return; }
         requestAnimationFrame(loop);
       };
       requestAnimationFrame(loop);
     } catch (e) { /* no meter: the "Let me speak" button still works */ }
-    return () => { stopped = true; if (ac) ac.close().catch(() => {}); };
+    return () => { stopped = true; dropCand(); if (ac) ac.close().catch(() => {}); };
   }, [isJenny, status, live, muted]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /**
+   * A typed question (the customer cannot talk now): the same brain and the same answers as speaking.
+   * Works with the mic on, muted or not allowed. Returns false when it was not sent (empty, or still thinking).
+   */
+  const askText = (text) => {
+    const t = String(text || '').trim().slice(0, 300);
+    if (t.length < 2 || statusRef.current === 'thinking') return false;
+    stopSpeaking();
+    clearTimeout(nextT.current);
+    abortListen(); // a listen that is open would otherwise send the room's noise as well
+    lastVoice.current = Date.now(); // typing counts as the customer being there (the 5-minute mic safety)
+    setErr('');
+    ask({ text: t });
+    return true;
+  };
 
   /** Call screen: Mute stops listening (the call stays on); Unmute listens again. */
   const toggleMute = () => {
@@ -743,7 +805,7 @@ export function useVoiceAssistant(ready = true, opts = {}) {
   const lastAi = [...msgs].reverse().find((m) => m.role !== 'me') || null;
   const lastMe = [...msgs].reverse().find((m) => m.role === 'me') || null;
   return {
-    status, live, muted, callStart, level, err, speakOn, toggleSpeak, toggleMute, end, mic, reset, interrupt: () => interrupt(false),
+    status, live, muted, callStart, level, err, speakOn, toggleSpeak, toggleMute, end, mic, reset, interrupt: () => interrupt(false), askText,
     used: msgs.length > 0, lastAi, lastMe, available: canRecord(), msgs,
   };
 }

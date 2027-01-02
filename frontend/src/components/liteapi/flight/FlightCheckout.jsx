@@ -309,6 +309,28 @@ export default function FlightCheckout({ ver, query, demo = false, onBack, onBoo
     }
   }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The field Jenny is asking for now (same order as HotelVoiceAI::fcNext): gold outline, scrolled into view
+  let voiceAsk = '';
+  if (jennyMode.on && jennyServices.flights && step === 'travellers') {
+    pax.some((p, i) => {
+      if (!p.first_name.trim()) voiceAsk = `p${i}_first`;
+      else if (!p.last_name.trim()) voiceAsk = `p${i}_last`;
+      else if (!genderOk.current[i]) voiceAsk = `p${i}_gender`;
+      else if (!p.birthday) voiceAsk = `p${i}_dob`;
+      else if (docRequired && !p.document_number.trim()) voiceAsk = `p${i}_doc`;
+      else if (docRequired && !p.document_expiry) voiceAsk = `p${i}_exp`;
+      return Boolean(voiceAsk);
+    });
+    if (!voiceAsk && contact.phone.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '').length !== 10) voiceAsk = 'c_phone';
+    else if (!voiceAsk && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(contact.email.trim())) voiceAsk = 'c_email';
+  }
+  useEffect(() => {
+    if (!voiceAsk) return;
+    const el = document.querySelector(`[data-voice-f="${voiceAsk}"]`);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [voiceAsk]);
+  const vA = (k) => (voiceAsk === k || (k.endsWith('_title') && voiceAsk === k.replace('_title', '_first')) ? ' wfc-voice-ask' : '');
+
   return (
     <div className="wfx wfx-page">
       <div className="container-xl">
@@ -346,14 +368,14 @@ export default function FlightCheckout({ ver, query, demo = false, onBack, onBoo
                         <div className="row g-2">
                           <div className="col-4 col-md-2">
                             <label className="small">Title</label>
-                            <select className="form-select" value={p.title} onChange={setP(i, 'title')}>{TITLES[p.type].map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+                            <select className={`form-select${vA(`p${i}_title`)}`} value={p.title} onChange={setP(i, 'title')}>{TITLES[p.type].map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
                           </div>
-                          <div className="col-8 col-md-5"><Field err={fieldErr[`p${i}_first`]}><label className="small">First name</label><input className="form-control" value={p.first_name} onChange={setP(i, 'first_name')} maxLength={40} autoComplete="given-name" /></Field></div>
-                          <div className="col-12 col-md-5"><Field err={fieldErr[`p${i}_last`]}><label className="small">Last name</label><input className="form-control" value={p.last_name} onChange={setP(i, 'last_name')} maxLength={40} autoComplete="family-name" /></Field></div>
-                          <div className="col-6 col-md-4"><Field err={fieldErr[`p${i}_dob`]}><label className="small">Date of birth</label><input type="date" className="form-control" value={p.birthday} min={r.min} max={r.max} onChange={setP(i, 'birthday')} /></Field></div>
+                          <div className="col-8 col-md-5"><Field err={fieldErr[`p${i}_first`]}><label className="small">First name</label><input className={`form-control${vA(`p${i}_first`)}`} data-voice-f={`p${i}_first`} value={p.first_name} onChange={setP(i, 'first_name')} maxLength={40} autoComplete="given-name" /></Field></div>
+                          <div className="col-12 col-md-5"><Field err={fieldErr[`p${i}_last`]}><label className="small">Last name</label><input className={`form-control${vA(`p${i}_last`)}`} data-voice-f={`p${i}_last`} value={p.last_name} onChange={setP(i, 'last_name')} maxLength={40} autoComplete="family-name" /></Field></div>
+                          <div className="col-6 col-md-4"><Field err={fieldErr[`p${i}_dob`]}><label className="small">Date of birth</label><input type="date" className={`form-control${vA(`p${i}_dob`)}`} data-voice-f={`p${i}_dob`} value={p.birthday} min={r.min} max={r.max} onChange={setP(i, 'birthday')} /></Field></div>
                           <div className="col-6 col-md-4">
                             <label className="small">Gender</label>
-                            <select className="form-select" value={p.gender} onChange={setP(i, 'gender')}><option value="M">Male</option><option value="F">Female</option></select>
+                            <select className={`form-select${vA(`p${i}_gender`)}`} data-voice-f={`p${i}_gender`} value={p.gender} onChange={setP(i, 'gender')}><option value="M">Male</option><option value="F">Female</option></select>
                           </div>
                           <div className="col-12 col-md-4">
                             <label className="small">Nationality</label>
@@ -361,8 +383,8 @@ export default function FlightCheckout({ ver, query, demo = false, onBack, onBoo
                           </div>
                           {docRequired && (
                             <>
-                              <div className="col-6"><Field err={fieldErr[`p${i}_doc`]}><label className="small">Passport number</label><input className="form-control" value={p.document_number} onChange={setP(i, 'document_number')} maxLength={15} /></Field></div>
-                              <div className="col-6"><Field err={fieldErr[`p${i}_exp`]}><label className="small">Passport expiry</label><input type="date" className="form-control" value={p.document_expiry} min={departDate} onChange={setP(i, 'document_expiry')} /></Field></div>
+                              <div className="col-6"><Field err={fieldErr[`p${i}_doc`]}><label className="small">Passport number</label><input className={`form-control${vA(`p${i}_doc`)}`} data-voice-f={`p${i}_doc`} value={p.document_number} onChange={setP(i, 'document_number')} maxLength={15} /></Field></div>
+                              <div className="col-6"><Field err={fieldErr[`p${i}_exp`]}><label className="small">Passport expiry</label><input type="date" className={`form-control${vA(`p${i}_exp`)}`} data-voice-f={`p${i}_exp`} value={p.document_expiry} min={departDate} onChange={setP(i, 'document_expiry')} /></Field></div>
                             </>
                           )}
                         </div>
@@ -379,8 +401,8 @@ export default function FlightCheckout({ ver, query, demo = false, onBack, onBoo
                   <div className="row g-2">
                     <div className="col-md-6"><Field err={fieldErr.c_first}><label className="small">First name</label><input className="form-control" value={contact.first_name} onChange={setC('first_name')} maxLength={40} /></Field></div>
                     <div className="col-md-6"><Field err={fieldErr.c_last}><label className="small">Last name</label><input className="form-control" value={contact.last_name} onChange={setC('last_name')} maxLength={40} /></Field></div>
-                    <div className="col-md-6"><Field err={fieldErr.c_phone}><label className="small">Mobile number</label><input className="form-control" inputMode="tel" placeholder="10-digit mobile" value={contact.phone} onChange={setC('phone')} autoComplete="tel" /></Field></div>
-                    <div className="col-md-6"><Field err={fieldErr.c_email}><label className="small">Email</label><input type="email" className="form-control" value={contact.email} onChange={setC('email')} autoComplete="email" /></Field></div>
+                    <div className="col-md-6"><Field err={fieldErr.c_phone}><label className="small">Mobile number</label><input className={`form-control${vA('c_phone')}`} data-voice-f="c_phone" inputMode="tel" placeholder="10-digit mobile" value={contact.phone} onChange={setC('phone')} autoComplete="tel" /></Field></div>
+                    <div className="col-md-6"><Field err={fieldErr.c_email}><label className="small">Email</label><input type="email" className={`form-control${vA('c_email')}`} data-voice-f="c_email" value={contact.email} onChange={setC('email')} autoComplete="email" /></Field></div>
                   </div>
                 </div>
                 <button type="submit" className="wg-btn wg-btn-navy w-100 py-3" disabled={!!busy}>

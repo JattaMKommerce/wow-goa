@@ -323,6 +323,7 @@ export default function LiteApiFlightsSection() {
   const [f, setF] = useState(EMPTY_FILTERS);
   const [shown, setShown] = useState(PAGE);
   const [open, setOpen] = useState(null);
+  const [fareTour, setFareTour] = useState(null);       // Jenny opened the fares by voice: { n: flight number, at: time }
   const [detailsFor, setDetailsFor] = useState(null);   // flight shown in the "Flight details" view
   const closeDetails = React.useCallback(() => setDetailsFor(null), []);
   const [showFilters, setShowFilters] = useState(false); // phones: filters open / closed
@@ -635,7 +636,7 @@ export default function LiteApiFlightsSection() {
   useVoiceCmd((a) => {
     if (a.type === 'back') {
       // "back" / "close": close the fares window or the flight details; from the checkout, back to the flights
-      if (open) setOpen(null);
+      if (open) { setOpen(null); setFareTour(null); }
       else if (detailsFor) closeDetails();
       else if (view !== 'results') {
         if (window.history.state && window.history.state.wgFlightView === 'checkout') window.history.back();
@@ -647,7 +648,8 @@ export default function LiteApiFlightsSection() {
       if (a.fare > 0) return; // a fare of the open fares window: the window itself books it
       if (a.view > 0) {
         const j = list[a.view - 1];
-        if (j) setOpen(j); else voiceNote(`There are only ${list.length} flights in this list.`);
+        // the fares window opens and Jenny reads its fares one by one (also when it is already open for this flight)
+        if (j) { setFareTour({ n: a.view, at: Date.now() }); setOpen(j); } else voiceNote(`There are only ${list.length} flights in this list.`);
         return;
       }
       if (state.data) applyVoice({ sort: a.sort, wish: a.wish, clear: a.clear, turn: { english: a.english || '' } });
@@ -995,7 +997,7 @@ export default function LiteApiFlightsSection() {
       )}
 
       {detailsFor && q && <FlightDetailsView key={detailsFor.j.key} j={detailsFor.j} fromEl={detailsFor.el} q={q} onClose={closeDetails} onSelect={setOpen} />}
-      {open && q && <FareSelectPanel journey={open} query={q} bookingEnabled={canBook} onClose={() => setOpen(null)} onSelected={goCheckout} />}
+      {open && q && <FareSelectPanel journey={open} query={q} bookingEnabled={canBook} voiceTour={fareTour} onClose={() => { setOpen(null); setFareTour(null); }} onSelected={goCheckout} />}
     </section>
   );
 }

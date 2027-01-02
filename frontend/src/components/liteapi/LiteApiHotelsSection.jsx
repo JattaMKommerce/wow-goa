@@ -212,21 +212,28 @@ export default function LiteApiHotelsSection({ checkin, checkout, adults = 2, ar
     setVoiceCtx('list', { count: filtered.length, stays: filtered.slice(0, 8).map((h, i) => voiceStay(h, i, nights)) });
   }, [filtered, nights]);
   useEffect(() => () => setVoiceCtx('list', null), []);
+  // (the stays are read out only once the list has loaded, never from a list that is still loading)
   useEffect(() => {
     const turn = sayAfter.current;
-    if (!turn) return;
+    if (!turn || state.loading) return;
     sayAfter.current = null;
     if (turn.agent) return;
     voiceSay('results', { found: filtered.length, place: f.address.trim() || 'Goa', top: filtered.slice(0, 5).map((h, i) => voiceStay(h, i, nights)) }, turn);
-  }, [sayTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sayTick, state.loading]); // eslint-disable-line react-hooks/exhaustive-deps
+  const enrichedRef = useRef(enriched);
+  enrichedRef.current = enriched;
   useVoiceCmd((a) => {
     if (a.type === 'search') {
       if (stayId) { setStayId(''); setStayPreview(null); }
-      setF({ ...EMPTY_FILTERS, address: a.area || '', stars: a.stars || [], amenities: a.amenities || [], meals: a.meals || [] });
+      const nf = { ...EMPTY_FILTERS, address: a.area || '', stars: a.stars || [], amenities: a.amenities || [], meals: a.meals || [] };
+      setF(nf);
       setVoiceBox({ text: a.english || a.query || '', key: Date.now() });
       const apply = (aiRes) => {
-        setAi(aiRes);
-        setSort(a.sort || (aiRes ? 'ai' : 'price'));
+        // The AI match must never hide every stay: when none of its matches passes the filters (e.g. "near Baga
+        // Beach" with the area Baga), the plain list for the area is shown and read out instead of "none found".
+        const useAi = Boolean(aiRes) && enrichedRef.current.some((h) => aiRes.order[h.id] !== undefined && hotelMatches(h, nf) && applyRoomFilters(h, nf));
+        setAi(useAi ? aiRes : null);
+        setSort(a.sort || (useAi ? 'ai' : 'price'));
         sayAfter.current = { lang: a.lang, english: a.english, agent: a.from === 'jenny' };
         setSayTick((t) => t + 1);
       };

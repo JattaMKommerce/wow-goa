@@ -29,8 +29,11 @@ class HotelVoiceAI
      * 'flights' (search + booking) and / or 'services' (cars, bikes, taxi, packages, tours... via Luzia) here
      * or in .env: JENNY_SERVICES=hotels,flights,services
      */
-    const JENNY_SERVICES = ['hotels'];
+    const JENNY_SERVICES = ['hotels', 'flights'];
     const JENNY_NOT_YET = 'For now I can help you with hotels in Goa. For other services, please use the menu at the top of the page.';
+    const JENNY_NOT_YET_FL = 'For now I can help you with hotels and flights. For other services, please use the menu at the top of the page.';
+    // Other languages (not English / Hindi): each translation is saved, so the same line never uses the free AI twice
+    const TR_CACHE_DAYS = 30;
 
     const ACTIONS = ['search', 'open', 'photos', 'rooms', 'room_info', 'book', 'guest', 'confirm_ask', 'confirm', 'scroll', 'back', 'service', 'flight', 'none'];
     const SERVICE_TOPICS = ['car', 'bike', 'taxi', 'package', 'activity', 'guide', 'visa', 'flight', 'trip', 'policy', 'booking', 'other'];
@@ -45,6 +48,10 @@ class HotelVoiceAI
         'Going back to the flights.' => 'फ़्लाइट्स पर वापस जा रही हूँ।',
         'On which date would you like to fly?' => 'आप किस तारीख को जाना चाहेंगे?',
         'For now I can help you with hotels in Goa. For other services, please use the menu at the top of the page.' => 'अभी मैं गोवा के होटल में आपकी मदद कर सकती हूँ। दूसरी सेवाओं के लिए कृपया पेज के ऊपर का मेनू देखिए।',
+        'For now I can help you with hotels and flights. For other services, please use the menu at the top of the page.' => 'अभी मैं होटल और फ़्लाइट में आपकी मदद कर सकती हूँ। दूसरी सेवाओं के लिए कृपया पेज के ऊपर का मेनू देखिए।',
+        'Online booking is coming soon; to book now, please contact WOW GOA.' => 'ऑनलाइन बुकिंग जल्द शुरू होगी; अभी बुक करने के लिए कृपया WOW GOA से संपर्क करें।',
+        'Please tell me two different cities, like Goa to Mumbai.' => 'कृपया दो अलग शहर बताइए, जैसे गोवा से मुंबई।',
+        'You are on the flight booking page. Tell me the traveller details, or say go back to choose another flight.' => 'आप फ़्लाइट बुकिंग पेज पर हैं। यात्री की जानकारी बताइए, या दूसरी फ़्लाइट चुनने के लिए बोलिए वापस जाओ।',
         'Sure. Tell me where you want to fly, from Goa to which city, and the date.' => 'ज़रूर। बताइए, गोवा से किस शहर जाना है, और किस तारीख को?',
         'Online booking for these flights is coming soon. To book now, please contact WOW GOA.' => 'इन फ़्लाइट्स की ऑनलाइन बुकिंग जल्द शुरू होगी। अभी बुक करने के लिए कृपया WOW GOA से संपर्क करें।',
         'Tell me a new route and date, or say fastest, non stop, or book the first flight.' => 'नया रूट और तारीख बताइए, या बोलिए सबसे तेज़, नॉन स्टॉप, या पहली फ़्लाइट बुक करो।',
@@ -81,7 +88,13 @@ class HotelVoiceAI
         'russian' => 'ru-RU', 'german' => 'de-DE', 'french' => 'fr-FR', 'spanish' => 'es-ES', 'italian' => 'it-IT', 'portuguese' => 'pt-PT',
         'hebrew' => 'he-IL', 'arabic' => 'ar-SA', 'ukrainian' => 'uk-UA', 'chinese' => 'zh-CN', 'japanese' => 'ja-JP', 'korean' => 'ko-KR',
         'dutch' => 'nl-NL', 'polish' => 'pl-PL', 'turkish' => 'tr-TR', 'kazakh' => 'kk-KZ', 'nepali' => 'ne-NP', 'sinhala' => 'si-LK',
+        'swedish' => 'sv-SE', 'norwegian' => 'no-NO', 'danish' => 'da-DK', 'finnish' => 'fi-FI', 'greek' => 'el-GR', 'czech' => 'cs-CZ',
+        'romanian' => 'ro-RO', 'hungarian' => 'hu-HU', 'persian' => 'fa-IR', 'thai' => 'th-TH', 'vietnamese' => 'vi-VN',
     ];
+    // Common English words: a sentence with many of them is English, whatever Whisper guessed (Welsh, Malay...)
+    const EN_WORDS = ['the', 'a', 'an', 'is', 'are', 'i', 'you', 'me', 'my', 'to', 'for', 'of', 'in', 'on', 'and', 'what', 'how', 'show', 'book',
+        'please', 'flight', 'flights', 'hotel', 'hotels', 'room', 'want', 'need', 'first', 'second', 'third', 'fare', 'yes', 'no', 'ok', 'okay',
+        'from', 'go', 'back', 'can', 'it', 'this', 'that', 'with', 'tomorrow', 'today', 'cheapest', 'morning', 'evening', 'name', 'email', 'number'];
 
     private static function env(string $k): string
     {
@@ -165,6 +178,112 @@ class HotelVoiceAI
         return $code;
     }
 
+    /** A language Jenny can answer in ("en", "hi", "ru"...: the codes of LANGS). */
+    private static function jennyLangKnown(string $code): bool
+    {
+        if ($code === '') return false;
+        foreach (self::LANGS as $c) if (strtolower(explode('-', $c)[0]) === $code) return true;
+        return false;
+    }
+
+    /** "ru" -> "ru-RU" (the page's voice tag); unknown -> "xx-IN". */
+    private static function langTag(string $code): string
+    {
+        foreach (self::LANGS as $c) if (strtolower(explode('-', $c)[0]) === $code) return $c;
+        return $code . '-IN';
+    }
+
+    /** Share (0..1) of the words that are common English words. */
+    private static function englishShare(string $text): float
+    {
+        $w = array_values(array_filter(preg_split('/[^a-z\']+/', strtolower($text)) ?: [], 'strlen'));
+        if (!$w) return 0.0;
+        return count(array_intersect($w, self::EN_WORDS)) / count($w);
+    }
+
+    /**
+     * Whisper's language guess for Jenny: '' = believe it; 'en' / 'hi' = a doubtful guess, listen again with that language.
+     * Doubtful: a language she does not know (Welsh, Malay, Latin...), Urdu / Nepali / Sanskrit (Hindi heard wrong), a
+     * Latin-script language said in English words or in fewer than 3 words, a very short Marathi / Arabic sentence.
+     */
+    private static function heardLangDoubt(string $got, string $text, string $site, string $conv): string
+    {
+        $got = strtolower(trim($got));
+        if ($got === 'english' || $got === 'hindi') return '';
+        $code = isset(self::LANGS[$got]) ? strtolower(explode('-', self::LANGS[$got])[0]) : '';
+        $indicScript = (bool)preg_match('/[\x{0600}-\x{06FF}\x{0900}-\x{0DFF}]/u', $text);
+        if (in_array($got, ['urdu', 'sanskrit', 'sindhi', 'nepali', 'assamese', 'bhojpuri', 'maithili'], true)) return 'hi';
+        if ($code === '') return $indicScript ? 'hi' : 'en';
+        if ($site !== '' && $code === $site) return '';
+        $words = count(preg_split('/\s+/u', trim($text)) ?: []);
+        if (!preg_match('/[^\x00-\x{024F}]/u', $text)) {
+            // Latin letters only (Spanish, German, French...): at least 3 words and few English words
+            return ($words >= 3 && self::englishShare($text) < 0.25) ? '' : 'en';
+        }
+        if (in_array($got, ['marathi', 'konkani'], true)) return $words >= 4 ? '' : 'hi'; // same letters as Hindi
+        if (in_array($got, ['arabic', 'persian'], true)) return $words >= 3 ? '' : 'hi';
+        $cjk = (bool)preg_match('/[\x{3040}-\x{30FF}\x{4E00}-\x{9FFF}\x{AC00}-\x{D7AF}]/u', $text);
+        if ($cjk ? mb_strlen(trim($text)) >= 3 : $words >= 2) return '';
+        return ($conv === 'hi' || $indicScript) ? 'hi' : 'en';
+    }
+
+    /** The reply is in the wrong letters for the language (Hindi in Latin letters, English with Devanagari...). */
+    private static function scriptMismatch(string $reply, string $code): bool
+    {
+        if (trim($reply) === '') return false;
+        $dev = (bool)preg_match('/[\x{0900}-\x{097F}]/u', $reply);
+        $beyondLatin = (bool)preg_match('/[^\x00-\x{024F}\x{1E00}-\x{1EFF}\x{2000}-\x{20CF}]/u', $reply);
+        if ($code === 'en') return $beyondLatin;
+        if (in_array($code, ['hi', 'mr', 'ne', 'kok'], true)) return !$dev;
+        if (in_array($code, ['de', 'fr', 'es', 'it', 'pt', 'nl', 'pl', 'tr', 'sv', 'no', 'da', 'fi', 'cs', 'ro', 'hu', 'vi'], true)) return $beyondLatin;
+        return !$beyondLatin; // Russian, Arabic, Tamil, Chinese...: a reply in Latin letters only is wrong
+    }
+
+    /** Saved translations (server temp folder, TR_CACHE_DAYS): read with $val null, save with a value. */
+    private static function trCache(string $key, ?string $val = null): ?string
+    {
+        $dir = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'wg_jenny_tr';
+        $file = $dir . DIRECTORY_SEPARATOR . sha1($key) . '.txt';
+        $old = time() - self::TR_CACHE_DAYS * 86400;
+        if ($val === null) {
+            if (!is_file($file) || filemtime($file) < $old) return null;
+            $s = (string)@file_get_contents($file);
+            return $s !== '' ? $s : null;
+        }
+        if (!is_dir($dir)) @mkdir($dir, 0755, true);
+        @file_put_contents($file, $val, LOCK_EX);
+        if (mt_rand(1, 200) === 1) foreach (glob($dir . DIRECTORY_SEPARATOR . '*.txt') ?: [] as $f) if (@filemtime($f) < $old) @unlink($f);
+        return $val;
+    }
+
+    /** A tour (lines) in another language: ONE small AI call for all lines, saved; on any problem the lines stay as they are. */
+    private static function tourInLang(array $tour, string $langName): array
+    {
+        $lines = array_values((array)($tour['lines'] ?? []));
+        $texts = array_map(function ($l) { return (string)($l['text'] ?? ''); }, $lines);
+        if (!$texts || $langName === '') return $tour;
+        $key = 'lines|' . $langName . '|' . implode("\n", $texts);
+        $got = null;
+        if (($c = self::trCache($key)) !== null) {
+            $d = json_decode($c, true);
+            if (is_array($d) && count($d) === count($texts)) $got = $d;
+        }
+        if ($got === null) {
+            $out = self::chat('You are a translator. Translate each line of LINES into simple ' . $langName . ' for speaking aloud (a woman travel assistant speaks). '
+                . 'Do NOT answer, shorten, join or add anything. Keep airline names, hotel names, place names, times and numbers as they are; say "rupees" in ' . $langName . '. '
+                . 'Reply as JSON: {"lines": ["...", "..."]} with exactly ' . count($texts) . ' lines, in the same order.',
+                'LINES: ' . json_encode($texts, JSON_UNESCAPED_UNICODE), 160 + 90 * count($texts), true);
+            $d = array_values(array_filter(array_map(function ($x) { return is_string($x) ? trim($x) : ''; }, (array)($out['lines'] ?? [])), 'strlen'));
+            if (count($d) !== count($texts)) return $tour; // English rather than a wrong mix
+            $got = $d;
+            self::trCache($key, (string)json_encode($got, JSON_UNESCAPED_UNICODE));
+        }
+        foreach ($lines as $i => $l) $lines[$i]['text'] = (string)$got[$i];
+        $tour['lines'] = $lines;
+        $tour['reply'] = implode(' ', array_column($lines, 'text'));
+        return $tour;
+    }
+
     /** One spoken or typed turn: what was heard, the page action and the reply. */
     public static function turn(array $p): array
     {
@@ -175,17 +294,13 @@ class HotelVoiceAI
         if ($audio !== '') {
             $stt = self::transcribe($audio, (string)($p['mime'] ?? ''));
             if (empty($stt['success'])) return $stt;
-            // Jenny: speech is only English, Hindi or the language picked on the website. Whisper often guesses
-            // wrong on short sentences (Hindi heard as Urdu, Indian English as Welsh/Malay...); then listen again
-            // with the right language fixed, so she never answers in a language nobody spoke.
+            // Jenny answers in the language the customer speaks (any language in LANGS). Whisper often guesses wrong on
+            // short sentences (Hindi heard as Urdu, Indian English as Welsh / Malay...): a doubtful guess is listened to
+            // again with English or Hindi fixed, so she never answers in a language nobody spoke.
             if (!empty($p['match_spoken'])) {
-                $ok = ['english' => 'en', 'hindi' => 'hi'];
                 $site = strtolower(trim((string)(is_array($p['reply_lang'] ?? null) ? ($p['reply_lang']['code'] ?? '') : '')));
-                foreach (self::LANGS as $name => $c) if ($site !== '' && strtolower(explode('-', $c)[0]) === $site) $ok[$name] = $site;
-                $got = strtolower(trim((string)$stt['lang']));
-                if (!isset($ok[$got])) {
-                    $indic = ['urdu', 'punjabi', 'nepali', 'marathi', 'bengali', 'gujarati', 'sanskrit', 'sindhi', 'assamese', 'konkani'];
-                    $force = (in_array($got, $indic, true) || preg_match('/[\x{0600}-\x{06FF}\x{0900}-\x{0DFF}]/u', (string)$stt['text'])) ? 'hi' : 'en';
+                $force = self::heardLangDoubt((string)$stt['lang'], (string)$stt['text'], $site, strtolower(trim((string)($p['conv_lang'] ?? ''))));
+                if ($force !== '') {
                     $again = self::transcribe($audio, (string)($p['mime'] ?? ''), $force);
                     if (!empty($again['success']) && trim((string)$again['text']) !== '') $stt = ['success' => true, 'text' => $again['text'], 'lang' => $force === 'hi' ? 'hindi' : 'english'];
                 }
@@ -197,6 +312,8 @@ class HotelVoiceAI
         }
         $heard = mb_substr($heard, 0, 500);
         if (mb_strlen($heard) < 2) return self::err('Sorry, I did not catch that. Please try again.', 400);
+        // Her own voice came back through the mic (laptop speakers, no headphones): never answer her own words.
+        if ($audio !== '' && self::isOwnEcho($heard, $p['history'] ?? [])) return self::err('I heard my own voice.', 409);
 
         // Jenny (video call): she answers in the language the customer just spoke, not the website's language.
         $matchSpoken = !empty($p['match_spoken']);
@@ -246,7 +363,17 @@ class HotelVoiceAI
         // Jenny on the flight booking page: she takes the traveller details step by step (question -> normal answer below)
         if ($matchSpoken && $jFlights && $page0 === 'flight_checkout' && is_array($ctx['flight_checkout'] ?? null)) {
             $fcOut = self::flightCheckout($heard, $ctx['flight_checkout'], $lang, (string)($p['conv_lang'] ?? ''));
-            if ($fcOut !== null) return ['success' => true, 'heard' => $heard, 'focus' => null, 'line' => ''] + $fcOut;
+            if ($fcOut !== null) {
+                // another language (not English / Hindi): her fixed checkout line is said in it (saved translations)
+                $fcCode = $lang !== '' ? self::jennyLangCode($lang) : '';
+                $conv0 = strtolower(trim((string)($p['conv_lang'] ?? '')));
+                if (count(preg_split('/\s+/u', trim($heard)) ?: []) <= 3 && self::jennyLangKnown($conv0)) $fcCode = $conv0;
+                if (self::jennyLangKnown($fcCode) && !in_array($fcCode, ['en', 'hi'], true) && trim((string)($fcOut['reply'] ?? '')) !== '') {
+                    $fcOut['reply'] = self::inLang((string)$fcOut['reply'], self::jennyLangName($fcCode), false); // not saved: names, dates of birth
+                    $fcOut['lang'] = self::langTag($fcCode);
+                }
+                return ['success' => true, 'heard' => $heard, 'focus' => null, 'line' => ''] + $fcOut;
+            }
         }
         // Simple commands on the flights page (sort, filters, open fares, close) need no AI call
         $out = null;
@@ -264,27 +391,24 @@ class HotelVoiceAI
         // Jenny: the fixed lines below (booking questions, read-back) are put into the language the customer spoke.
         $wrongLang = false;
         if ($matchSpoken) {
-            // Jenny answers only in English, Hindi or the website's language (never a stray guess).
+            // Jenny answers in the language the customer just spoke: Whisper's language (checked above), else the AI's
+            // guess for typed text. Only languages she knows (LANGS); anything else -> Hindi (Devanagari) or English.
             $site = strtolower(trim((string)(is_array($p['reply_lang'] ?? null) ? ($p['reply_lang']['code'] ?? '') : '')));
-            $code = strtolower(explode('-', self::langCode((string)($out['lang'] ?? ''), $lang))[0]);
-            // She heard plain English (no Hindi letters) but the AI answered in another language (e.g. Hindi
-            // because earlier turns were Hindi): the customer spoke English, so she answers in English.
-            if ($code !== 'en' && strtolower($lang) === 'english' && !preg_match('/[^\x00-\x7F]/u', $heard)) {
-                $code = 'en'; $out['lang'] = 'en-IN'; $wrongLang = true;
-            }
-            if (!in_array($code, array_filter(['en', 'hi', $site]), true)) {
-                $code = preg_match('/[\x{0900}-\x{097F}]/u', $heard) || strtolower($lang) === 'hindi' ? 'hi' : ($site !== '' ? $site : 'en');
-                $out['lang'] = $code . '-IN';
-                $wrongLang = true;
-            }
+            $aiCode = strtolower(explode('-', self::langCode((string)($out['lang'] ?? ''), $lang))[0]);
+            $code = $lang !== '' ? self::jennyLangCode($lang) : $aiCode;
+            if (!self::jennyLangKnown($code)) $code = preg_match('/[\x{0900}-\x{097F}]/u', $heard) || strtolower($lang) === 'hindi' ? 'hi' : 'en';
+            // typed plain English words: English, whatever the AI guessed
+            if ($lang === '' && $code !== 'en' && !preg_match('/[^\x00-\x7F]/u', $heard) && self::englishShare($heard) >= 0.25) $code = 'en';
             // A short answer ("ok", "yes", "haan", "number two") never changes the language of the conversation:
             // she keeps talking in the language used so far.
             $conv = strtolower(trim((string)($p['conv_lang'] ?? '')));
             $words = count(preg_split('/\s+/u', trim($heard)) ?: []);
-            if ($conv !== '' && $conv !== $code && in_array($conv, array_filter(['en', 'hi', $site]), true) && $words <= 3) {
-                $code = $conv; $out['lang'] = $code . '-IN'; $wrongLang = true;
-            }
-            $replyLang = self::langName($code . '-IN');
+            if ($conv !== '' && $conv !== $code && self::jennyLangKnown($conv) && $words <= 3) $code = $conv;
+            // the AI wrote for another language (e.g. Hindi because earlier turns were Hindi, or the wrong script):
+            // its reply is put into the right language below
+            $wrongLang = $code !== $aiCode || self::scriptMismatch((string)($out['reply'] ?? ''), $code);
+            $out['lang'] = self::langTag($code);
+            $replyLang = $code === 'en' ? '' : self::jennyLangName($code);
         }
 
         $action = self::cleanAction(is_array($out['action'] ?? null) ? $out['action'] : []);
@@ -292,9 +416,9 @@ class HotelVoiceAI
         $english = mb_substr(trim((string)($out['english'] ?? '')), 0, 200);
         if ($english === '' && !preg_match('/[^\x00-\x7F]/u', $heard)) $english = $heard;
         $reply = self::shortReply((string)($out['reply'] ?? ''), $action['type'] === 'room_info' ? 40 : self::REPLY_WORDS);
-        if (!empty($out['quick']) && $reply !== '') $reply = self::tr($reply, $replyLang); // fixed line of a no-AI command
         if ($action['type'] === 'scroll') $reply = ''; // just move the page, no talking
-        if ($wrongLang && $reply !== '') $reply = self::inLang($reply, $replyLang !== '' ? $replyLang : 'English'); // the AI wrote in a stray language
+        if (!empty($out['quick'])) { if ($reply !== '') $reply = self::tr($reply, $replyLang); } // fixed line of a no-AI command
+        elseif ($wrongLang && $reply !== '') $reply = self::inLang($reply, $replyLang !== '' ? $replyLang : 'English'); // the AI wrote in a stray language
         $focus = self::cleanFocus(is_array($out['focus'] ?? null) ? $out['focus'] : []);
         if (in_array($action['type'], ['search', 'open', 'back', 'scroll', 'book', 'guest', 'confirm', 'confirm_ask'], true)) $focus = null;
 
@@ -307,7 +431,7 @@ class HotelVoiceAI
             // not switched on for Jenny yet: general WOW GOA questions keep the AI's answer, other services get the fixed line
             $topic = (string)($action['topic'] ?? '');
             $action = ['type' => 'none'];
-            if ($t === 'flight' || !in_array($topic, ['policy', 'booking', 'other'], true) || $reply === '') $reply = $say(self::JENNY_NOT_YET);
+            if ($t === 'flight' || !in_array($topic, ['policy', 'booking', 'other'], true) || $reply === '') $reply = $say(self::notYetLine($jFlights));
             $t = 'none';
         }
         if ($page === 'flight_checkout' && !in_array($t, ['none', 'back'], true)) {
@@ -390,12 +514,14 @@ class HotelVoiceAI
                 if (empty($fl['fares_open']) || !$fares) { $action = ['type' => 'none']; $reply = $say('First tell me which flight, like book the first flight.'); }
                 elseif ($action['fare'] > count($fares)) { $action = ['type' => 'none']; $reply = $say('There are only ' . count($fares) . ' fares for this flight.'); }
                 elseif (empty($fl['booking_open'])) { $action = ['type' => 'none']; $reply = $say('Online booking for these flights is coming soon. To book now, please contact WOW GOA.'); }
-                else $reply = $say('Booking the ' . ucwords(strtolower((string)($fares[$action['fare'] - 1]['name'] ?? 'chosen'))) . ' fare. I am checking the latest price now.');
+                else {
+                    $fn = ucwords(strtolower((string)($fares[$action['fare'] - 1]['name'] ?? 'chosen')));
+                    $reply = $replyLang === 'Hindi' ? $fn . ' फ़ेयर बुक कर रही हूँ। अभी ताज़ा कीमत चेक कर रही हूँ।' : $say('Booking the ' . $fn . ' fare. I am checking the latest price now.');
+                }
             } elseif ($action['view'] > 0) {
                 $cnt = (int)($fl['count'] ?? 0);
                 if ($action['view'] > $cnt) { $action = ['type' => 'none']; $reply = $say('There are only ' . $cnt . ' flights in this list.'); }
-                else $reply = $say('Opening the fares of flight ' . $action['view'] . '. ' . (!empty($fl['booking_open'])
-                    ? 'Tell me which fare you want, like the first fare.' : 'Online booking is coming soon; to book now, please contact WOW GOA.'));
+                else $reply = ''; // the fares window opens and reads its fares one by one (say kind "fares")
             } elseif ($action['sort'] === '' && $action['wish'] === '' && !$action['clear']) {
                 $action = ['type' => 'none'];
                 if (trim($reply) === '') $reply = $say('Tell me a new route and date, or say fastest, non stop, or book the first flight.');
@@ -494,15 +620,19 @@ class HotelVoiceAI
     public static function say(array $p): array
     {
         if ($bad = self::ready()) return $bad;
-        $kind = in_array($p['kind'] ?? '', ['results', 'hotel', 'rooms', 'intro', 'note', 'service', 'flights'], true) ? $p['kind'] : 'results';
+        $kind = in_array($p['kind'] ?? '', ['results', 'hotel', 'rooms', 'intro', 'note', 'service', 'flights', 'fares'], true) ? $p['kind'] : 'results';
         $lang = 'en-IN';
         $replyLang = self::replyLang($p);
-        if ($kind === 'flights' && ($replyLang === '' || $replyLang === 'Hindi')) {
-            return self::flightTour(self::cleanCtx(is_array($p['facts'] ?? null) ? $p['facts'] : []), $replyLang === 'Hindi');
+        // Tours from fixed sentences (English / Hindi, no AI); another language: the English tour, translated in ONE saved call
+        $other = $replyLang !== '' && $replyLang !== 'Hindi';
+        if ($kind === 'flights' || $kind === 'fares') {
+            $f = self::cleanCtx(is_array($p['facts'] ?? null) ? $p['facts'] : []);
+            $tour = $kind === 'flights' ? self::flightTour($f, $replyLang === 'Hindi') : self::fareTour($f, $replyLang === 'Hindi');
+            return $other ? self::tourInLang($tour, $replyLang) : $tour;
         }
-        if (in_array($kind, ['results', 'hotel', 'rooms'], true) && ($replyLang === '' || $replyLang === 'Hindi')) {
+        if (in_array($kind, ['results', 'hotel', 'rooms'], true)) {
             $tour = self::hotelTour($kind, self::cleanCtx(is_array($p['facts'] ?? null) ? $p['facts'] : []), $replyLang === 'Hindi');
-            if ($tour) return $tour;
+            if ($tour) return $other ? self::tourInLang($tour, $replyLang) : $tour;
         }
         // Another service (cars, bikes, packages, tours, trip plan...): the website assistant's written answer, said by Jenny
         // in a few spoken words in the conversation's language (the page with the details opens at the same time)
@@ -673,10 +803,10 @@ Actions (pick exactly one):
 [[/FP]]    Any request to search / find / show / book flights uses this action (never "service"), even without a route: then leave from / to "".
     Reply: new search -> "Searching flights from Goa to Mumbai on 8 January."; sort / wish / clear -> "" (the new list is read out after).
 [[/FL]]- {"type":"none"}  just answer (questions about the open hotel, the hotel booking, the flights shown) or ask what they want.
-[[HO]]- For now you help ONLY with hotels in Goa and general questions about WOW GOA. General questions (contact, office, payment, cancellation,
+[[HO]]- For now you help ONLY with {{SCOPE}} and general questions about WOW GOA. General questions (contact, office, payment, cancellation,
   refund, safety, app, sign in, my bookings, Goa tips): answer from WOW GOA FACTS with {"type":"none"}; if they do not have it, say you are
-  not sure and our team can help on call or WhatsApp. Flights, cars, bikes, scooters, taxis, packages, tours, activities, visa or a trip plan:
-  {"type":"none"} and reply exactly: "For now I can help you with hotels in Goa. For other services, please use the menu at the top of the page."
+  not sure and our team can help on call or WhatsApp. {{OFF}}:
+  {"type":"none"} and reply exactly: "{{NOTYET}}"
 [[/HO]][[FC]]- On the flight booking page (CONTEXT.page = "flight_checkout"; CONTEXT.flight_checkout = the chosen flight, its fare and the booking form):
   answer questions about that flight and fare from it (baggage, refund, times, price, what is still needed) with {"type":"none"}. Never search there.
 [[/FC]]
@@ -706,6 +836,11 @@ TXT;
         $part('HO', !$flightsOn || !$servicesOn);
         $part('FP', $page === '' || $page === 'flights');
         $part('FC', $page === 'flight_checkout');
+        $t = str_replace(['{{SCOPE}}', '{{OFF}}', '{{NOTYET}}'], [
+            $flightsOn ? 'hotels in Goa, flights to or from Goa,' : 'hotels in Goa',
+            ($flightsOn ? '' : 'Flights, ') . ($flightsOn ? 'Cars' : 'cars') . ', bikes, scooters, taxis, packages, tours, activities, visa or a trip plan',
+            self::notYetLine($flightsOn),
+        ], $t);
         if ($replyLang === '') return $t;
         // The customer picked another language for the website: reply in it ("english" stays English for the search).
         return str_replace(
@@ -752,13 +887,14 @@ TXT;
     }
 
     /** Groq chat call that must answer JSON; tries the configured model, then smaller ones. */
-    private static function chat(string $system, string $user, int $maxTokens): ?array
+    private static function chat(string $system, string $user, int $maxTokens, bool $small = false): ?array
     {
         // Groq's current models (Dec 2026: the Llama 3 models are gone). gpt-oss thinks first, so it gets
         // a low thinking effort and extra tokens for that thinking.
-        $models = array_values(array_unique(array_filter([
-            self::env('GROQ_ASSIST_MODEL'), 'openai/gpt-oss-120b', self::env('GROQ_TEXT_MODEL'), 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b',
-        ])));
+        // $small (translations): the smaller models first, so the big one's free daily limit stays for understanding.
+        $models = array_values(array_unique(array_filter($small
+            ? ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b', self::env('GROQ_TEXT_MODEL'), 'openai/gpt-oss-120b']
+            : [self::env('GROQ_ASSIST_MODEL'), 'openai/gpt-oss-120b', self::env('GROQ_TEXT_MODEL'), 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'])));
         $waits = []; // model => seconds until it takes requests again (free plan: 8,000 tokens a minute per model)
         $ask = function (string $model) use ($system, $user, $maxTokens, &$waits): ?array {
             $req = [
@@ -799,6 +935,31 @@ TXT;
             return $ask((string)array_key_first($waits));
         }
         return null;
+    }
+
+    /**
+     * True when what the mic heard is (almost) word for word one of the assistant's last lines: her own voice from
+     * the speakers, not the customer. At least 5 words, 75% of them in that line ("yes, confirm the booking" after
+     * "Shall I confirm the booking?" is still the customer).
+     */
+    private static function isOwnEcho(string $heard, $history): bool
+    {
+        if (!is_array($history)) return false;
+        $words = static function (string $s): array {
+            $w = preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($s), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            return array_values(array_filter($w, static fn($x) => mb_strlen($x) > 1));
+        };
+        $h = $words($heard);
+        if (count($h) < 5) return false;
+        $said = array_filter($history, static fn($m) => is_array($m) && ($m['role'] ?? '') === 'ai');
+        foreach (array_slice($said, -3) as $m) {
+            $set = array_flip($words((string)($m['text'] ?? '')));
+            if (!$set) continue;
+            $hit = 0;
+            foreach ($h as $w) if (isset($set[$w])) $hit++;
+            if ($hit / count($h) >= 0.75) return true;
+        }
+        return false;
     }
 
     /** Groq Whisper: speech in any language -> its text + language. */
@@ -1007,6 +1168,12 @@ TXT;
         return in_array($s, $on, true);
     }
 
+    /** The fixed "for now I can help with ..." line, naming what is switched on. */
+    private static function notYetLine(bool $flightsOn): string
+    {
+        return $flightsOn ? self::JENNY_NOT_YET_FL : self::JENNY_NOT_YET;
+    }
+
     /**
      * Jenny: the customer asks for a service she does not do yet (flights, cars, bikes, taxi, packages, tours, visa, trip plan).
      * Word matching only (no AI): the fixed "hotels only for now" line. Null when it is about hotels or general WOW GOA questions.
@@ -1024,7 +1191,7 @@ TXT;
             if (preg_match('/कार|बाइक|स्कूटर|स्कूटी|टैक्सी|कैब|पैकेज|टूर|घूमने|वीज़ा|वीजा|गाइड|एक्टिविटी/u', $t)) $hit = true;
         }
         if (!$hit) return null;
-        return ['english' => $hi ? '' : $heard, 'lang' => $hi ? 'hi-IN' : 'en-IN', 'reply' => self::JENNY_NOT_YET, 'action' => ['type' => 'none'], 'quick' => true];
+        return ['english' => $hi ? '' : $heard, 'lang' => $hi ? 'hi-IN' : 'en-IN', 'reply' => self::notYetLine($flightsOn), 'action' => ['type' => 'none'], 'quick' => true];
     }
 
     /** Jenny's notebook facts (jenny_knowledge.php) that match the question: the best 4 lines, or ''. */
@@ -1045,14 +1212,17 @@ TXT;
             'बीच' => 'beaches', 'खाना' => 'food', 'नाइटलाइफ' => 'nightlife', 'पार्टी' => 'parties', 'चर्च' => 'churches', 'कितने दिन' => 'how many days',
             'उत्तर गोवा' => 'north goa', 'दक्षिण गोवा' => 'south goa', 'कौन हो' => 'who are you', 'क्या कर सकती' => 'what can you do', 'डिस्काउंट' => 'discount',
             'ऑफर' => 'offer', 'कूपन' => 'coupon', 'जीएसटी' => 'gst invoice', 'बिल' => 'bill', 'शिकायत' => 'complaint', 'इंसान' => 'talk to human',
-            'पालतू' => 'pets', 'कपल' => 'couple', 'चेक इन' => 'check in time'];
+            'पालतू' => 'pets', 'कपल' => 'couple', 'चेक इन' => 'check in time', 'सामान' => 'baggage luggage', 'बैग' => 'baggage', 'सीट' => 'seat selection',
+            'खिड़की' => 'window seat', 'होल्ड' => 'fare hold', 'एयरपोर्ट' => 'airport', 'हवाई अड्डा' => 'airport'];
         foreach ($map as $h => $en) if (mb_strpos($t, $h) !== false) $t .= ' ' . $en;
+        $fl = self::jennyHas('flights');
         $stop = ['the', 'and', 'for', 'you', 'your', 'are', 'what', 'how', 'can', 'is', 'do', 'does', 'my', 'me', 'a', 'an', 'of', 'to', 'in', 'on', 'i', 'it', 'with', 'this', 'that', 'please', 'tell', 'about', 'want', 'goa', 'wow'];
-        $words = array_diff(preg_split('/[^a-z0-9]+/', $t) ?: [], $stop, ['']);
-        if (!$words) return '';
+        $words = array_diff(preg_split('/[^a-z0-9]+/', $t) ?: [], $stop, ['']); // may be empty: whole phrases ("what can you do") still match
         $scored = [];
         foreach ($rows as $r) {
             [$id, $ask, $body] = $r;
+            $need = (string)($r[3] ?? '');
+            if (($need === 'flights' && !$fl) || ($need === '-flights' && $fl)) continue; // a line for a service that is on / off
             $score = 0.0;
             foreach (array_filter(array_map('trim', explode(';', strtolower($ask)))) as $phrase) {
                 if ($phrase !== '' && strpos(' ' . $t . ' ', $phrase) !== false) $score += 3;
@@ -1062,6 +1232,9 @@ TXT;
             if ($score >= 1) $scored[] = [$score, $body];
         }
         usort($scored, function ($a, $b) { return $b[0] <=> $a[0]; });
+        // only lines nearly as good as the best one (a weak word match would confuse the answer)
+        $top = $scored ? $scored[0][0] : 0;
+        $scored = array_filter($scored, function ($x) use ($top) { return $x[0] >= $top * 0.5; });
         return implode("\n", array_map(function ($x) { return '- ' . $x[1]; }, array_slice($scored, 0, 4)));
     }
 
@@ -1855,6 +2028,57 @@ TXT;
         return ['success' => true, 'reply' => implode(' ', array_column($lines, 'text')), 'lines' => $lines, 'lang' => 'en-IN'];
     }
 
+    /**
+     * Spoken tour of the fares window (one flight's fare options) from fixed sentences (English / Hindi): no AI call.
+     * One line per fare (at most 4), each with "fare" = its number, so the window lights that fare up while it is said.
+     */
+    private static function fareTour(array $f, bool $hi): array
+    {
+        $rs = function ($v) use ($hi) { return number_format((int)$v) . ($hi ? ' रुपये' : ' rupees'); };
+        $clock = '';
+        if (preg_match('/^(\d{1,2}):(\d{2})$/', (string)($f['departs'] ?? ''), $m)) {
+            $h = (int)$m[1]; $t = (($h % 12) ?: 12) . ($m[2] === '00' ? '' : ':' . $m[2]);
+            $clock = $hi ? ($h >= 4 && $h < 12 ? 'सुबह' : ($h >= 12 && $h < 16 ? 'दोपहर' : ($h >= 16 && $h < 20 ? 'शाम' : 'रात'))) . ' ' . $t . ' बजे'
+                : $t . ' ' . ($h >= 4 && $h < 12 ? 'in the morning' : ($h >= 12 && $h < 17 ? 'in the afternoon' : ($h >= 17 && $h < 21 ? 'in the evening' : 'at night')));
+        }
+        $fares = array_values(array_filter((array)($f['fares'] ?? []), 'is_array'));
+        $air = trim((string)($f['airline'] ?? ''));
+        $nFl = (int)($f['flight_n'] ?? 0);
+        $total = stripos((string)($f['price_for'] ?? ''), 'total') !== false;
+        $k = count($fares);
+        $who = trim(($nFl > 0 ? ($hi ? 'फ़्लाइट ' . $nFl : 'flight ' . $nFl) : '') . ($air !== '' ? ', ' . $air : '') . ($clock !== '' ? ($hi ? ', ' : ' at ') . $clock : ''), ', ');
+        $lines = [];
+        if ($k < 1) {
+            $lines[] = ['text' => $hi ? 'इस फ़्लाइट के फ़ेयर अभी नहीं मिले। कृपया दूसरी फ़्लाइट चुनिए।' : 'I could not get the fares of this flight. Please choose another flight.', 'fare' => 0];
+        } else {
+            $lines[] = ['text' => $hi ? ($who !== '' ? $who . ' के ' : 'इस फ़्लाइट के ') . $k . ' फ़ेयर हैं।'
+                : 'Here are the fares' . ($who !== '' ? ' of ' . $who : '') . '. There ' . ($k === 1 ? 'is one fare.' : 'are ' . $k . ' fares.'), 'fare' => 0];
+            $ordEn = ['First', 'Second', 'Third', 'Fourth']; $ordHi = ['पहला', 'दूसरा', 'तीसरा', 'चौथा'];
+            foreach (array_slice($fares, 0, 4) as $i => $x) {
+                $name = trim((string)($x['name'] ?? ''));
+                $name = $name === '' || strtolower($name) === 'standard fare' ? ($hi ? 'स्टैंडर्ड' : 'Standard') : ucwords(strtolower($name));
+                $cab = (int)($x['cabin_kg'] ?? 0); $chk = (int)($x['check_in_kg'] ?? 0);
+                $bits = $hi ? array_filter([
+                    $cab > 0 ? $cab . ' किलो केबिन बैग' : '',
+                    $chk > 0 ? $chk . ' किलो चेक-इन बैग' : 'चेक-इन बैग नहीं',
+                    !empty($x['refundable']) ? 'रिफंडेबल' : 'नॉन-रिफंडेबल',
+                ]) : array_filter([
+                    $cab > 0 ? $cab . ' kg cabin bag' : '',
+                    $chk > 0 ? $chk . ' kg check-in bag' : 'no check-in bag',
+                    !empty($x['refundable']) ? 'refundable' : 'non-refundable',
+                ]);
+                $lines[] = ['text' => $hi ? $ordHi[$i] . ', ' . $name . ' फ़ेयर, ' . $rs($x['price'] ?? 0) . ($total ? ' कुल' : '') . ': ' . implode(', ', $bits) . '।'
+                    : $ordEn[$i] . ', ' . $name . ' fare, ' . $rs($x['price'] ?? 0) . ($total ? ' in total' : '') . ': ' . implode(', ', $bits) . '.', 'fare' => (int)($x['n'] ?? $i + 1)];
+            }
+            if ($k > 4) $lines[] = ['text' => $hi ? 'स्क्रीन पर ' . ($k - 4) . ' और फ़ेयर हैं।' : 'There ' . ($k - 4 === 1 ? 'is one more fare' : 'are ' . ($k - 4) . ' more fares') . ' on the screen.', 'fare' => 0];
+            $lines[] = ['text' => !empty($f['booking_open'])
+                ? ($hi ? 'कौन सा फ़ेयर बुक करूँ? बोलिए पहला फ़ेयर, या उसका नाम।' : 'Which fare shall I book? Say the first fare, or its name.')
+                : ($hi ? self::HI_FIXED['Online booking for these flights is coming soon. To book now, please contact WOW GOA.'] : 'Online booking for these flights is coming soon. To book now, please contact WOW GOA.'), 'fare' => 0];
+        }
+        $lines = array_map(function ($l) { return ['text' => $l['text'], 'n' => 0, 'room' => 0, 'section' => '', 'fare' => $l['fare']]; }, $lines);
+        return ['success' => true, 'reply' => implode(' ', array_column($lines, 'text')), 'lines' => $lines, 'lang' => 'en-IN'];
+    }
+
     /** A fixed English line in the conversation's language: Hindi from HI_FIXED (no AI call), other languages translated. */
     private static function tr(string $en, string $replyLang): string
     {
@@ -1938,17 +2162,27 @@ TXT;
         $code = trim((string)($r['code'] ?? ''));
         if ($code === '' || $code === 'en') return '';
         if ($names === null) $names = (array)(@include __DIR__ . '/site_languages.php');
-        return isset($names[$code]) ? (string)$names[$code] : '';
+        if (isset($names[$code])) return (string)$names[$code];
+        // Jenny's spoken languages use Whisper's codes (zh, he, kok...): named from LANGS
+        $c = strtolower($code);
+        return self::jennyLangKnown($c) ? self::jennyLangName($c) : '';
     }
 
     /** A fixed English line (read-back, "please tell me your email") said in the picked language. */
-    private static function inLang(string $text, string $langName): string
+    private static function inLang(string $text, string $langName, bool $save = true): string
     {
+        if (trim($text) === '' || $langName === '') return $text;
+        // saved for next time (never a line with someone's email or long numbers: phone, passport)
+        $save = $save && !preg_match('/@|\d{5,}/', $text);
+        $key = 'in|' . $langName . '|' . $text;
+        if ($save && ($c = self::trCache($key)) !== null) return $c;
         $out = self::chat('You are a translator. Translate the TEXT word for word into simple ' . $langName . ' for speaking aloud. '
             . 'Do NOT answer it, reply to it or add anything: only translate it. It is said by a woman: use the feminine form only where she talks about herself (मैं दिखाती हूँ); the customer is addressed politely with आप and the plain form (आप चाहेंगे). '
-            . 'Keep hotel names, room names, dates and numbers as they are. Reply as JSON: {"text": "..."}', 'TEXT: ' . $text, 250);
+            . 'Keep hotel names, room names, dates and numbers as they are. Reply as JSON: {"text": "..."}', 'TEXT: ' . $text, 250, true);
         $t = trim((string)($out['text'] ?? ''));
-        return $t !== '' ? $t : $text;
+        if ($t === '') return $text;
+        if ($save) self::trCache($key, $t);
+        return $t;
     }
 
     /** "Resort X, Deluxe Room, 22 to 24 December, total 3,866 rupees. Shall I confirm the booking?" */

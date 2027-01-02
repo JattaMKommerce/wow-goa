@@ -6,7 +6,7 @@ import { useScrollLock } from '../../../utils/scrollLock';
 import { money } from '../../hotelbeds/hotelbedsUi';
 import { dayShift, hhmm, legGroups } from '../flightUi';
 import './flight.css';
-import { useVoiceCmd, voiceNote } from '../hotel/voiceBus';
+import { useVoiceCmd, voiceNote, voiceSay } from '../hotel/voiceBus';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -42,7 +42,7 @@ export function TripSummary({ segments, multi }) {
  * Fare options of one flight, side by side: price split, bags, refund / change, the airline's own rule text.
  * Only what Nuitee sends is shown. "Select" re-checks the price with Nuitee, then opens the checkout.
  */
-export default function FareSelectPanel({ journey, query, bookingEnabled, onClose, onSelected }) {
+export default function FareSelectPanel({ journey, query, bookingEnabled, voiceTour = null, onClose, onSelected }) {
   useScrollLock(true, 'wg-fare-panel');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -64,7 +64,30 @@ export default function FareSelectPanel({ journey, query, bookingEnabled, onClos
     } finally { setBusy(''); }
   };
   // Jenny (voice): "book the first fare" / "the saver fare" books that fare (only when online booking is open)
+  // Jenny opened this window by voice: she reads the fares one by one, and each fare lights up while she says it
+  useEffect(() => {
+    if (!voiceTour || Date.now() - voiceTour.at > 5000) return;
+    const l = journey.legs[0];
+    voiceSay('fares', {
+      flight_n: voiceTour.n || 0, airline: Object.values(journey.airlines || {}).join(' + ') || l.airline || '', departs: hhmm(l.depart),
+      route: journey.legs.map((x) => `${x.from} to ${x.to}`).join(', '), price_for: pax > 1 ? `total for ${pax} travellers` : 'per adult',
+      booking_open: Boolean(bookingEnabled),
+      fares: journey.offers.slice(0, 8).map((o, i) => ({
+        n: i + 1, name: o.fare_family || 'Standard fare', price: Math.round(o.price), cabin_kg: o.cabin_kg || 0,
+        check_in_kg: o.checked_kg || 0, refundable: Boolean(o.refundable),
+      })),
+    });
+  }, [voiceTour]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [lit, setLit] = useState(0);
+  useEffect(() => { if (!lit) return undefined; const t = setTimeout(() => setLit(0), 4000); return () => clearTimeout(t); }, [lit]);
   useVoiceCmd((a) => {
+    if (a.type === 'focus' && a.fare > 0) {
+      // the fare Jenny is talking about: scroll to it and light it up
+      const el = document.querySelector(`.wfx-fare[data-fare-n="${a.fare}"]`);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+      setLit(a.fare);
+      return;
+    }
     if (a.type !== 'flight_apply' || !(a.fare > 0) || busy) return;
     const o = journey.offers[a.fare - 1];
     if (!o) voiceNote(`There are only ${journey.offers.length} fares for this flight.`);
@@ -113,7 +136,7 @@ export default function FareSelectPanel({ journey, query, bookingEnabled, onClos
           {!bookingEnabled && <div className="wg-alert wg-alert-info"><Info size={16} /> <span>Online booking for these flights is coming soon. To book now, please contact WOW GOA.</span></div>}
           <div className="wfx-fares-row">
             {journey.offers.map((o, i) => (
-              <div key={o.offer_id} className={`wfx-fare${i === 0 ? ' best' : ''}`} style={{ '--i': i }}>
+              <div key={o.offer_id} data-fare-n={i + 1} className={`wfx-fare${i === 0 ? ' best' : ''}${lit === i + 1 ? ' wfx-voice-on' : ''}`} style={{ '--i': i }}>
                 <div className="wfx-fare-top">
                   {i === 0 && <span className="wfx-fare-tag">Lowest price</span>}
                   <div className="wfx-fare-price">{money(o.price, o.currency || 'INR')} <small>{pax > 1 ? `total, ${pax} travellers` : 'per adult'}</small></div>
