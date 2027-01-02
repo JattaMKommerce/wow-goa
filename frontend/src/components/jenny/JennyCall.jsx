@@ -6,7 +6,7 @@ import { jennyMode, useVoiceAssistant } from '../liteapi/hotel/VoiceAssistant';
 import { sendVoiceCmd, voiceCtx } from '../liteapi/hotel/voiceBus';
 import { hotelResultsQuery } from '../liteapi/hotel/hotelQuery';
 import { getSiteLanguage } from '../../utils/siteLanguage';
-import { pickWomanVoice } from '../../utils/womanVoice';
+import { pickWomanVoice, voiceReads } from '../../utils/womanVoice';
 import './jenny.css';
 
 /**
@@ -26,7 +26,8 @@ import './jenny.css';
 const PHOTO = '/jenny/jenny.jpg';
 const AVATAR = '/jenny/avatar.jpg'; // her face only, for the round pictures
 const TRY = ['Hotels in Baga with a pool','Flights from Goa to Mumbai on 10 January', 'मुझे सस्ते होटल दिखाओ'];
-const PAGE_ACTIONS = ['search', 'open', 'photos', 'rooms', 'room_info', 'book', 'guest', 'back', 'confirm_ask', 'confirm', 'service', 'flight', 'dates'];
+const PAGE_ACTIONS = ['search', 'open', 'photos', 'rooms', 'room_info', 'book', 'guest', 'back', 'confirm_ask', 'confirm', 'service', 'flight', 'dates',
+  'car', 'car_form', 'car_ask', 'car_continue'];
 const GREET = {
   en: "Hello, and welcome to WOW GOA! I'm Jenny, your holiday guide. How can I help you today?",
   hi: 'नमस्ते, WOW GOA में आपका स्वागत है! मैं जेनी हूँ, आपकी हॉलिडे गाइड। बताइए, मैं आपकी क्या मदद करूँ?',
@@ -59,6 +60,21 @@ function sentences(text) {
   return out;
 }
 
+/**
+ * The language a reply is written in, by its letters, when it is not English letters: Hindi letters -> 'hi', Tamil -> 'ta'...
+ * An English voice reads nothing of Hindi letters, so a Hindi reply must never go to one, whatever the reply was tagged.
+ */
+const SCRIPTS = [[/[\u0900-\u097F]/, 'hi'], [/[\u0980-\u09FF]/, 'bn'], [/[\u0A00-\u0A7F]/, 'pa'], [/[\u0A80-\u0AFF]/, 'gu'],
+  [/[\u0B00-\u0B7F]/, 'or'], [/[\u0B80-\u0BFF]/, 'ta'], [/[\u0C00-\u0C7F]/, 'te'], [/[\u0C80-\u0CFF]/, 'kn'], [/[\u0D00-\u0D7F]/, 'ml'],
+  [/[\u0600-\u06FF]/, 'ar'], [/[\u0400-\u04FF]/, 'ru']];
+function scriptLang(text) {
+  const s = String(text || '');
+  const hit = SCRIPTS.find(([re]) => re.test(s));
+  return hit ? hit[1] : '';
+}
+/** The language to speak in: the reply's tag, unless an "English" reply is really written in other letters. */
+const speakLang = (text, lang) => (!lang || lang === 'en' ? (scriptLang(text) || 'en') : lang);
+
 // Her voice is really coming out of the speakers now (the "customer talks over her" check needs to know).
 const soundOn = () => { if (!jennyMode.audible) { jennyMode.audible = true; jennyMode.audibleAt = Date.now(); } };
 const soundOff = () => { jennyMode.audible = false; };
@@ -75,6 +91,7 @@ export default function JennyCall() {
   const token = useRef(0);
   const busy = useRef(false);
   const serverVoice = useRef(true); // English human voice works on this server (else the browser voice)
+  const callVoice = useRef(null); // { name, lang } of the browser voice she speaks with in this call: it never changes
 
   // ---------- how Jenny speaks ----------
   // Her English voice, sentence by sentence; the next sentence of a tour is fetched while one plays (no gap)
@@ -105,24 +122,59 @@ export default function JennyCall() {
       voicesReady().then(() => { if (token.current === my) browserSay(text, lang, my, done, true); });
       return;
     }
-    const voice = ss ? pickWomanVoice(ss.getVoices(), lang) : null;
-    if (!voice) {
-      // no woman's voice for this language in this browser: words on screen only (never a man's voice)
+    const voices = ss ? (ss.getVoices() || []) : [];
+    // her voice for the whole call: the one she already used, when it can read this language (a Hindi voice reads English too)
+    const kept = callVoice.current;
+    let voice = kept && voiceReads(kept, lang) ? (voices.find((x) => x.name === kept.name) || null) : null;
+    if (!voice && ss) voice = pickWomanVoice(voices, lang);
+    const list = sentences(text);
+    // no woman's voice for this language in this browser (or it does not work): words on screen only, never a man's voice
+    const wordsOnly = (from) => {
+      if (token.current !== my) return;
+      soundOff();
       setTalkingNow(false);
-      setTimeout(done, Math.min(8000, 1500 + String(text).length * 55));
-      return;
-    }
-    const u = new SpeechSynthesisUtterance(text);
-    u.voice = voice; u.lang = voice.lang;
-    u.rate = 1;
-    u.pitch = 1.08;
-    u.onstart = () => { if (token.current === my) { soundOn(); setTalkingNow(true); } };
-    u.onend = () => { if (token.current === my) soundOff(); done(); };
-    u.onerror = u.onend;
-    ss.speak(u);
+      setTimeout(done, Math.min(8000, 1500 + list.slice(from).join(' ').length * 55));
+    };
+    if (!voice) { wordsOnly(0); return; }
+    callVoice.current = { name: voice.name, lang: voice.lang };
+    let retried = false;
+    // one sentence at a time: Chrome's online voices stop, or never start, on a long text
+    const next = (i) => {
+      if (token.current !== my) return;
+      if (i >= list.length) { soundOff(); done(); return; }
+      const u = new SpeechSynthesisUtterance(list[i]);
+      let started = false;
+      let gone = false; // this utterance was given up (a new one took over): its late events mean nothing
+      // the voice did not start (an online voice that is slow or down): the SAME voice once more, then words only.
+      // Never another voice: her voice must stay the same for the whole call.
+      const failed = () => {
+        if (gone || token.current !== my) return;
+        gone = true;
+        clearTimeout(dog);
+        try { ss.cancel(); } catch (e) { /* ignore */ }
+        if (!retried) { retried = true; setTimeout(() => next(i), 300); } else wordsOnly(i);
+      };
+      const dog = setTimeout(() => { if (!started) failed(); }, 7000);
+      u.voice = voice; u.lang = voice.lang;
+      u.rate = 1;
+      u.pitch = 1.08;
+      u.onstart = () => { started = true; clearTimeout(dog); if (!gone && token.current === my) { soundOn(); setTalkingNow(true); } };
+      u.onend = () => { clearTimeout(dog); if (!gone && token.current === my) { gone = true; next(i + 1); } };
+      u.onerror = (e) => {
+        if (gone || token.current !== my || (e && (e.error === 'interrupted' || e.error === 'canceled'))) return; // she was stopped
+        if (!started) { failed(); return; }
+        clearTimeout(dog); gone = true; next(i + 1);
+      };
+      window.__wgJennyUtter = u; // held on purpose: Chrome may never call onend for an utterance nobody holds
+      try { ss.resume(); } catch (e) { /* ignore */ } // Chrome can be left paused (a tab in the background): it would say nothing
+      ss.speak(u);
+    };
+    // a moment after stopping her last words: Chrome can drop a voice started in the same instant as a stop
+    setTimeout(() => next(0), 60);
   };
 
-  const speaker = (text, onEnd, lang) => {
+  const speaker = (text, onEnd, tagged) => {
+    const lang = speakLang(text, tagged);
     stopTalking();
     const my = token.current;
     busy.current = true;
@@ -133,7 +185,8 @@ export default function JennyCall() {
       setTalkingNow(false);
       if (onEnd) onEnd();
     };
-    if (lang !== 'en' || !serverVoice.current) { browserSay(text, lang, my, done); return; }
+    // a browser voice has spoken in this call (Hindi...): it says everything now, English too, so her voice never changes
+    if (lang !== 'en' || !serverVoice.current || callVoice.current) { browserSay(text, lang, my, done); return; }
     // English: human voice from the server, sentence by sentence (the next one is fetched while one plays)
     const list = sentences(text);
     const fetched = list.map(() => null);
@@ -201,14 +254,16 @@ export default function JennyCall() {
     if (!open) return undefined;
     jennyMode.on = true;
     jennyMode.lang = getSiteLanguage() || 'en';
+    callVoice.current = null; // a new call: her voice is chosen again
     jennyMode.speaker = speaker;
     jennyMode.busy = () => busy.current;
     jennyMode.stop = stopTalking;
     // the next line of a tour: its English voice is fetched while the current line plays
-    jennyMode.prefetch = (text, lang) => { if (lang === 'en' && serverVoice.current) sentences(text).slice(0, 2).forEach(getTts); };
+    jennyMode.prefetch = (text, lang) => { if (speakLang(text, lang) === 'en' && serverVoice.current && !callVoice.current) sentences(text).slice(0, 2).forEach(getTts); };
     return () => {
       jennyMode.on = false;
       jennyMode.speaker = null; jennyMode.busy = null; jennyMode.stop = null; jennyMode.prefetch = null; jennyMode.lang = '';
+      callVoice.current = null;
       soundOff();
     };
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps

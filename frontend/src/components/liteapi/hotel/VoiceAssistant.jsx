@@ -6,6 +6,7 @@ import { canRecord, sendVoiceCmd, voiceCtx } from './voiceBus';
 import { toQuery } from '../flight/flightQuery';
 import { LANGS, getSiteLanguage } from '../../../utils/siteLanguage';
 import { pickWomanVoice } from '../../../utils/womanVoice';
+import { SELF_DRIVE_LAUNCHING_SOON } from '../../../config/selfDriveLaunch';
 
 const SPEAK_KEY = 'wg_voice_speak';
 const VOICE_LANG = 'en-IN';  // English voice (site in English, and the pages' own notes)
@@ -26,18 +27,23 @@ const BARGE_WAIT_MS = 700;   // ... but not in the first moment of her line (the
 /** What the page shows now, small enough for the AI (sent with every question). */
 function pageContext() {
   const c = voiceCtx();
-  const page = c.flight_checkout ? 'flight_checkout' : c.review ? 'booking' : c.hotel ? 'hotel' : c.flights ? 'flights' : 'list';
+  // the self-drive car pages (Jenny only, once Self Drive has launched): the booking form, a car's page, the cars list
+  const cars = jennyServices.cars;
+  const page = c.flight_checkout ? 'flight_checkout' : cars && c.car_booking ? 'car_booking' : c.review ? 'booking' : cars && c.car ? 'car' : cars && c.cars ? 'cars'
+    : c.hotel ? 'hotel' : c.flights ? 'flights' : 'list';
+  const carPage = page === 'cars' || page === 'car' || page === 'car_booking';
   const list = (c.list && c.list.stays) || [];
   return {
     page,
-    list_count: c.list ? c.list.count : 0,
-    list: page === 'list' ? list : list.slice(0, 5).map((h) => ({ n: h.n, name: h.name })),
-    hotel: c.hotel || null,
+    list_count: c.list && !carPage ? c.list.count : 0,
+    list: carPage ? [] : page === 'list' ? list : list.slice(0, 5).map((h) => ({ n: h.n, name: h.name })),
+    hotel: carPage ? null : (c.hotel || null),
     booking: c.review || null,
     // the hotel search now (dates, guests), so "change the dates" knows what is there
-    stay: page === 'flights' || page === 'flight_checkout' ? null : (c.stay || null),
-    flights: page === 'flight_checkout' ? null : (c.flights || null),
+    stay: page === 'flights' || page === 'flight_checkout' || carPage ? null : (c.stay || null),
+    flights: page === 'flight_checkout' || carPage ? null : (c.flights || null),
     flight_checkout: c.flight_checkout || null,
+    ...(carPage ? { cars: page === 'cars' ? c.cars : null, car: page === 'cars' ? null : (c.car || null), car_booking: c.car_booking || null } : {}),
   };
 }
 
@@ -49,8 +55,12 @@ function pageContext() {
 // audible / audibleAt: her voice is really coming out of the speakers now (since when) — set by her call screen,
 // so the "customer talks over her" check knows when the mic is hearing her own voice.
 export const jennyMode = { on: false, lang: '', speaker: null, busy: null, stop: null, prefetch: null, audible: false, audibleAt: 0 };
-/** What Jenny handles now (same as HotelVoiceAI::JENNY_SERVICES on the server): hotels + flights; other services one by one. */
-export const jennyServices = { flights: true, services: false };
+/**
+ * What Jenny handles now (same as HotelVoiceAI::JENNY_SERVICES on the server): hotels + flights; others one by one.
+ * Self-drive cars follow the website's Launching Soon switch: while it is on, she only says "launching soon".
+ * At launch: SELF_DRIVE_LAUNCHING_SOON = false AND add 'cars' to JENNY_SERVICES on the server.
+ */
+export const jennyServices = { flights: true, services: false, cars: !SELF_DRIVE_LAUNCHING_SOON };
 
 const talking = () => {
   if (jennyMode.on && jennyMode.busy && jennyMode.busy()) return true;
@@ -455,6 +465,34 @@ export function useVoiceAssistant(ready = true, opts = {}) {
     // no reply: the flights page reads out the new list next
   };
 
+  /**
+   * Jenny, self-drive cars: filters, "open the second car" or "show me cars" need the cars list: it opens first (from
+   * any page, or back from a car's page), then gets the command. On a car's page "book it" and new dates go to that page.
+   * The pages then read out what they show (voiceSay 'cars' / 'car'), so she only says what the screen really has.
+   */
+  const runCar = (a, res) => {
+    serviceTopic.current = '';
+    const turn = { english: res.english };
+    const c = voiceCtx();
+    if (res.reply) say(res.reply, 'car');
+    // no reply: the page reads out what it shows next; if it never does (nothing changed), she listens again
+    const unstick = () => setTimeout(() => { if (!res.reply && statusRef.current === 'thinking') setStatus('idle'); }, 8000);
+    const listWish = Boolean(a.fuel || a.gear || a.body || a.seats || a.max_price || a.sort || a.clear || a.open || a.name);
+    if (c.cars || (c.car && !listWish)) { sendVoiceCmd({ ...a, ...turn }); unstick(); return; }
+    // the cars list is not on screen: open it, wait for it (at most 6 s), then send the command there
+    try { sessionStorage.setItem('tg_activeTab', 'cars'); } catch (e) { /* ignore */ }
+    if (window.location.pathname + window.location.search === '/cars') window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+    else openPage('/cars');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const since = Date.now();
+    const wait = () => {
+      if (voiceCtx().cars) { sendVoiceCmd({ ...a, ...turn, fresh: true }); unstick(); return; }
+      if (Date.now() - since < 6000) { setTimeout(wait, 150); return; }
+      if (!res.reply) setStatus('idle');
+    };
+    setTimeout(wait, 150);
+  };
+
   const ask = (payload) => {
     hangUp.current = false;
     stopTour();
@@ -509,6 +547,7 @@ export function useVoiceAssistant(ready = true, opts = {}) {
       // Not about hotels (cars, bikes, packages, tours, taxi, visa, a trip plan...): Luzia's brain answers, Jenny says it
       if (isJenny && a.type === 'service') { askLuzia(res, a.topic); return; }
       if (isJenny && a.type === 'flight') { runFlight(a, res); return; }
+      if (isJenny && a.type === 'car') { runCar(a, res); return; }
       // "bye" / "end the call": the mic stops at once, she says goodbye, then the call ends
       if (a.type === 'end') {
         micOff();
@@ -517,7 +556,12 @@ export function useVoiceAssistant(ready = true, opts = {}) {
         return;
       }
       if (a.type !== 'none') serviceTopic.current = '';
-      if (a.type === 'scroll') { scrollPage(a.dir); setStatus('idle'); return; } // move the page, no talking
+      if (a.type === 'scroll') {
+        // move the page, no talking (a booking window that scrolls on its own, like the car form, scrolls itself)
+        if (jennyServices.cars && voiceCtx().car_booking) sendVoiceCmd({ type: 'scroll_in', dir: a.dir }); else scrollPage(a.dir);
+        setStatus('idle');
+        return;
+      }
       // "Show the rooms of this hotel" while the list is still showing: open the hotel first, then go to its rooms
       if (a.type === 'rooms' && !voiceCtx().hotel && (a.n || a.name)) a.type = 'open';
       if (a.type === 'open') {

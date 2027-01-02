@@ -1,6 +1,29 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Star, Users, TrendingUp, ShieldCheck, Award, Filter, AlertCircle, RotateCcw, ChevronRight, Camera } from 'lucide-react';
 import { getMarkupPrice } from '../../utils/pricingHelper';
+import { setVoiceCtx, useVoiceCmd, voiceSay, voiceNote } from '../../components/liteapi/hotel/voiceBus';
+import { jennyMode, jennyServices } from '../../components/liteapi/hotel/VoiceAssistant';
+
+// Jenny's own filters (body type, seats, budget, order), shown as chips above the cars while they are on
+const NO_VOICE_FILTERS = { body: '', seats: 0, max: 0, sort: '' };
+const BODY_LABEL = { hatchback: 'Hatchback', sedan: 'Sedan', suv: 'SUV', muv: '7-seater / MUV', open: 'Open top', convertible: 'Convertible' };
+const SORT_LABEL = { price: 'Cheapest first', price_desc: 'Most expensive first', rating: 'Best rated first' };
+// kept while the site is open, so the list looks the same after opening a car and coming back (like the Fuel buttons)
+let keptVoiceFilters = NO_VOICE_FILTERS;
+
+/** The car is this body type (the filter panel's words, or Jenny's: hatchback, sedan, suv, muv, open, convertible). */
+function bodyIs(car, sub) {
+  const s = String(sub || '').toLowerCase();
+  const name = (car.name || '').toLowerCase();
+  const cat = (car.category || '').toLowerCase();
+  if (s.includes('hatchback')) return cat.includes('hatchback') || name.includes('swift') || name.includes('i10') || name.includes('i20');
+  if (s.includes('sedan')) return cat.includes('sedan') || name.includes('dzire') || name.includes('city') || name.includes('verna');
+  if (s.includes('suv')) return cat.includes('suv') || name.includes('creta') || name.includes('brezza') || name.includes('seltos');
+  if (s.includes('7-seater') || s.includes('muv')) return cat.includes('7') || cat.includes('muv') || name.includes('ertiga') || name.includes('innova');
+  if (s === 'open' || s.includes('open top') || s.includes('thar')) return cat.includes('open') || cat.includes('thar') || name.includes('thar') || name.includes('jimny');
+  if (s.includes('convertible')) return cat.includes('convertible') || cat.includes('cabriolet') || cat.includes('coupe');
+  return cat.includes(s) || name.includes(s);
+}
 
 const BIKE_CATEGORIES = new Set([
   'scooter', 'scooter / moped', 'sports bike', 'cruiser', 'tourer / adventure',
@@ -28,8 +51,14 @@ export default function CarsPage({
   searchQuery,
   markups = [],
   appliedFilters = {},
-  setAppliedFilters
+  setAppliedFilters,
+  pickupDate = '',
+  dropDate = '',
+  setPickupDate,
+  setDropDate
 }) {
+  const [vf, setVf] = useState(() => keptVoiceFilters);
+  useEffect(() => { keptVoiceFilters = vf; }, [vf]);
   const displayCars = useMemo(() => {
     return (cars || []).filter(c => !isBikeItem(c)).map(car => ({
       ...car,
@@ -52,7 +81,10 @@ export default function CarsPage({
       const vSeat = String(car.seating || '5');
       const price = parseFloat(car.price || 0);
 
-      const fuelMatch = (!carFilterFuel || carFilterFuel === 'All' || car.fuel === carFilterFuel) &&
+      // the Fuel / Transmission buttons: any spelling of the car's data ("petrol", "AMT", "Automatic (CVT)")
+      const wantFuel = String(carFilterFuel || 'All').toLowerCase();
+      const wantTrans = String(carFilterTrans || 'All').toLowerCase();
+      const fuelMatch = (wantFuel === 'all' || vFuel.includes(wantFuel) || (wantFuel === 'electric' && /\bev\b/.test(vFuel))) &&
         (appFuel.length === 0 || appFuel.some(f => {
           if (f.toLowerCase().includes('petrol')) return vFuel.includes('petrol');
           if (f.toLowerCase().includes('diesel')) return vFuel.includes('diesel');
@@ -60,23 +92,16 @@ export default function CarsPage({
           return true;
         }));
 
-      const transMatch = (!carFilterTrans || carFilterTrans === 'All' || car.transmission === carFilterTrans) &&
+      const transMatch = (wantTrans === 'all' || (wantTrans === 'manual' ? vTrans.includes('manual') : wantTrans === 'automatic' ? /auto|amt|cvt|dct/.test(vTrans) : vTrans === wantTrans)) &&
         (appTrans.length === 0 || appTrans.some(t => {
           if (t.toLowerCase() === 'manual') return vTrans.includes('manual');
           if (t.toLowerCase() === 'automatic') return vTrans.includes('auto') || vTrans.includes('amt') || vTrans.includes('at') || vTrans.includes('cvt') || vTrans.includes('dct');
           return true;
         }));
 
-      const bodyMatch = carSubs.length === 0 || carSubs.some(sub => {
-        const s = sub.toLowerCase();
-        if (s.includes('hatchback')) return cat.includes('hatchback') || name.includes('swift') || name.includes('i10') || name.includes('i20');
-        if (s.includes('sedan')) return cat.includes('sedan') || name.includes('dzire') || name.includes('city') || name.includes('verna');
-        if (s.includes('suv')) return cat.includes('suv') || name.includes('creta') || name.includes('brezza') || name.includes('seltos');
-        if (s.includes('7-seater') || s.includes('muv')) return cat.includes('7') || cat.includes('muv') || name.includes('ertiga') || name.includes('innova');
-        if (s.includes('open top') || s.includes('thar')) return cat.includes('open') || cat.includes('thar') || name.includes('thar') || name.includes('jimny');
-        if (s.includes('convertible')) return cat.includes('convertible') || cat.includes('cabriolet') || cat.includes('coupe');
-        return cat.includes(s) || name.includes(s);
-      });
+      const bodyMatch = carSubs.length === 0 || carSubs.some(sub => bodyIs(car, sub));
+      // Jenny's filters: body type, at least this many seats, at most this price a day
+      const voiceMatch = (!vf.body || bodyIs(car, vf.body)) && (!vf.seats || (parseInt(car.seating, 10) || 5) >= vf.seats) && (!vf.max || price <= vf.max);
 
       const seatMatch = appSeats.length === 0 || appSeats.some(st => {
         if (st.includes('2')) return vSeat.includes('2');
@@ -103,13 +128,106 @@ export default function CarsPage({
                           cat.includes(q) || 
                           (car.location && car.location.toLowerCase().includes(q));
 
-      return fuelMatch && transMatch && bodyMatch && seatMatch && budgetMatch && searchMatch;
+      return fuelMatch && transMatch && bodyMatch && seatMatch && budgetMatch && searchMatch && voiceMatch;
     });
 
+    // Jenny's order: cheapest, most expensive or best rated first
+    const priceOf = (c) => parseFloat(c.price || 0);
+    if (vf.sort === 'price') results.sort((a, b) => priceOf(a) - priceOf(b));
+    else if (vf.sort === 'price_desc') results.sort((a, b) => priceOf(b) - priceOf(a));
+    else if (vf.sort === 'rating') results.sort((a, b) => parseFloat(b.rating || 4.8) - parseFloat(a.rating || 4.8));
     return results;
-  }, [displayCars, carFilterFuel, carFilterTrans, searchQuery, appliedFilters]);
+  }, [displayCars, carFilterFuel, carFilterTrans, searchQuery, appliedFilters, vf]);
 
   const carsToRender = filteredCars;
+
+  // ---------- Jenny (voice call): what the list shows, her commands, and the spoken tour of the top cars ----------
+  const carsRef = useRef(carsToRender);
+  carsRef.current = carsToRender;
+  const appliedRef = useRef({});
+  appliedRef.current = {
+    fuel: carFilterFuel && carFilterFuel !== 'All' ? String(carFilterFuel).toLowerCase() : '',
+    gear: carFilterTrans && carFilterTrans !== 'All' ? String(carFilterTrans).toLowerCase() : '',
+    body: vf.body, seats: vf.seats, max: vf.max, sort: vf.sort,
+  };
+  const rentalDays = pickupDate && dropDate ? Math.max(1, Math.round((new Date(dropDate) - new Date(pickupDate)) / 86400000)) : 2;
+  const carFacts = (c, i) => ({
+    n: i + 1, name: c.name || '', category: c.category || '', seats: parseInt(c.seating, 10) || 5, fuel: c.fuel || 'Petrol',
+    gear: c.transmission || 'Manual', price_per_day: Math.round(Number(c.price) || 0),
+    ac: !(c.has_ac === 0 || c.has_ac === false || c.has_ac === '0'),
+  });
+  useEffect(() => {
+    setVoiceCtx('cars', { count: carsToRender.length, top: carsToRender.slice(0, 8).map(carFacts), pickup: pickupDate || '', drop: dropDate || '', days: rentalDays });
+  }, [carsToRender, pickupDate, dropDate]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => setVoiceCtx('cars', null), []);
+
+  // the card her tour is talking about is lit up
+  const [litCar, setLitCar] = useState(0);
+  const litTimer = useRef(null);
+  const lightCar = (n) => {
+    setLitCar(n);
+    clearTimeout(litTimer.current);
+    litTimer.current = setTimeout(() => setLitCar(0), 4000);
+    setTimeout(() => document.querySelector(`[data-car-n="${n}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
+  };
+  useEffect(() => () => clearTimeout(litTimer.current), []);
+
+  // after a change she asked for, the list is read out once it has updated (and after her own line ends)
+  const tourAsk = useRef(null);
+  const [tourTick, setTourTick] = useState(0);
+  useVoiceCmd((a) => {
+    if (!jennyMode.on || !jennyServices.cars) return; // Self Drive not launched yet: Jenny does not drive this page
+    if (a.type === 'focus') { if (a.n > 0 && !a.room && !a.section && !a.fare) lightCar(a.n); return; }
+    if (a.type !== 'car') return;
+    const turn = { english: a.english || '' };
+    if (a.pickup && setPickupDate) setPickupDate(a.pickup);
+    if (a.drop && setDropDate) setDropDate(a.drop);
+    if (a.open > 0 || a.name) {
+      const list = carsRef.current;
+      const want = String(a.name || '').toLowerCase();
+      const car = a.open > 0 ? list[a.open - 1] : list.find((c) => (c.name || '').toLowerCase().includes(want));
+      if (!car) { voiceNote('That car is not in the list now. Please say its number from the list.', true); return; }
+      // the car's page reads itself out (or opens the booking form) when it opens
+      window.__wgJennyCar = { at: Date.now(), book: Boolean(a.book), turn };
+      if (onViewDetails) onViewDetails(car);
+      return;
+    }
+    const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
+    if (a.clear) { if (setCarFilterFuel) setCarFilterFuel('All'); if (setCarFilterTrans) setCarFilterTrans('All'); }
+    if (a.fuel && setCarFilterFuel) setCarFilterFuel(cap(a.fuel));
+    if (a.gear && setCarFilterTrans) setCarFilterTrans(cap(a.gear));
+    if (a.clear || a.body || a.seats || a.max_price || a.sort) {
+      setVf((v) => {
+        const base = a.clear ? NO_VOICE_FILTERS : v;
+        return { body: a.body || base.body, seats: a.seats || base.seats, max: a.max_price || base.max, sort: a.sort || base.sort };
+      });
+    }
+    const changed = a.clear || a.fuel || a.gear || a.body || a.seats || a.max_price || a.sort;
+    if (changed || a.fresh) { tourAsk.current = { turn }; setTourTick((t) => t + 1); }
+  });
+  useEffect(() => {
+    if (!tourTick || !tourAsk.current) return undefined;
+    const ask = tourAsk.current;
+    tourAsk.current = null;
+    let stop = false;
+    let tries = 0;
+    const go = () => {
+      if (stop) return;
+      // she is still saying her line ("Changing the rental dates..."): the tour waits for it (at most 10 s)
+      if (jennyMode.busy && jennyMode.busy() && tries++ < 40) { setTimeout(go, 250); return; }
+      const list = carsRef.current;
+      voiceSay('cars', { found: list.length, applied: appliedRef.current, top: list.slice(0, 3).map(carFacts) }, ask.turn);
+    };
+    const t = setTimeout(go, 350);
+    return () => { stop = true; clearTimeout(t); };
+  }, [tourTick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const voiceChips = [
+    vf.body ? BODY_LABEL[vf.body] || vf.body : '',
+    vf.seats ? `${vf.seats}+ seats` : '',
+    vf.max ? `Up to ₹${Number(vf.max).toLocaleString('en-IN')}/day` : '',
+    vf.sort ? SORT_LABEL[vf.sort] || '' : '',
+  ].filter(Boolean);
 
   const [activeMediaIndexes, setActiveMediaIndexes] = useState({});
 
@@ -134,6 +252,7 @@ export default function CarsPage({
   const handleResetFilters = () => {
     if (setCarFilterFuel) setCarFilterFuel('All');
     if (setCarFilterTrans) setCarFilterTrans('All');
+    setVf(NO_VOICE_FILTERS);
   };
 
   return (
@@ -178,6 +297,19 @@ export default function CarsPage({
         </div>
       </div>
 
+      {/* Filters Jenny set by voice (body type, seats, budget, order): shown so the list never looks wrong */}
+      {voiceChips.length > 0 && (
+        <div className="d-flex flex-wrap gap-2 align-items-center mb-3 small" style={{ marginTop: '-0.5rem' }}>
+          <span className="text-muted fw-bold">Jenny's filters:</span>
+          {voiceChips.map((c) => (
+            <span key={c} className="badge rounded-pill bg-light text-dark border px-3 py-2 fw-semibold">{c}</span>
+          ))}
+          <button type="button" className="btn btn-sm btn-link text-decoration-none px-1 py-0 fw-semibold" onClick={() => setVf(NO_VOICE_FILTERS)}>
+            Clear
+          </button>
+        </div>
+      )}
+
       {/* Car Grid */}
       <div className="row g-4 mb-5">
         {carsToRender.length === 0 ? (
@@ -192,7 +324,7 @@ export default function CarsPage({
             </button>
           </div>
         ) : (
-          carsToRender.map(car => {
+          carsToRender.map((car, carIdx) => {
             const parsedImages = [];
             if (car.images_json) {
               try {
@@ -216,10 +348,10 @@ export default function CarsPage({
             const currentImg = mediaList[activeIdx] || car.image || '';
 
             return (
-              <div key={car.id} className="col-md-6 col-lg-4">
-                <div 
+              <div key={car.id} className="col-md-6 col-lg-4" data-car-n={carIdx + 1}>
+                <div
                   className="card h-100 border-0 shadow-sm rounded-4 overflow-hidden position-relative hover-scale"
-                  style={{ cursor: 'pointer', transition: 'all 0.25s ease' }}
+                  style={{ cursor: 'pointer', transition: 'all 0.25s ease', outline: litCar === carIdx + 1 ? '3px solid #FF6333' : 'none', outlineOffset: '2px' }}
                   onClick={() => {
                     if (document.activeElement?.blur) document.activeElement.blur();
                     if (onViewDetails) onViewDetails(car);

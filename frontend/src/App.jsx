@@ -3062,6 +3062,8 @@ export default function App() {
               cars={cars}
               pickupDate={pickupDate}
               dropDate={dropDate}
+              setPickupDate={setPickupDate}
+              setDropDate={setDropDate}
               searchQuery={searchQuery}
               onClearSearch={() => setSearchQuery('')}
               markups={markups}
@@ -3225,6 +3227,9 @@ export default function App() {
               car={selectedDetailItem}
               pickupDate={pickupDate}
               dropDate={dropDate}
+              setPickupDate={setPickupDate}
+              setDropDate={setDropDate}
+              jennyVoice
               bookingDays={
                 (pickupDate && dropDate)
                   ? Math.max(1, Math.round((new Date(dropDate) - new Date(pickupDate)) / (1000 * 60 * 60 * 24)))

@@ -28,14 +28,48 @@ class HotelVoiceAI
      * (jenny_knowledge.php); the other services are switched on one by one (user, 1 Jan 2027) by adding
      * 'flights' (search + booking) and / or 'services' (cars, bikes, taxi, packages, tours... via Luzia) here
      * or in .env: JENNY_SERVICES=hotels,flights,services
+     * 'cars' = self-drive cars (list, filters, a car's page, the booking form up to the payment step), built 2 Jan 2027.
+     * OFF while Self Drive is "Launching Soon" on the website (frontend/src/config/selfDriveLaunch.js): she says the
+     * launching-soon line instead. At launch: add 'cars' here AND set SELF_DRIVE_LAUNCHING_SOON = false there.
      */
     const JENNY_SERVICES = ['hotels', 'flights'];
+    const JENNY_SELF_DRIVE_SOON = 'Self-drive cars, bikes and scooters are launching soon on WOW GOA. Open Self Drive in the menu and tap Notify me at launch.';
     const JENNY_NOT_YET = 'For now I can help you with hotels in Goa. For other services, please use the menu at the top of the page.';
     const JENNY_NOT_YET_FL = 'For now I can help you with hotels and flights. For other services, please use the menu at the top of the page.';
+    const JENNY_NOT_YET_CR = 'For now I can help you with hotels, flights and self-drive cars. For other services, please use the menu at the top of the page.';
     // Other languages (not English / Hindi): each translation is saved, so the same line never uses the free AI twice
     const TR_CACHE_DAYS = 30;
 
-    const ACTIONS = ['search', 'open', 'photos', 'rooms', 'room_info', 'book', 'guest', 'confirm_ask', 'confirm', 'scroll', 'back', 'service', 'flight', 'dates', 'end', 'none'];
+    const ACTIONS = ['search', 'open', 'photos', 'rooms', 'room_info', 'book', 'guest', 'confirm_ask', 'confirm', 'scroll', 'back', 'service', 'flight', 'dates', 'end',
+        'car', 'car_form', 'car_continue', 'car_ask', 'none'];
+    // Self-drive cars: the cars list's filters, and the booking form's own pickup / drop times and places
+    const CAR_FUELS = ['petrol', 'diesel', 'electric'];
+    const CAR_GEARS = ['manual', 'automatic'];
+    const CAR_BODIES = ['hatchback', 'sedan', 'suv', 'muv', 'open', 'convertible'];
+    const CAR_SORTS = ['price', 'price_desc', 'rating'];
+    const CAR_TIMES = ['08:00 AM', '09:00 AM', '10:00 AM', '11:00 AM', '12:00 PM', '01:00 PM', '02:00 PM', '03:00 PM', '04:00 PM', '05:00 PM', '06:00 PM', '07:00 PM', '08:00 PM', '09:00 PM'];
+    // spoken place -> the booking form's option; checked in this order (Mopa before the word "airport", which alone is Dabolim)
+    const CAR_PLACES = [
+        'mopa' => 'Manohar Intl Airport (Mopa - GOX)', 'manohar' => 'Manohar Intl Airport (Mopa - GOX)', 'मोपा' => 'Manohar Intl Airport (Mopa - GOX)',
+        'dabolim' => 'Goa Airport (Dabolim - GOI)', 'डाबोलिम' => 'Goa Airport (Dabolim - GOI)',
+        'madgaon' => 'Madgaon Railway Station (MAO)', 'margao' => 'Madgaon Railway Station (MAO)', 'मडगांव' => 'Madgaon Railway Station (MAO)', 'मडगाँव' => 'Madgaon Railway Station (MAO)',
+        'thivim' => 'Thivim Railway Station (THVM)', 'karmali' => 'Karmali Railway Station (KRMI)',
+        'calangute' => 'Calangute', 'कलंगुट' => 'Calangute', 'baga' => 'Baga Beach', 'बागा' => 'Baga Beach', 'candolim' => 'Candolim', 'कैंडोलिम' => 'Candolim',
+        'anjuna' => 'Anjuna / Vagator', 'vagator' => 'Anjuna / Vagator', 'अंजुना' => 'Anjuna / Vagator', 'morjim' => 'Morjim / Arambol', 'arambol' => 'Morjim / Arambol',
+        'panaji' => 'Panaji City', 'panjim' => 'Panaji City', 'पणजी' => 'Panaji City', 'vasco' => 'Vasco da Gama', 'वास्को' => 'Vasco da Gama',
+        'colva' => 'Colva / Benaulim', 'benaulim' => 'Colva / Benaulim', 'varca' => 'Colva / Benaulim', 'palolem' => 'Palolem / Agonda', 'agonda' => 'Palolem / Agonda',
+        'airport' => 'Goa Airport (Dabolim - GOI)', 'एयरपोर्ट' => 'Goa Airport (Dabolim - GOI)',
+        'hotel' => 'Hotel / Resort Delivery', 'resort' => 'Hotel / Resort Delivery', 'होटल' => 'Hotel / Resort Delivery',
+    ];
+    // "first", "second one", "पहली", "doosra": list numbers
+    const ORDINALS = ['first' => 1, '1st' => 1, 'pehla' => 1, 'pehli' => 1, 'pahla' => 1, 'pahli' => 1, 'पहला' => 1, 'पहली' => 1,
+        'second' => 2, '2nd' => 2, 'doosra' => 2, 'dusra' => 2, 'doosri' => 2, 'dusri' => 2, 'दूसरा' => 2, 'दूसरी' => 2, 'दूसरे' => 2,
+        'third' => 3, '3rd' => 3, 'teesra' => 3, 'tisra' => 3, 'teesri' => 3, 'तीसरा' => 3, 'तीसरी' => 3, 'तीसरे' => 3,
+        'fourth' => 4, '4th' => 4, 'chautha' => 4, 'चौथा' => 4, 'चौथी' => 4, 'fifth' => 5, '5th' => 5, 'पांचवा' => 5, 'पांचवां' => 5, 'पांचवी' => 5];
+    // Short answers on the booking forms (flights and cars): yes, no, or a question
+    const SAY_YES = '/\b(yes|yeah|yep|yup|ok|okay|correct|right|sure|haan|han|ji|theek|thik|continue|proceed|go ahead|confirm|book it|done|perfect|all good)\b|हाँ|हां|जी|ठीक|सही|आगे/u';
+    const SAY_NO = '/\b(no|nope|wrong|not correct|galat|nahi|nahin)\b|नहीं|गलत/u';
+    const SAY_QUESTION = '/\?|^(what|how|why|when|where|which|who|can|could|do|does|is|are|will|should|shall)\b|\b(kya|kaise|kitna|kitne|kab|kyun)\b|क्या|कैसे|कितना|कितने|कब|क्यों/u';
     const GOODBYE = 'Thank you for calling WOW GOA. Goodbye!';
     const SERVICE_TOPICS = ['car', 'bike', 'taxi', 'package', 'activity', 'guide', 'visa', 'flight', 'trip', 'policy', 'booking', 'other'];
     const REPLY_WORDS = 30;      // spoken replies are cut to this many words (whole sentences)
@@ -75,6 +109,19 @@ class HotelVoiceAI
         'Which date do you want to check in? For example, 20 January.' => 'आप किस तारीख को चेक-इन करना चाहेंगे? जैसे, 20 जनवरी।',
         'Please choose 30 nights or fewer.' => 'कृपया 30 रातों या उससे कम का स्टे चुनिए।',
         'Please choose dates within the next year.' => 'कृपया अगले एक साल के अंदर की तारीखें चुनिए।',
+        // self-drive cars
+        'For now I can help you with hotels, flights and self-drive cars. For other services, please use the menu at the top of the page.' => 'अभी मैं होटल, फ़्लाइट और सेल्फ़-ड्राइव कार में आपकी मदद कर सकती हूँ। दूसरी सेवाओं के लिए कृपया पेज के ऊपर का मेनू देखिए।',
+        'Sure. Opening the booking form.' => 'ज़रूर। बुकिंग फ़ॉर्म खोल रही हूँ।',
+        'Which car shall I book? Say its number, like book the first car.' => 'कौन सी कार बुक करूँ? नंबर बोलिए, जैसे पहली कार बुक करो।',
+        'You are on the car booking form. Tell me your details, or say go back to choose another car.' => 'आप कार बुकिंग फ़ॉर्म पर हैं। अपनी जानकारी बताइए, या दूसरी कार चुनने के लिए बोलिए वापस जाओ।',
+        'Say automatic, diesel, SUV, 7 seater or under 2000, or say open the first car.' => 'बोलिए ऑटोमैटिक, डीज़ल, SUV, 7 सीटर या 2000 से कम, या बोलिए पहली कार खोलो।',
+        'You can ask me about this car, change the dates, or say book it.' => 'आप इस कार के बारे में पूछ सकते हैं, तारीख बदल सकते हैं, या बोलिए बुक करो।',
+        'The drop date must be after the pickup date.' => 'ड्रॉप की तारीख पिकअप के बाद की होनी चाहिए।',
+        'Please choose a rental of 30 days or fewer.' => 'कृपया 30 दिन या उससे कम की बुकिंग चुनिए।',
+        'Which date do you want to pick up the car? For example, 20 January.' => 'आप कार किस तारीख को लेना चाहेंगे? जैसे, 20 जनवरी।',
+        'Tell me which car you like, or ask me about this car.' => 'बताइए कौन सी कार पसंद है, या इस कार के बारे में पूछिए।',
+        'Say go back to the cars list first, then tell me its number.' => 'पहले बोलिए वापस जाओ, फिर कार का नंबर बताइए।',
+        self::JENNY_SELF_DRIVE_SOON => 'सेल्फ़-ड्राइव कार, बाइक और स्कूटर WOW GOA पर जल्द आ रहे हैं। मेनू में Self Drive खोलिए और Notify me at launch दबाइए।',
     ];
     // City -> airport, to correct a wrong code from the AI (e.g. "GOA" is Genoa, Italy; Goa is GOI)
     const CITY_AIRPORTS = ['goa' => 'GOI', 'dabolim' => 'GOI', 'mopa' => 'GOX', 'north goa' => 'GOX', 'mumbai' => 'BOM', 'bombay' => 'BOM',
@@ -383,9 +430,13 @@ class HotelVoiceAI
         // Jenny: only the services switched on for her (hotels for now); general WOW GOA questions from her notebook facts
         $jFlights = !$matchSpoken || self::jennyHas('flights');
         $jServices = !$matchSpoken || self::jennyHas('services');
+        $jCars = $matchSpoken && self::jennyHas('cars'); // self-drive cars: Jenny only (the hotels section's assistant does hotels)
         if (!$jServices) $svc = '';
         $facts = (!$jServices && $matchSpoken) ? self::jennyFacts($heard . ' ' . implode(' ', array_slice($history, -1))) : '';
         $today = new DateTime('now', new DateTimeZone('Asia/Kolkata'));
+        // the AI never needs the customer's own details on the car form (only whether each is filled): the read-back is ours
+        $ctxAi = $ctx;
+        if (is_array($ctxAi['car_booking'] ?? null)) foreach (['name', 'phone', 'email', 'dob'] as $k) unset($ctxAi['car_booking'][$k]);
         $user = "CUSTOMER SAID: " . $heard . "\n"
             . "TODAY: " . $today->format('Y-m-d (l)') . "\n"
             . ($svc !== '' ? "ONGOING TOPIC: the customer is talking about \"" . $svc . "\" (not hotels) with the website's assistant. If this continues it (answers its question, "
@@ -394,15 +445,22 @@ class HotelVoiceAI
             . ($hotelFacts !== '' ? "HOTEL FACTS (the open hotel's own data; answer questions about this hotel from these and CONTEXT only):\n" . $hotelFacts . "\n" : '')
             . ($facts !== '' ? "WOW GOA FACTS (for general questions about WOW GOA; say them in your own short words):\n" . $facts . "\n" : '')
             . ($history ? "EARLIER IN THIS CHAT:\n" . implode("\n", $history) . "\n" : '')
-            . "CONTEXT (what the page shows now):\n" . json_encode($ctx, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+            . "CONTEXT (what the page shows now):\n" . json_encode($ctxAi, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
             . ($recorded ? "\n\nRECORDED LINES (id: text). Also return \"line\": the id of the ONE recorded line that says what your reply means "
                 . "(same meaning, not just the same topic), else \"\":\n" . implode("\n", array_map(fn($k, $v) => "$k: $v", array_keys($recorded), $recorded)) : '');
         $page0 = (string)($ctx['page'] ?? 'list');
         // "bye", "end the call": a goodbye and the call ends (no AI call), on every page
         $bye = self::quickEnd($heard, $lang);
-        // Jenny on the flight booking page: she takes the traveller details step by step (question -> normal answer below)
-        if ($bye === null && $matchSpoken && $jFlights && $page0 === 'flight_checkout' && is_array($ctx['flight_checkout'] ?? null)) {
-            $fcOut = self::flightCheckout($heard, $ctx['flight_checkout'], $lang, (string)($p['conv_lang'] ?? ''));
+        // Jenny on a booking form (flight traveller details, or the self-drive car booking): she takes the details step by
+        // step, the same way for both (a question -> the normal answer below)
+        $checkout = $page0 === 'car_booking' ? ($jCars && is_array($ctx['car_booking'] ?? null))
+            : ($jFlights && $page0 === 'flight_checkout' && is_array($ctx['flight_checkout'] ?? null));
+        if ($bye === null && $matchSpoken && $checkout) {
+            $lastAct = '';
+            foreach (array_reverse((array)($p['history'] ?? [])) as $h) if (is_array($h) && ($h['role'] ?? '') === 'ai') { $lastAct = (string)($h['act'] ?? ''); break; }
+            $fcOut = $page0 === 'car_booking'
+                ? self::carCheckout($heard, $ctx['car_booking'], $lang, (string)($p['conv_lang'] ?? ''), $lastAct)
+                : self::flightCheckout($heard, $ctx['flight_checkout'], $lang, (string)($p['conv_lang'] ?? ''));
             if ($fcOut !== null) {
                 // another language (not English / Hindi): her fixed checkout line is said in it (saved translations)
                 $fcCode = $lang !== '' ? self::jennyLangCode($lang) : '';
@@ -428,12 +486,14 @@ class HotelVoiceAI
             $hist = (array)($p['history'] ?? []);
             // talking about another service just now: its follow-ups go there first ("the second one", "3 days", "yes")
             // a service Jenny does not do yet: one fixed line, no AI
-            if (!$jFlights || !$jServices) $out = self::notYetService($heard, $jFlights, $jServices);
+            if (!$jFlights || !$jServices) $out = self::notYetService($heard, $jFlights, $jServices, $jCars);
+            // self-drive cars: list filters, open / book a car, "show me cars" (no AI)
+            if ($out === null && $jCars) $out = self::quickCar($heard, $ctx, $lang);
             if ($out === null) $out = $svc !== ''
                 ? (self::quickService($heard, $svc) ?? ($jFlights ? self::quickFlight($heard, $ctx, $lang) : null) ?? self::quickHotel($heard, $ctx, $lang, $hist))
                 : (($jFlights ? self::quickFlight($heard, $ctx, $lang) : null) ?? self::quickHotel($heard, $ctx, $lang, $hist) ?? ($jServices ? self::quickService($heard, '') : null));
         }
-        if ($out === null) $out = self::chat($matchSpoken ? self::spokenPrompt($page0, $jFlights, $jServices) : self::turnPrompt($replyLang, $page0), $user, 450);
+        if ($out === null) $out = self::chat($matchSpoken ? self::spokenPrompt($page0, $jFlights, $jServices, $jCars) : self::turnPrompt($replyLang, $page0), $user, 450);
         if ($out === null) return self::err('I am getting many questions right now. Please ask me again in a few seconds.', 502);
         // Jenny: the fixed lines below (booking questions, read-back) are put into the language the customer spoke.
         $wrongLang = false;
@@ -471,20 +531,50 @@ class HotelVoiceAI
         if (!empty($out['quick'])) { if ($reply !== '') $reply = self::tr($reply, $replyLang); } // fixed line of a no-AI command
         elseif ($wrongLang && $reply !== '') $reply = self::inLang($reply, $replyLang !== '' ? $replyLang : 'English'); // the AI wrote in a stray language
         $focus = self::cleanFocus(is_array($out['focus'] ?? null) ? $out['focus'] : []);
-        if (in_array($action['type'], ['search', 'open', 'back', 'scroll', 'book', 'guest', 'confirm', 'confirm_ask', 'dates', 'end'], true)) $focus = null;
+        if (in_array($action['type'], ['search', 'open', 'back', 'scroll', 'book', 'guest', 'confirm', 'confirm_ask', 'dates', 'end', 'car', 'car_form', 'car_continue', 'car_ask'], true)) $focus = null;
 
         // Page check: an action that cannot work on the page the customer is on never reaches the page (no wrong jumps)
         $page = (string)($ctx['page'] ?? 'list');
         $listN = (int)($ctx['list_count'] ?? 0);
         $say = function ($en) use ($replyLang) { return self::tr($en, $replyLang); };
         $t = $action['type'];
-        if ($matchSpoken && (($t === 'service' && !$jServices) || ($t === 'flight' && !$jFlights))) {
+        // self-drive cars are Jenny's own: a car question never gets "not yet" and never goes to the website's assistant
+        if ($jCars && $t === 'service' && ($action['topic'] ?? '') === 'car') { $action = self::cleanAction(['type' => 'car']); $t = 'car'; $reply = ''; }
+        $carAct = in_array($t, ['car', 'car_form', 'car_continue', 'car_ask'], true);
+        if ($matchSpoken && (($t === 'service' && !$jServices) || ($t === 'flight' && !$jFlights) || ($carAct && !$jCars))) {
             // not switched on for Jenny yet: general WOW GOA questions keep the AI's answer, other services get the fixed line
             $topic = (string)($action['topic'] ?? '');
             $action = ['type' => 'none'];
-            if ($t === 'flight' || !in_array($topic, ['policy', 'booking', 'other'], true) || $reply === '') $reply = $say(self::notYetLine($jFlights));
+            if ($t === 'flight' || $carAct || !in_array($topic, ['policy', 'booking', 'other'], true) || $reply === '') $reply = $say(self::notYetLine($jFlights, $jCars));
+            // self-drive (cars, bikes, scooters) while it is Launching Soon on the website: that line, never car details
+            if (!$jCars && ($carAct || in_array($topic, ['car', 'bike'], true))) $reply = $say(self::JENNY_SELF_DRIVE_SOON);
             $t = 'none';
         }
+        if (!$matchSpoken && $carAct) { $action = ['type' => 'service', 'topic' => 'car']; $t = 'service'; } // the hotels section's assistant: hotels only
+        // Only the car form's own step-by-step answers (above) fill the form or open the payment step, never the AI
+        if (in_array($t, ['car_form', 'car_continue', 'car_ask'], true)) { $action = ['type' => 'none']; $t = 'none'; }
+        // Self-drive car pages: the hotel words mean the car ("open the second one", "book it", "change the dates")
+        if ($jCars && in_array($page, ['cars', 'car', 'car_booking'], true)) {
+            if ($t === 'open') { $action = self::cleanAction(['type' => 'car', 'open' => $action['n'] ?? 0, 'name' => $action['name'] ?? '']); $t = 'car'; }
+            elseif ($t === 'book') { $action = self::cleanAction(['type' => 'car', 'book' => true, 'open' => $page === 'cars' ? ($action['n'] ?? 0) : 0]); $t = 'car'; }
+            elseif ($t === 'dates') { $action = self::cleanAction(['type' => 'car', 'pickup' => $action['checkin'] ?? '', 'drop' => $action['checkout'] ?? '']); $t = 'car'; }
+            elseif (in_array($t, ['photos', 'rooms', 'room_info', 'guest', 'confirm_ask', 'confirm'], true)) {
+                $action = ['type' => 'none']; $t = 'none';
+                $reply = $say($page === 'car_booking' ? 'You are on the car booking form. Tell me your details, or say go back to choose another car.' : 'Tell me which car you like, or ask me about this car.');
+            }
+        }
+        if ($t === 'car' && $jCars) {
+            [$action, $reply] = self::carCheck($action, $reply, $ctx, $page, $today->format('Y-m-d'), $say);
+            $t = $action['type'];
+            $focus = null;
+        }
+        if ($page === 'car_booking' && !in_array($t, ['none', 'back', 'car_form', 'scroll', 'end'], true)) {
+            // the car booking form: a question is answered; nothing else moves the page (no new search from here)
+            $action = ['type' => 'none'];
+            if ($reply === '' || in_array($t, ['flight', 'search', 'service'], true)) $reply = $say('You are on the car booking form. Tell me your details, or say go back to choose another car.');
+            $t = 'none';
+        }
+        if ($t === 'back' && $page === 'cars') { $action = ['type' => 'none']; $t = 'none'; }
         if ($page === 'flight_checkout' && !in_array($t, ['none', 'back'], true)) {
             // the flight booking form: a question is answered; nothing else moves the page (no new search from here)
             $action = ['type' => 'none'];
@@ -708,11 +798,22 @@ class HotelVoiceAI
     public static function say(array $p): array
     {
         if ($bad = self::ready()) return $bad;
-        $kind = in_array($p['kind'] ?? '', ['results', 'hotel', 'rooms', 'intro', 'note', 'service', 'flights', 'fares'], true) ? $p['kind'] : 'results';
+        $kind = in_array($p['kind'] ?? '', ['results', 'hotel', 'rooms', 'intro', 'note', 'service', 'flights', 'fares', 'cars', 'car', 'car_form'], true) ? $p['kind'] : 'results';
         $lang = 'en-IN';
         $replyLang = self::replyLang($p);
         // Tours from fixed sentences (English / Hindi, no AI); another language: the English tour, translated in ONE saved call
         $other = $replyLang !== '' && $replyLang !== 'Hindi';
+        if ($kind === 'cars' || $kind === 'car') {
+            $tour = self::carTour($kind, self::cleanCtx(is_array($p['facts'] ?? null) ? $p['facts'] : []), $replyLang === 'Hindi');
+            return $other ? self::tourInLang($tour, $replyLang) : $tour;
+        }
+        if ($kind === 'car_form') {
+            // the car booking form just opened: her first question (never the customer's details: this line may be translated)
+            $cb = self::cleanCtx(is_array($p['facts'] ?? null) ? $p['facts'] : []);
+            $t = self::carFormHello($cb, $replyLang === 'Hindi');
+            if ($other) $t = self::inLang($t, $replyLang);
+            return ['success' => true, 'reply' => $t, 'lines' => [['text' => $t, 'n' => 0, 'room' => 0, 'section' => '']], 'lang' => $lang];
+        }
         if ($kind === 'flights' || $kind === 'fares') {
             $f = self::cleanCtx(is_array($p['facts'] ?? null) ? $p['facts'] : []);
             $tour = $kind === 'flights' ? self::flightTour($f, $replyLang === 'Hindi') : self::fareTour($f, $replyLang === 'Hindi');
@@ -829,7 +930,7 @@ class HotelVoiceAI
         return ['success' => true, 'reply' => implode(' ', array_column($lines, 'text')), 'lines' => $lines, 'lang' => $lang];
     }
 
-    private static function turnPrompt(string $replyLang = '', string $page = '', bool $flightsOn = true, bool $servicesOn = true): string
+    private static function turnPrompt(string $replyLang = '', string $page = '', bool $flightsOn = true, bool $servicesOn = true, bool $carsOn = false): string
     {
         $t = <<<TXT
 You are the WOW GOA voice assistant on a website for booking hotels in Goa, India. Customers may speak any language; you always answer in simple English.
@@ -897,7 +998,17 @@ Actions (pick exactly one):
       Questions about it ("is it booked?", "my booking ID?") are answered from it with {"type":"none"}; if test is true it is a test booking, not valid for travel.
 [[/FP]]    Any request to search / find / show / book flights uses this action (never "service"), even without a route: then leave from / to "".
     Reply: new search -> "Searching flights from Goa to Mumbai on 8 January."; sort / wish / clear -> "" (the new list is read out after).
-[[/FL]]- {"type":"none"}  just answer (questions about the open hotel, the hotel booking, the flights shown) or ask what they want.
+[[/FL]][[CR]]- {"type":"car","fuel":"","gear":"","body":"","seats":0,"max_price":0,"sort":"","clear":false,"open":0,"name":"","book":false,"pickup":"","drop":""}
+    SELF-DRIVE CARS (rent a car in Goa and drive it yourself): any request to see, filter, open or book a rental car, from any page.
+    fuel: "petrol", "diesel", "electric" or ""; gear: "manual", "automatic" or ""; body: "hatchback", "sedan", "suv", "muv" (7 seater family car),
+    "open" (Thar, open top jeep), "convertible" or ""; seats: the fewest seats wanted (e.g. 7), else 0; max_price: rupees per day ("under 2000" -> 2000), else 0;
+    sort: "price" (cheapest), "price_desc" (most expensive), "rating" (best), or ""; clear: true to remove all car filters ("show all cars");
+    open: n to open car n of CONTEXT.cars.top; name: a car name to open ("show me the Thar"); book: true to book the open car (or car n with open);
+    pickup / drop: the rental dates YYYY-MM-DD from TODAY, only if said. Reply "" for filters or opening (the cars are read out next).
+[[CP]]- On the car pages: CONTEXT.cars = the cars list shown; CONTEXT.car = the open car (price per day, deposit, km limit, fuel policy, AC,
+  luggage, rental dates, total with 18% GST); CONTEXT.car_booking = the car booking form. Questions about them: {"type":"none"}, answered only from
+  CONTEXT. The security deposit is refundable and paid at handover. You never fill the car form, pay or confirm: the page does that step by step.
+[[/CP]][[/CR]]- {"type":"none"}  just answer (questions about the open hotel, the hotel booking, the flights shown) or ask what they want.
 [[HO]]- For now you help ONLY with {{SCOPE}} and general questions about WOW GOA. General questions (contact, office, payment, cancellation,
   refund, safety, app, sign in, my bookings, Goa tips): answer from WOW GOA FACTS with {"type":"none"}; if they do not have it, say you are
   not sure and our team can help on call or WhatsApp. {{OFF}}:
@@ -932,10 +1043,14 @@ TXT;
         $part('HO', !$flightsOn || !$servicesOn);
         $part('FP', $page === '' || $page === 'flights');
         $part('FC', $page === 'flight_checkout');
+        $part('CP', $carsOn && in_array($page, ['cars', 'car', 'car_booking'], true));
+        $part('CR', $carsOn);
+        // what she does now, and what is "not yet" (e.g. "Bikes, scooters, taxis, ..." once cars are on)
+        $off = array_merge($flightsOn ? [] : ['flights'], $carsOn ? [] : ['cars'], ['bikes', 'scooters', 'taxis', 'packages', 'tours', 'activities', 'visa or a trip plan']);
         $t = str_replace(['{{SCOPE}}', '{{OFF}}', '{{NOTYET}}'], [
-            $flightsOn ? 'hotels in Goa, flights to or from Goa,' : 'hotels in Goa',
-            ($flightsOn ? '' : 'Flights, ') . ($flightsOn ? 'Cars' : 'cars') . ', bikes, scooters, taxis, packages, tours, activities, visa or a trip plan',
-            self::notYetLine($flightsOn),
+            ($flightsOn || $carsOn) ? 'hotels in Goa' . ($flightsOn ? ', flights to or from Goa' : '') . ($carsOn ? ', self-drive cars' : '') . ',' : 'hotels in Goa',
+            ucfirst(implode(', ', $off)),
+            self::notYetLine($flightsOn, $carsOn),
         ], $t);
         if ($replyLang === '') return $t;
         // The customer picked another language for the website: reply in it ("english" stays English for the search).
@@ -950,7 +1065,7 @@ TXT;
     }
 
     /** The same prompt, but the reply is in the language the customer spoke (Jenny's video call). */
-    private static function spokenPrompt(string $page = '', bool $flightsOn = true, bool $servicesOn = true): string
+    private static function spokenPrompt(string $page = '', bool $flightsOn = true, bool $servicesOn = true, bool $carsOn = false): string
     {
         return str_replace(
             ['you always answer in simple English.', 'ALWAYS in simple English (even when the customer spoke another language)', 'Always reply in English.', 'Prices are Indian rupees (say "rupees").'],
@@ -958,7 +1073,7 @@ TXT;
              'ALWAYS in the same language the customer just spoke; keep hotel names, place names and numbers as they are',
              "Always reply in the customer's own language.",
              'Prices are Indian rupees (say "rupees" in the customer\'s language).'],
-            self::turnPrompt('', $page, $flightsOn, $servicesOn)
+            self::turnPrompt('', $page, $flightsOn, $servicesOn, $carsOn)
         );
     }
 
@@ -1309,8 +1424,9 @@ TXT;
     }
 
     /** The fixed "for now I can help with ..." line, naming what is switched on. */
-    private static function notYetLine(bool $flightsOn): string
+    private static function notYetLine(bool $flightsOn, bool $carsOn = false): string
     {
+        if ($carsOn) return self::JENNY_NOT_YET_CR;
         return $flightsOn ? self::JENNY_NOT_YET_FL : self::JENNY_NOT_YET;
     }
 
@@ -1318,20 +1434,34 @@ TXT;
      * Jenny: the customer asks for a service she does not do yet (flights, cars, bikes, taxi, packages, tours, visa, trip plan).
      * Word matching only (no AI): the fixed "hotels only for now" line. Null when it is about hotels or general WOW GOA questions.
      */
-    private static function notYetService(string $heard, bool $flightsOn, bool $servicesOn): ?array
+    private static function notYetService(string $heard, bool $flightsOn, bool $servicesOn, bool $carsOn = false): ?array
     {
         $t = mb_strtolower($heard);
         $hi = (bool)preg_match('/[\x{0900}-\x{097F}]/u', $heard);
         if (preg_match('/\b(hotels?|stays?|rooms?|resorts?|villas?|homestays?|hostels?|apartments?|check.?in|check.?out)\b|होटल|कमरा|कमरे|रूम|रिसॉर्ट/u', $t)) return null;
         $hit = false;
+        $selfDrive = false; // self-drive cars / bikes / scooters: "launching soon" while they are not on the website yet
         if (!$flightsOn && preg_match('/\b(flights?|fly|flying|airfare|air ?tickets?|plane|airlines?|indigo|air india|akasa|spicejet)\b|फ्लाइट|फ़्लाइट|हवाई|विमान/u', $t)) $hit = true;
         if (!$servicesOn && !$hit) {
+            // "how far by car", "car parking", "10 minutes by bike": a question about the hotel or a place, not a rental
+            $notRental = (bool)preg_match('/\b(parking|park|by car|by bike|by scooter|how far|far|distance|minutes?|mins?|km|kms)\b|पार्किंग|दूर|मिनट/u', $t);
             $q = self::quickService($heard, '');
-            if ($q && !in_array($q['action']['topic'] ?? '', ['policy', 'booking', 'other'], true)) $hit = true;
-            if (preg_match('/कार|बाइक|स्कूटर|स्कूटी|टैक्सी|कैब|पैकेज|टूर|घूमने|वीज़ा|वीजा|गाइड|एक्टिविटी/u', $t)) $hit = true;
+            $topic = (string)($q['action']['topic'] ?? '');
+            $vehicle = in_array($topic, ['car', 'bike'], true);
+            if ($q && !in_array($topic, ['policy', 'booking', 'other'], true) && !($carsOn && $topic === 'car') && !($vehicle && $notRental)) { $hit = true; $selfDrive = $vehicle; }
+            if (preg_match($carsOn || $notRental ? '/टैक्सी|कैब|पैकेज|टूर|घूमने|वीज़ा|वीजा|गाइड|एक्टिविटी' . ($carsOn && !$notRental ? '|बाइक|स्कूटर|स्कूटी' : '') . '/u'
+                : '/कार|बाइक|स्कूटर|स्कूटी|टैक्सी|कैब|पैकेज|टूर|घूमने|वीज़ा|वीजा|गाइड|एक्टिविटी/u', $t)) $hit = true;
+            // a rental wish ("rent a scooter", "self drive", "show me cars", "bike chahiye"), never "how far by car" or "car parking"
+            if (!$carsOn && !$notRental && !preg_match('/\b(taxi|cabs?|driver|chauffeur|transfer)\b|टैक्सी|कैब|ड्राइवर/u', $t)) {
+                $rental = preg_match('/\b(self ?drive|rental cars?|rent(ing)? a (car|bike|scooter|scooty)|(car|bike|scooter|scooty|two wheeler) (rental|on rent|hire)|hire a (car|bike|scooter)|scooty|activa|two wheelers?)\b|सेल्फ ड्राइव|किराए|किराये/u', $t)
+                    || (preg_match('/\b(cars?|bikes?|scooters?|motorbikes?|gaadi|gadi)\b|कार|बाइक|स्कूटर|स्कूटी|गाड़ी|गाडी/u', $t)
+                        && (count(preg_split('/\s+/u', trim($t)) ?: []) <= 3 || preg_match('/\b(rent|hire|book|need|want|looking|show|available|price|cost|rate|per day|daily|chahiye|dikhao|kiraye)\b|चाहिए|दिखा|बुक|कीमत|रेट/u', $t)));
+                if ($rental) { $hit = true; $selfDrive = true; }
+            }
         }
         if (!$hit) return null;
-        return ['english' => $hi ? '' : $heard, 'lang' => $hi ? 'hi-IN' : 'en-IN', 'reply' => self::notYetLine($flightsOn), 'action' => ['type' => 'none'], 'quick' => true];
+        $line = $selfDrive && !$carsOn ? self::JENNY_SELF_DRIVE_SOON : self::notYetLine($flightsOn, $carsOn);
+        return ['english' => $hi ? '' : $heard, 'lang' => $hi ? 'hi-IN' : 'en-IN', 'reply' => $line, 'action' => ['type' => 'none'], 'quick' => true];
     }
 
     /** Jenny's notebook facts (jenny_knowledge.php) that match the question: the best 4 lines, or ''. */
@@ -1353,16 +1483,21 @@ TXT;
             'उत्तर गोवा' => 'north goa', 'दक्षिण गोवा' => 'south goa', 'कौन हो' => 'who are you', 'क्या कर सकती' => 'what can you do', 'डिस्काउंट' => 'discount',
             'ऑफर' => 'offer', 'कूपन' => 'coupon', 'जीएसटी' => 'gst invoice', 'बिल' => 'bill', 'शिकायत' => 'complaint', 'इंसान' => 'talk to human',
             'पालतू' => 'pets', 'कपल' => 'couple', 'चेक इन' => 'check in time', 'सामान' => 'baggage luggage', 'बैग' => 'baggage', 'सीट' => 'seat selection',
-            'खिड़की' => 'window seat', 'होल्ड' => 'fare hold', 'एयरपोर्ट' => 'airport', 'हवाई अड्डा' => 'airport'];
+            'खिड़की' => 'window seat', 'होल्ड' => 'fare hold', 'एयरपोर्ट' => 'airport', 'हवाई अड्डा' => 'airport',
+            'लाइसेंस' => 'driving licence', 'डिपॉज़िट' => 'deposit', 'डिपॉजिट' => 'deposit', 'पेट्रोल' => 'fuel', 'किलोमीटर' => 'km kilometres'];
         foreach ($map as $h => $en) if (mb_strpos($t, $h) !== false) $t .= ' ' . $en;
-        $fl = self::jennyHas('flights');
         $stop = ['the', 'and', 'for', 'you', 'your', 'are', 'what', 'how', 'can', 'is', 'do', 'does', 'my', 'me', 'a', 'an', 'of', 'to', 'in', 'on', 'i', 'it', 'with', 'this', 'that', 'please', 'tell', 'about', 'want', 'goa', 'wow'];
         $words = array_diff(preg_split('/[^a-z0-9]+/', $t) ?: [], $stop, ['']); // may be empty: whole phrases ("what can you do") still match
         $scored = [];
         foreach ($rows as $r) {
             [$id, $ask, $body] = $r;
+            // a line for a service that is on / off: 'flights' = only when on, '-flights' = only when off; 'flights,-cars' = both must hold
             $need = (string)($r[3] ?? '');
-            if (($need === 'flights' && !$fl) || ($need === '-flights' && $fl)) continue; // a line for a service that is on / off
+            $fits = true;
+            foreach (array_filter(array_map('trim', explode(',', $need)), 'strlen') as $nd) {
+                if (self::jennyHas(ltrim($nd, '-')) === ($nd[0] === '-')) { $fits = false; break; }
+            }
+            if (!$fits) continue;
             $score = 0.0;
             foreach (array_filter(array_map('trim', explode(';', strtolower($ask)))) as $phrase) {
                 if ($phrase !== '' && strpos(' ' . $t . ' ', $phrase) !== false) $score += 3;
@@ -1411,9 +1546,9 @@ TXT;
         $fc['contact'] = is_array($fc['contact'] ?? null) ? $fc['contact'] : [];
         if (!$fc['pax']) return null;
         $step = (string)($fc['step'] ?? 'travellers');
-        $yes = '/\b(yes|yeah|yep|yup|ok|okay|correct|right|sure|haan|han|ji|theek|thik|continue|proceed|go ahead|confirm|book it|done|perfect|all good)\b|हाँ|हां|जी|ठीक|सही|आगे/u';
-        $no = '/\b(no|nope|wrong|not correct|galat|nahi|nahin)\b|नहीं|गलत/u';
-        $question = '/\?|^(what|how|why|when|where|which|who|can|could|do|does|is|are|will|should|shall)\b|\b(kya|kaise|kitna|kitne|kab|kyun)\b|क्या|कैसे|कितना|कितने|कब|क्यों/u';
+        $yes = self::SAY_YES;
+        $no = self::SAY_NO;
+        $question = self::SAY_QUESTION;
 
         if (preg_match('/\b(go back|back to (the )?flights?|previous page|change (the )?(flight|fare))\b|^back$|वापस/u', $t)) {
             return $done($pick('Going back to the flights.', 'फ्लाइट्स पर वापस जा रही हूँ।'), ['type' => 'back']);
@@ -1422,11 +1557,7 @@ TXT;
         if (!empty($fc['busy'])) return $done($pick('One moment, please. I am holding your fare.', 'एक पल रुकिए, आपका किराया होल्ड कर रही हूँ।'));
 
         // "scroll down / up / to the top": move the page (every step), no talking
-        $ts = rtrim($t, ' .?');
-        if (preg_match('/^(please )?scroll( the page)?( down| up| to the top| to the bottom)?( please)?$|^(go |move )?(down|up)( please)?$|^(go to the |scroll to the )?(top|bottom)$|neeche (karo|jao)|upar (karo|jao)|नीचे (करो|जाओ)|ऊपर (करो|जाओ)/u', $ts)) {
-            $dir = preg_match('/\bup\b|upar|ऊपर/u', $ts) ? 'up' : (preg_match('/\btop\b/', $ts) ? 'top' : (preg_match('/\bbottom\b/', $ts) ? 'bottom' : 'down'));
-            return $done('', ['type' => 'scroll', 'dir' => $dir]);
-        }
+        if (($dir = self::scrollDir($t)) !== '') return $done('', ['type' => 'scroll', 'dir' => $dir]);
 
         if ($step === 'review') {
             $btn = !empty($fc['demo']) ? 'Confirm demo booking' : 'Pay';
@@ -1467,12 +1598,14 @@ TXT;
             return $done($pick('Holding your fare now.', 'आपका किराया होल्ड कर रही हूँ।'), ['type' => 'flight_continue']);
         }
         if ($nx['k'] === 'confirm' && $words <= 4 && preg_match($no, $t)) {
-            return $done($pick('Tell me what to change, for example, change the email.', 'बताइए क्या बदलना है, जैसे ईमेल बदलो।'));
+            return $done($pick('Tell me what to change, for example, change the email. To fix a name, spell it letter by letter.', 'बताइए क्या बदलना है, जैसे ईमेल बदलो। नाम ठीक करना हो तो उसकी स्पेलिंग एक-एक अक्षर बोलिए।'));
         }
         if ($ascii && preg_match($question, $t) && !preg_match('/^(is|it is|it\'s)\b.*\d/', $t)) return null; // a question: the assistant answers it
         if ($ascii && $words <= 3 && preg_match($yes, $t)) return $done(self::fcAsk($nx, $fc, $hi)); // "ok" / "yes": ask for the detail again
 
         $f = $ascii ? self::fcParse($t, $nx, $fc) : [];
+        $spelled = !empty($f['spelled']); // the name was spelt letter by letter: never changed to the email's spelling
+        unset($f['spelled']);
         $english = '';
         if (!array_diff_key($f, ['n' => 1])) {
             // Hindi, Hinglish or unclear English: one small AI call reads the details
@@ -1481,7 +1614,7 @@ TXT;
             $english = mb_substr(trim((string)($ai['english'] ?? '')), 0, 200);
             if (!empty($ai['question'])) return null;
             if ($nx['k'] === 'confirm' && !empty($ai['yes'])) return $done($pick('Holding your fare now.', 'आपका किराया होल्ड कर रही हूँ।'), ['type' => 'flight_continue'], $english);
-            if ($nx['k'] === 'confirm' && !empty($ai['no'])) return $done($pick('Tell me what to change, for example, change the email.', 'बताइए क्या बदलना है, जैसे ईमेल बदलो।'), ['type' => 'none'], $english);
+            if ($nx['k'] === 'confirm' && !empty($ai['no'])) return $done($pick('Tell me what to change, for example, change the email. To fix a name, spell it letter by letter.', 'बताइए क्या बदलना है, जैसे ईमेल बदलो। नाम ठीक करना हो तो उसकी स्पेलिंग एक-एक अक्षर बोलिए।'), ['type' => 'none'], $english);
             $f = self::fcClean($ai, $nx, $fc) + ($f['bad'] ?? '' ? ['bad' => $f['bad']] : []);
         }
         $bad = (string)($f['bad'] ?? '');
@@ -1508,10 +1641,22 @@ TXT;
         if (isset($f['gender'])) $fc2['pax'][$i]['gender_ok'] = true;
         if (isset($f['phone'])) $fc2['contact']['phone'] = $f['phone'];
         if (isset($f['email'])) $fc2['contact']['email'] = $f['email'];
+        // adult 1's name heard a little wrong ("Dalvanjan") while the email holds it right ("rajdalabanjan@..."): the email's spelling
+        $fromMail = '';
+        $mail = self::fcEmail((string)($fc2['contact']['email'] ?? ''));
+        if ($i === 0 && !$spelled && $mail !== '') {
+            foreach (['last_name', 'first_name'] as $k) {
+                $cur = trim((string)($fc2['pax'][0][$k] ?? ''));
+                if ($cur === '' || !(isset($f[$k]) || isset($f['email']))) continue;
+                $fix = self::fcNameFromEmail($cur, $mail);
+                if ($fix !== '') { $f[$k] = $fix; $fc2['pax'][0][$k] = $fix; $fromMail = $fix; }
+            }
+        }
         $nx2 = self::fcNext($fc2);
         // "Thank you" only when this answer moved the form on (a title alone, "Mr", still needs the name)
         $moved = $nx2['k'] !== $nx['k'] || (int)($nx2['n'] ?? 0) !== (int)($nx['n'] ?? 0);
         $reply = $bad !== '' ? self::fcBad($bad, $hi) : (($nx2['k'] === 'confirm' || !$moved) ? '' : $pick('Thank you. ', 'धन्यवाद। ')) . self::fcAsk($nx2, $fc2, $hi);
+        if ($fromMail !== '') $reply = $pick("I took the spelling $fromMail from your email. ", "स्पेलिंग $fromMail आपके ईमेल से ली है। ") . $reply;
         return $done($reply, ['type' => 'flight_pax', 'n' => $i + 1] + $f, $english);
     }
 
@@ -1585,6 +1730,9 @@ TXT;
             $born = preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $d, $m)
                 ? ((int)$m[3] . ' ' . ($hi ? self::FC_MONTHS_HI[(int)$m[2]] : self::FC_MONTHS_EN[(int)$m[2]]) . ' ' . $m[1]) : '';
             $nat = (string)($p['nationality'] ?? '');
+            // the surname spelt out: a wrong letter ("Dalvanjan" for "Dalabanjan") is hard to hear in the name alone
+            $sp = implode(', ', str_split(strtoupper((string)preg_replace('/[^A-Za-z]/', '', (string)($p['last_name'] ?? '')))));
+            if (strlen($sp) >= 7) $name .= $hi ? ", स्पेलिंग $sp" : ", spelt $sp";
             $items[] = $name . ($born !== '' ? ($hi ? ", जन्म $born" : ", born $born") : '') . ($nat !== '' && stripos($nat, 'ind') !== 0 && $nat !== 'IN' ? ", $nat" : '');
         }
         $c = (array)($fc['contact'] ?? []);
@@ -1766,30 +1914,89 @@ TXT;
         elseif (preg_match('/\b(mr|mister|master)\b/', $t)) $f['title'] = 'MR';
         if (preg_match('/\b(female|woman|lady|girl|mahila)\b/', $t)) $f['gender'] = 'F';
         elseif (preg_match('/\b(male|man|boy|gent|gentleman|purush)\b/', $t)) $f['gender'] = 'M';
-        // the name
-        if (in_array($k, ['name', 'last'], true) || preg_match('/\b(name|surname)\b/', $t)) {
+        // the name (also spelt letter by letter: "D A L A B A N J A N", "d-a-l-a-b-a-n-j-a-n", "spelling is ...")
+        $spellSaid = (bool)preg_match('/\bspel(?:l|ls|ling|t|led)\b/', $t);
+        $letters = !isset($f['email']) && preg_match('/\b[a-z](?:[\s.-]+[a-z]\b){2,}/', $t);
+        if (in_array($k, ['name', 'last'], true) || preg_match('/\b(name|surname)\b/', $t) || $spellSaid || ($k === 'confirm' && $letters)) {
             $s = ' ' . (string)preg_replace('/[^a-z\' -]/', ' ', $rest) . ' ';
+            $joined = self::fcJoinLetters($s);
+            $spelt = $joined !== $s;
+            $s = $joined;
             $first = ''; $last = '';
             // "last name is / as / was / should be X" ("as" is often how "is" is heard): the linking word is never the name
-            $link = '(?:(?:is|as|was|its|it\'s|it is|should be|will be|to|of)\s+)*';
+            $link = '(?:(?:is|as|was|its|it\'s|it is|should be|will be|to|of|spelling|spelt|spelled|spells|spell|letters)\s+)*';
             if (preg_match('/\b(?:last name|surname)\s*' . $link . '(?!(?:is|as|was|its|to|of|and)\b)([a-z][a-z\'-]+)/', $s, $m)) $last = $m[1];
             if (preg_match('/\bfirst name\s*' . $link . '(?!(?:is|as|was|its|to|of|and)\b)([a-z][a-z\'-]+(?:\s+(?!and\b|last\b|surname\b)[a-z][a-z\'-]+)?)/', $s, $m)) $first = $m[1];
             if ($first === '' && $last === '') {
                 $s = preg_split('/\b(born|birth|date|dob|mobile|phone|number|email|mail|nationality|passport|male|female)\b/', $s)[0];
                 $s = (string)preg_replace('/\b(my|full|name|names|is|as|was|it|its|it\'s|i|am|i\'m|this|that|the|traveller|passenger|of|adult|child|infant|'
                     . 'first|last|surname|mrs|missus|ms|miss|mr|mister|master|yes|ok|okay|sure|please|hello|hi|so|well|um|uh|her|his|he|she|and|change|to|'
-                    . 'update|correct|should|be|a|one|two|three|sir|madam|ji)\b/', ' ', $s);
+                    . 'update|correct|should|be|a|one|two|three|sir|madam|ji|spell|spells|spelling|spelt|spelled|letter|letters|by|no|not|wrong|right)\b/', ' ', $s);
                 $w = array_values(array_filter(preg_split('/\s+/', trim($s)) ?: [], function ($x) { return (bool)preg_match('/^[a-z][a-z\'-]{1,29}$/', $x); }));
                 if (count($w) >= 1 && count($w) <= 4) {
+                    $p = (array)($pax[$f['n'] - 1] ?? []);
+                    $curF = strtolower(trim((string)($p['first_name'] ?? '')));
+                    $curL = strtolower(trim((string)($p['last_name'] ?? '')));
                     if ($k === 'last' && count($w) === 1) $last = $w[0];
+                    elseif (count($w) === 1 && $k !== 'name' && ($curF !== '' || $curL !== '')) {
+                        // a fix of one name ("spelling is D A L A B A N J A N"): the part it is closest to, the surname when unsure
+                        $dF = $curF === '' ? 99 : levenshtein($w[0], $curF) / max(strlen($curF), 1);
+                        $dL = $curL === '' ? 99 : levenshtein($w[0], $curL) / max(strlen($curL), 1);
+                        if ($dF < $dL) $first = $w[0]; else $last = $w[0];
+                    }
                     elseif (count($w) === 1) $first = $w[0];
                     else { $last = array_pop($w); $first = implode(' ', $w); }
                 }
             }
             if ($first !== '') $f['first_name'] = ucwords($first);
             if ($last !== '') $f['last_name'] = ucwords($last);
+            if ($spelt && ($first !== '' || $last !== '')) $f['spelled'] = 1;
         }
         return $f;
+    }
+
+    /** Letters said one by one joined into the word: " d a l a b a n j a n " / "d-a-l-a" -> "dalabanjan" (3 letters or more; "double n" -> "nn"). */
+    private static function fcJoinLetters(string $s): string
+    {
+        $s = (string)preg_replace('/\bdouble\s+([a-z])\b/', '$1 $1', $s);
+        return (string)preg_replace_callback('/\b[a-z](?:[\s-]+[a-z]\b){2,}/', function ($m) {
+            return (string)preg_replace('/[\s-]+/', '', $m[0]);
+        }, $s);
+    }
+
+    /**
+     * A name heard a little wrong while the email holds it right: "Dalvanjan" + rajdalabanjan@gmail.com -> "Dalabanjan".
+     * Only a word of 5 letters or more, with the same first and last letter, at most 2 letters off (1 for a short word).
+     * '' when nothing needs fixing.
+     */
+    private static function fcNameFromEmail(string $name, string $email): string
+    {
+        $local = strtolower((string)strstr($email, '@', true));
+        $parts = preg_split('/[^a-z]+/', $local, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        if (!$parts) return '';
+        $changed = false;
+        $out = [];
+        foreach (preg_split('/\s+/', trim($name)) ?: [] as $w) {
+            $lw = strtolower($w);
+            $len0 = strlen($lw);
+            $best = ''; $bd = 99;
+            if ($len0 >= 5 && preg_match('/^[a-z]+$/', $lw)) {
+                foreach ($parts as $p) {
+                    if (strpos($p, $lw) !== false) { $best = ''; $bd = 0; break; } // the email spells it the same way
+                    for ($len = $len0 - 2; $len <= $len0 + 2; $len++) {
+                        for ($s = 0; $s + $len <= strlen($p); $s++) {
+                            $c = substr($p, $s, $len);
+                            if ($c[0] !== $lw[0] || substr($c, -1) !== substr($lw, -1)) continue;
+                            $d = levenshtein($lw, $c);
+                            if ($d < $bd) { $bd = $d; $best = $c; }
+                        }
+                    }
+                }
+            }
+            if ($best !== '' && $bd >= 1 && $bd <= min(2, intdiv($len0, 4))) { $out[] = ucfirst($best); $changed = true; }
+            else $out[] = $w;
+        }
+        return $changed ? implode(' ', $out) : '';
     }
 
     /** Hindi / unclear speech: one small AI call reads the details. Null when the AI is busy. */
@@ -1831,6 +2038,651 @@ TXT;
         $doc = strtoupper((string)preg_replace('/[^A-Za-z0-9]/', '', (string)($a['document_number'] ?? '')));
         if (preg_match('/^[A-Z0-9]{5,15}$/', $doc)) $f['document_number'] = $doc;
         return $f;
+    }
+
+    /** "scroll down", "go up", "to the top", "neeche karo", "और दिखाओ": 'down', 'up', 'top' or 'bottom'; '' when it is not a scroll. */
+    private static function scrollDir(string $said): string
+    {
+        $ts = trim((string)preg_replace('/\s+/u', ' ', mb_strtolower((string)preg_replace('/[^\p{L}\p{M}\p{N}\' ]+/u', ' ', $said))));
+        if (!preg_match('/^(please )?scroll( the page)?( down| up| to the top| to the bottom)?( please)?$|^(go |move )?(down|up)( please)?$|^(go to |scroll to )?(the )?(top|bottom)$'
+            . '|neeche (karo|jao)|niche (karo|jao)|upar (karo|jao)|नीचे (करो|जाओ|कीजिए)|ऊपर (करो|जाओ|कीजिए)|^नीचे$|^ऊपर$|aur dikhao|और दिखाओ|sabse (upar|neeche)|सबसे (ऊपर|नीचे)/u', $ts)) return '';
+        if (preg_match('/\btop\b|sabse upar|सबसे ऊपर/u', $ts)) return 'top';
+        if (preg_match('/\bbottom\b|sabse neeche|सबसे नीचे/u', $ts)) return 'bottom';
+        return preg_match('/\bup\b|upar|ऊपर/u', $ts) ? 'up' : 'down';
+    }
+
+    // ---------- Jenny and self-drive cars: the cars list, a car's page, and its booking form (the same way as flights) ----------
+
+    /**
+     * Jenny on the car booking form (the booking window of a self-drive car). The page sends what the form holds; she fills
+     * in what the customer said (the flight form's readers for name, mobile, email and date of birth: no AI for plain
+     * English) and asks for the next missing detail: full name, mobile, email, date of birth, driving licence. The pickup /
+     * drop place, time and dates can be changed at any time. Then she reads it all back, and "yes" right after that read-back
+     * opens the payment step. She never pays and never confirms: the customer pays by UPI, types the UTR and presses
+     * Confirm and Reserve Booking. Returns null for a question (the normal assistant answers it from the page).
+     */
+    private static function carCheckout(string $heard, array $cb, string $sttLang, string $conv, string $lastAct = ''): ?array
+    {
+        $words = count(preg_split('/\s+/u', trim($heard)) ?: []);
+        // plain English ("August 9, 2004", "book"): English, even if Whisper guessed Hindi or the chat was Hindi before
+        $en = in_array(strtolower($sttLang), ['', 'english', 'hindi'], true) && self::saysEnglish($heard);
+        $hi = (bool)preg_match('/[\x{0900}-\x{097F}]/u', $heard) || (!$en && (strtolower($sttLang) === 'hindi' || ($words <= 3 && strtolower($conv) === 'hi')));
+        $ascii = !preg_match('/[^\x00-\x7F]/', $heard);
+        $t = strtolower(trim((string)preg_replace('/\s+/u', ' ', $heard)));
+        $t = trim((string)preg_replace('/\s+/', ' ', (string)preg_replace('/[!,;]+/', ' ', $t)));
+        $pick = function (string $en, string $hiText) use ($hi) { return $hi ? $hiText : $en; };
+        $done = function (string $reply, array $action = ['type' => 'none'], string $english = '') use ($hi, $heard, $ascii) {
+            return ['english' => $english !== '' ? $english : ($ascii ? $heard : ''), 'lang' => $hi ? 'hi-IN' : 'en-IN', 'reply' => $reply, 'action' => $action];
+        };
+        if (!empty($cb['booked'])) return null; // the booking is done: only questions now
+        $step = strtoupper((string)($cb['step'] ?? 'DETAILS'));
+        if (preg_match('/\b(go back|back to (the )?(cars?|details|form)|previous (page|step)|change (the )?car|another car|different car|close (the |this )?(booking|form|window))\b|^back$|वापस/u', $t)) {
+            return $step === 'PAYMENT'
+                ? $done($pick('Going back to your details.', 'आपकी जानकारी पर वापस जा रही हूँ।'), ['type' => 'back'])
+                : $done($pick('Closing the booking form.', 'बुकिंग फ़ॉर्म बंद कर रही हूँ।'), ['type' => 'back']);
+        }
+        if (($dir = self::scrollDir($t)) !== '') return $done('', ['type' => 'scroll', 'dir' => $dir]);
+
+        if ($step === 'PAYMENT') {
+            // the payment step: she explains it and reads the booking back; the customer pays and confirms
+            $btn = 'Confirm and Reserve Booking';
+            $how = !empty($cb['upi'])
+                ? $pick('pay with the UPI QR, type the 12-digit UTR number, tick the cancellation policy box, and press ' . $btn . ' yourself.',
+                    'UPI QR से पेमेंट कीजिए, 12 अंकों का UTR नंबर लिखिए, कैंसलेशन पॉलिसी वाला बॉक्स टिक कीजिए, और ' . $btn . ' बटन खुद दबाइए।')
+                : $pick('read the cancellation policy, tick its box, and press ' . $btn . ' yourself. Our team will send you the payment details.',
+                    'कैंसलेशन पॉलिसी पढ़कर उसका बॉक्स टिक कीजिए, और ' . $btn . ' बटन खुद दबाइए। पेमेंट की जानकारी हमारी टीम भेजेगी।');
+            if (preg_match('/\b(details?|summary|review|read|check|show|total|price|amount)\b|डिटेल|विवरण|कुल/u', $t)
+                && !preg_match('/\b(pay|confirm|deposit|refund\w*|cancel\w*|fuel|km|kilomet\w*|licen[cs]e|insurance)\b|पेमेंट|रिफंड/u', $t)) {
+                return $done(self::cbSummary($cb, $hi) . ' ' . $pick('To book, ', 'बुक करने के लिए ') . $how);
+            }
+            if ($ascii && preg_match(self::SAY_QUESTION, $t) && !preg_match('/^(can|could|will) you (please )?(pay|confirm|book|reserve)/', $t)) return null;
+            if (preg_match('/\b(pay|paid|book|booking|confirm|reserve|proceed|go ahead|finish)\b|पेमेंट|भुगतान|बुक|कन्फ़?र्म/u', $t) || ($words <= 3 && preg_match(self::SAY_YES, $t))) {
+                return $done($pick('For your safety, I never pay or confirm for you. Please ', 'आपकी सुरक्षा के लिए मैं कभी पेमेंट या कन्फ़र्म नहीं करती। कृपया ') . $how);
+            }
+            return null; // anything else: the assistant answers it from the page
+        }
+
+        $nx = self::cbNext($cb);
+        $readBack = $lastAct === 'car_ask'; // her last line was the read-back ("... Shall I open the payment step?")
+        // the trip: pickup / drop place, time and dates ("pickup at Mopa airport at 9 am", "drop at Calangute", "10 to 12 January")
+        $f = self::cbTrip($t, $cb);
+        $tripSaid = (bool)array_diff_key($f, ['bad' => 1]);
+        if (!$tripSaid && !isset($f['bad']) && $nx['k'] === 'confirm') {
+            // "yes" right after her read-back: the payment step opens (the customer still pays and confirms there)
+            if ($readBack && $words <= 8 && preg_match(self::SAY_YES, $t) && !preg_match(self::SAY_NO, $t)) {
+                return $done($pick('Opening the payment step.', 'पेमेंट वाला स्टेप खोल रही हूँ।'), ['type' => 'car_continue']);
+            }
+            if ($readBack && $words <= 4 && preg_match(self::SAY_NO, $t)) {
+                return $done($pick('Tell me what to change, for example, change the pickup time.', 'बताइए क्या बदलना है, जैसे पिकअप का समय बदलो।'));
+            }
+            // "read the details", "ok", "book it", "continue" (no read-back just before): she reads it all back first
+            if (($words <= 4 && preg_match(self::SAY_YES, $t) && !preg_match(self::SAY_NO, $t))
+                || (preg_match('/\b(details?|summary|review|read|check|book|booking|pay|payment|continue|proceed|next)\b|डिटेल|बुक|पेमेंट|आगे/u', $t) && !preg_match(self::SAY_QUESTION, $t))) {
+                return $done(self::cbAsk($nx, $cb, $hi), self::cleanAction(['type' => 'car_ask']));
+            }
+        }
+        if (!$tripSaid && !isset($f['bad']) && $ascii && preg_match(self::SAY_QUESTION, $t) && !preg_match('/^(is|it is|it\'s)\b.*\d/', $t)) return null; // a question
+        if (!$tripSaid && !isset($f['bad']) && $ascii && $words <= 3 && preg_match(self::SAY_YES, $t)) return $done(self::cbAsk($nx, $cb, $hi)); // "ok": ask again
+
+        // the customer's details (the flight form's readers); Hindi or unclear speech: one small AI call
+        $english = '';
+        if ($ascii) $f += self::cbParse($t, $nx, $tripSaid);
+        if ($f === []) {
+            $ai = self::cbExtract($heard, $nx);
+            if ($ai === null) return $done($pick('Sorry, I did not get that. ', 'माफ़ कीजिए, मैं समझ नहीं पाई। ') . self::cbAsk($nx, $cb, $hi));
+            $english = mb_substr(trim((string)($ai['english'] ?? '')), 0, 200);
+            if (!empty($ai['question'])) return null;
+            if ($nx['k'] === 'confirm' && !empty($ai['yes'])) {
+                return $readBack ? $done($pick('Opening the payment step.', 'पेमेंट वाला स्टेप खोल रही हूँ।'), ['type' => 'car_continue'], $english)
+                    : $done(self::cbAsk($nx, $cb, $hi), self::cleanAction(['type' => 'car_ask']), $english);
+            }
+            if ($nx['k'] === 'confirm' && !empty($ai['no'])) return $done($pick('Tell me what to change, for example, change the pickup time.', 'बताइए क्या बदलना है, जैसे पिकअप का समय बदलो।'), ['type' => 'none'], $english);
+            $f = self::cbClean($ai);
+        }
+        $bad = (string)($f['bad'] ?? '');
+        unset($f['bad']);
+        if (isset($f['dob']) && ($why = self::cbDobCheck((string)$f['dob'], (string)($cb['pickup_date'] ?? ''))) !== '') { unset($f['dob']); $bad = $why; }
+        if (!$f) {
+            return $done($bad !== '' ? self::cbBad($bad, $hi) : $pick('Sorry, I did not get that. ', 'माफ़ कीजिए, मैं समझ नहीं पाई। ') . self::cbAsk($nx, $cb, $hi), ['type' => 'none'], $english);
+        }
+        // what is still missing once these are filled in
+        $cb2 = $cb;
+        foreach (['name', 'phone', 'email', 'dob', 'license'] as $k) if (isset($f[$k])) { $cb2[$k] = $f[$k]; $cb2[$k . '_ok'] = true; }
+        foreach (['pickup_loc', 'drop_loc', 'pickup_time', 'drop_time', 'pickup_date', 'drop_date'] as $k) if (isset($f[$k])) $cb2[$k] = $f[$k];
+        $nx2 = self::cbNext($cb2);
+        $datesNew = isset($f['pickup_date']) || isset($f['drop_date']);
+        $head = '';
+        if ($datesNew) {
+            $head = $pick('Changing the rental dates to ' . self::stayRange((string)$cb2['pickup_date'], (string)$cb2['drop_date']) . '. The total will update on the screen. ',
+                'रेंटल की तारीखें बदल रही हूँ। कुल रकम स्क्रीन पर बदल जाएगी। ');
+        } elseif ($tripSaid) {
+            $head = $pick('Okay, changed. ', 'ठीक है, बदल दिया। ');
+        } elseif ($nx2['k'] !== $nx['k'] && $nx2['k'] !== 'confirm') {
+            $head = $pick('Thank you. ', 'धन्यवाद। '); // only when this answer moved the form on
+        }
+        $ask = false;
+        if ($bad !== '') $reply = $head . self::cbBad($bad, $hi);
+        elseif ($nx2['k'] === 'confirm' && ($datesNew || $tripSaid)) $reply = $head . $pick('When you are ready, say read the details.', 'तैयार हों तो बोलिए डिटेल पढ़ो।');
+        else { $reply = $head . self::cbAsk($nx2, $cb2, $hi); $ask = $nx2['k'] === 'confirm'; }
+        return $done($reply, self::cleanAction(['type' => $ask ? 'car_ask' : 'car_form'] + $f), $english);
+    }
+
+    /** The next detail the car form still needs (the page's own checks say what is filled): name, mobile, email, date of birth, licence. */
+    private static function cbNext(array $cb): array
+    {
+        if (empty($cb['name_ok'])) return ['k' => 'name'];
+        if (empty($cb['phone_ok'])) return ['k' => 'phone'];
+        if (empty($cb['email_ok'])) return ['k' => 'email'];
+        if (empty($cb['dob_ok'])) return ['k' => 'dob'];
+        if (empty($cb['license_ok']) && empty($cb['driver'])) return ['k' => 'license']; // with a driver the licence is not needed
+        return ['k' => 'confirm'];
+    }
+
+    /** Jenny's question for the next car form detail (fixed words, English or Hindi); everything there: the read-back. */
+    private static function cbAsk(array $nx, array $cb, bool $hi): string
+    {
+        switch ($nx['k']) {
+            case 'name': return $hi ? 'अपना पूरा नाम बताइए, जैसा ड्राइविंग लाइसेंस पर लिखा है।' : 'Please tell me your full name, as on your driving licence.';
+            case 'phone': return $hi ? 'आपका 10 अंकों का मोबाइल नंबर क्या है?' : 'What is your 10-digit mobile number?';
+            case 'email': return $hi ? 'और आपका ईमेल? जैसे, rahul at gmail dot com.' : 'And your email address? For example, rahul at gmail dot com.';
+            case 'dob': return $hi ? 'आपकी जन्म तारीख क्या है? जैसे, 5 मई 1995.' : 'What is your date of birth? For example, 5 May 1995.';
+            case 'license': return $hi ? 'आपका ड्राइविंग लाइसेंस नंबर क्या है? एक-एक अक्षर धीरे बोलिए।' : 'What is your driving licence number? Please say it slowly, letter by letter.';
+        }
+        return ($hi ? 'एक बार जाँच लेती हूँ। ' : 'Let me check. ') . self::cbSummary($cb, $hi) . ($hi ? ' क्या मैं पेमेंट वाला स्टेप खोलूँ?' : ' Shall I open the payment step?');
+    }
+
+    /** The car booking in words: car, dates and times, days, places, total, name, mobile, email (mobile / email spoken, shown written). */
+    private static function cbSummary(array $cb, bool $hi): string
+    {
+        $day = function (string $d) use ($hi) {
+            return preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $d, $m) ? (int)$m[3] . ' ' . ($hi ? self::FC_MONTHS_HI[(int)$m[2]] : self::FC_MONTHS_EN[(int)$m[2]]) : '';
+        };
+        $clock = function (string $x) { return preg_match('/^0?(\d{1,2}):00 (AM|PM)$/', $x, $m) ? $m[1] . ' ' . $m[2] : $x; };
+        // "Goa Airport (Dabolim - GOI)" -> "Goa Airport, Dabolim"; "Madgaon Railway Station (MAO)" -> "Madgaon Railway Station"
+        $place = function (string $x) {
+            $x = (string)preg_replace('/\s*-\s*[A-Z]{2,4}\)/', ')', $x);
+            $x = (string)preg_replace('/\s*\([A-Z]{2,4}\)/', '', $x);
+            return trim(str_replace([')', ' / '], ['', ' or '], (string)preg_replace('/\s*\(\s*/', ', ', $x)));
+        };
+        $car = trim((string)($cb['car'] ?? ''));
+        $days = max(1, (int)($cb['days'] ?? 1));
+        $from = trim($day((string)($cb['pickup_date'] ?? '')) . ' ' . $clock((string)($cb['pickup_time'] ?? '')));
+        $to = trim($day((string)($cb['drop_date'] ?? '')) . ' ' . $clock((string)($cb['drop_time'] ?? '')));
+        $pl = $place((string)($cb['pickup_loc'] ?? ''));
+        $dl = $place((string)($cb['drop_loc'] ?? ''));
+        $total = (int)($cb['total'] ?? 0);
+        $phoneRaw = self::fcPhone((string)($cb['phone'] ?? ''));
+        $mailRaw = self::fcEmail((string)($cb['email'] ?? ''));
+        $phone = implode(' ', str_split($phoneRaw));
+        $mail = str_replace(['@', '.'], [' at ', ' dot '], $mailRaw);
+        if ($phoneRaw !== '') self::$fcShowMap[$phone] = $phoneRaw;
+        if ($mailRaw !== '') self::$fcShowMap[$mail] = $mailRaw;
+        $name = trim((string)($cb['name'] ?? ''));
+        if ($hi) {
+            return trim(($car !== '' ? $car . ', ' : '') . $from . ' से ' . $to . ' तक, ' . $days . ' दिन।'
+                . ($pl !== '' ? ' पिकअप ' . $pl . ($dl !== '' && $dl !== $pl ? ', ड्रॉप ' . $dl : ', ड्रॉप वहीं') . '।' : '')
+                . ($total > 0 ? ' कुल ' . number_format($total) . ' रुपये।' : '') . ($name !== '' ? ' नाम ' . $name . '।' : '')
+                . ($phone !== '' ? ' मोबाइल ' . $phone . '।' : '') . ($mail !== '' ? ' ईमेल ' . $mail . '।' : ''));
+        }
+        return trim(($car !== '' ? $car . ', ' : '') . 'from ' . $from . ' to ' . $to . ', ' . $days . ($days === 1 ? ' day.' : ' days.')
+            . ($pl !== '' ? ' Pickup at ' . $pl . ($dl !== '' && $dl !== $pl ? ', drop at ' . $dl : ', drop at the same place') . '.' : '')
+            . ($total > 0 ? ' Total ' . number_format($total) . ' rupees.' : '') . ($name !== '' ? ' Name ' . $name . '.' : '')
+            . ($phone !== '' ? ' Mobile ' . $phone . '.' : '') . ($mail !== '' ? ' Email ' . $mail . '.' : ''));
+    }
+
+    /**
+     * The trip in what was said on the car form: pickup / drop place and time, rental dates. A place, time or date belongs
+     * to the last "pickup" / "drop" word before it ("pickup at Mopa at 9 am, drop at Calangute"). 'bad' => why one could not be used.
+     */
+    private static function cbTrip(string $t, array $cb): array
+    {
+        $f = [];
+        $marks = [];
+        if (preg_match_all('/\b(pick ?up|pickup|collect|start|deliver\w*|from)\b|पिकअप|पिक अप/u', $t, $m, PREG_OFFSET_CAPTURE)) foreach ($m[0] as $x) $marks[] = [(int)$x[1], 'pickup'];
+        if (preg_match_all('/\b(drop|drop ?off|return|returning|leave)\b|ड्रॉप|वापसी/u', $t, $m, PREG_OFFSET_CAPTURE)) foreach ($m[0] as $x) $marks[] = [(int)$x[1], 'drop'];
+        usort($marks, function ($a, $b) { return $a[0] <=> $b[0]; });
+        $both = (bool)preg_match('/\b(pick ?up and drop|pickup and drop|pick ?up \& drop|both)\b|पिकअप और ड्रॉप/u', $t);
+        $whose = function (int $pos) use ($marks, $both): string {
+            if ($both) return 'both';
+            $w = '';
+            foreach ($marks as [$p, $k]) { if ($p <= $pos) $w = $k; else break; }
+            if ($w === '') foreach ($marks as [$p, $k]) if ($p > $pos) { $w = $k; break; } // "Mopa for pickup"
+            return $w;
+        };
+        // places: the form's own options ("Mopa airport" is one place)
+        $places = [];
+        foreach (self::CAR_PLACES as $w => $opt) {
+            $re = preg_match('/^[a-z ]+$/', $w) ? '/\b' . $w . '\b/u' : '/' . preg_quote($w, '/') . '/u';
+            if (!preg_match($re, $t, $m, PREG_OFFSET_CAPTURE)) continue;
+            $pos = (int)$m[0][1];
+            foreach ($places as $x) if ($x[1] === $opt || abs($x[0] - $pos) < 14) continue 2;
+            $places[] = [$pos, $opt];
+        }
+        foreach ($places as [$pos, $opt]) {
+            $k = $whose($pos);
+            if ($k === 'both') { $f['pickup_loc'] = $opt; $f['drop_loc'] = $opt; }
+            elseif ($k !== '' && !isset($f[$k . '_loc'])) $f[$k . '_loc'] = $opt;
+        }
+        if (preg_match('/\bsame (place|spot|location|point)\b|वहीं|उसी जगह/u', $t) && preg_match('/\b(drop|return)\b|ड्रॉप|वापसी/u', $t) && !isset($f['drop_loc'])) {
+            $same = (string)($f['pickup_loc'] ?? ($cb['pickup_loc'] ?? ''));
+            if (in_array($same, self::CAR_PLACES, true)) $f['drop_loc'] = $same;
+        }
+        // times: "9 am", "6 in the evening", "at 10", "सुबह 9 बजे" (the form has 8 AM to 9 PM, on the hour)
+        $times = [];
+        if (preg_match_all('/(?:(सुबह|शाम|दोपहर|रात)\s*)?\b(\d{1,2})(?:[:.](\d{2}))?\s*(a\.?\s?m\b\.?|p\.?\s?m\b\.?|o\'?clock|in the morning|in the afternoon|in the evening|at night|baje|बजे)/u', $t, $mm, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+            foreach ($mm as $m) $times[] = [(int)$m[2][1], (int)$m[2][0], (($m[1][0] ?? '') . ' ' . ($m[4][0] ?? ''))];
+        }
+        if (preg_match_all('/\b(?:at|time(?: is| to)?)\s+(\d{1,2})(?:[:.]\d{2})?\b(?!\s*(?:st|nd|rd|th|days?|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|a\.?\s?m|p\.?\s?m|o\'?clock|in the|at night|baje))/u', $t, $mm, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+            foreach ($mm as $m) $times[] = [(int)$m[1][1], (int)$m[1][0], ''];
+        }
+        usort($times, function ($a, $b) { return $a[0] <=> $b[0]; });
+        $clock = function (int $h, string $cue): string {
+            if (preg_match('/a\.?\s?m|morning|सुबह/u', $cue)) { if ($h === 12) $h = 0; }
+            elseif (preg_match('/p\.?\s?m|afternoon|evening|night|शाम|दोपहर|रात/u', $cue)) { if ($h < 12) $h += 12; }
+            elseif ($h >= 1 && $h <= 7) $h += 12; // "at 6", "6 o'clock": the desk is open 8 am to 9 pm, so the evening
+            if ($h < 8 || $h > 21) return '';
+            return sprintf('%02d:00 %s', ($h % 12) ?: 12, $h >= 12 ? 'PM' : 'AM');
+        };
+        $hasDrop = (bool)array_filter($marks, function ($x) { return $x[1] === 'drop'; });
+        foreach ($times as $i => [$pos, $h, $cue]) {
+            $v = $clock($h, $cue);
+            if ($v === '') { $f['bad'] = 'time'; continue; }
+            $k = $whose($pos);
+            if (count($times) === 2 && !$hasDrop) $k = $i === 0 ? 'pickup' : 'drop'; // "10 am to 6 pm", "from 10 am to 6 pm"
+            if ($k === 'both') $k = 'pickup';
+            if ($k !== '' && !isset($f[$k . '_time'])) $f[$k . '_time'] = $v;
+        }
+        // rental dates (a date with a year, or with "born", is a date of birth, not the trip)
+        if (!preg_match('/\b(born|birth|dob|birthday)\b|जन्म/u', $t)) {
+            $tt = self::fcMonthFix($t);
+            $mon = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+            $noYear = '(?!,?\s*\d{4})';
+            $mo = function (string $x) { return self::FC_MONTHS[substr($x, 0, 3)] ?? 0; };
+            $today = (new DateTime('now', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
+            $pk = ''; $dr = '';
+            if (preg_match('/\b(\d{1,2})(?:st|nd|rd|th)?(?:\s+(?:of\s+)?' . $mon . ')?(?:\s+(?:to|till|until)\s+|\s*-\s*)(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?' . $mon . '\b' . $noYear . '/u', $tt, $m)) {
+                $m2 = $mo($m[4]); $m1 = ($m[2] ?? '') !== '' ? $mo($m[2]) : $m2;
+                $pk = self::cbNextDay((int)$m[1], $m1, $today);
+                $dr = self::cbNextDay((int)$m[3], $m2, $pk !== '' ? $pk : $today);
+            } elseif (preg_match('/\b' . $mon . '\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s+(?:to|till|until)\s+|\s*-\s*)(?:' . $mon . '\s+)?(\d{1,2})(?:st|nd|rd|th)?\b' . $noYear . '/u', $tt, $m)) {
+                $m1 = $mo($m[1]); $m2 = ($m[3] ?? '') !== '' ? $mo($m[3]) : $m1;
+                $pk = self::cbNextDay((int)$m[2], $m1, $today);
+                $dr = self::cbNextDay((int)$m[4], $m2, $pk !== '' ? $pk : $today);
+            } elseif (preg_match_all('/\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?' . $mon . '\b' . $noYear . '|\b' . $mon . '\s+(\d{1,2})(?:st|nd|rd|th)?\b' . $noYear . '/u', $tt, $mm, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+                // one date: the drop date after "drop" / "return", else the pickup date
+                foreach ($mm as $m) {
+                    $one = ($m[1][0] ?? '') !== '' ? self::cbNextDay((int)$m[1][0], $mo((string)$m[2][0]), $today) : self::cbNextDay((int)($m[4][0] ?? 0), $mo((string)($m[3][0] ?? '')), $today);
+                    if ($whose((int)$m[0][1]) === 'drop') { if ($dr === '') $dr = $one; }
+                    elseif ($pk === '') $pk = $one;
+                }
+            }
+            if ($pk !== '' || $dr !== '') {
+                [$a, $b, $why] = self::carDates($pk, $dr, (string)($cb['pickup_date'] ?? ''), max(1, (int)($cb['days'] ?? 1)), $today);
+                if ($why !== '') $f['bad'] = 'dates:' . $why;
+                else { $f['pickup_date'] = $a; $f['drop_date'] = $b; }
+            }
+        }
+        return $f;
+    }
+
+    /** The first date with this day and month on or after $from (YYYY-MM-DD), or ''. */
+    private static function cbNextDay(int $d, int $m, string $from): string
+    {
+        $y = (int)substr($from, 0, 4);
+        for ($i = 0; $i <= 1; $i++) {
+            if ($m < 1 || !checkdate($m, $d, $y + $i)) continue;
+            $iso = sprintf('%04d-%02d-%02d', $y + $i, $m, $d);
+            if ($iso >= $from) return $iso;
+        }
+        return '';
+    }
+
+    /**
+     * Rental dates checked: pickup from today to a year ahead, drop after pickup (only pickup said: the same number of days),
+     * at most 30 days. [pickup, drop, ''] or ['', '', the English line saying what is wrong].
+     */
+    private static function carDates(string $pk, string $dr, string $curPick, int $days, string $todayIso): array
+    {
+        // "8 January" said in December: the AI may pick the past year; take the next such date
+        $next = function (string $d) use ($todayIso) {
+            if ($d !== '' && $d < $todayIso) { $n = date('Y-m-d', strtotime($d . ' +1 year')); return $n >= $todayIso ? $n : ''; }
+            return $d;
+        };
+        $pk = $next($pk);
+        $dr = $next($dr);
+        if ($pk === '') $pk = $curPick >= $todayIso ? $curPick : '';
+        if ($pk === '') return ['', '', 'Which date do you want to pick up the car? For example, 20 January.'];
+        if ($pk > date('Y-m-d', strtotime($todayIso . ' +365 days'))) return ['', '', 'Please choose dates within the next year.'];
+        if ($dr === '') $dr = date('Y-m-d', strtotime($pk . ' +' . max(1, $days) . ' days'));
+        if ($dr <= $pk) return ['', '', 'The drop date must be after the pickup date.'];
+        if ((strtotime($dr) - strtotime($pk)) / 86400 > 30) return ['', '', 'Please choose a rental of 30 days or fewer.'];
+        return [$pk, $dr, ''];
+    }
+
+    /** Plain English on the car form: the driving licence, or the flight form's readers (email, date of birth, mobile, name). */
+    private static function cbParse(string $t, array $nx, bool $tripSaid): array
+    {
+        $k = (string)$nx['k'];
+        if ($k === 'license' || preg_match('/\b(licen[cs]e|dl number|dl no)\b/', $t)) {
+            $lic = self::cbLicense($t);
+            if ($lic !== '') return ['license' => $lic];
+            if ($k === 'license' && preg_match('/\d/', $t)) return ['bad' => 'license'];
+            if ($k === 'license' && !preg_match('/\b(name|email|mail|mobile|phone|born|birth)\b|@/', $t)) return [];
+        }
+        $fk = in_array($k, ['name', 'phone', 'email', 'dob', 'confirm'], true) ? $k : 'none';
+        $g = self::fcParse($t, ['k' => $fk, 'n' => 1], ['pax' => [['type' => 'ADT']]]);
+        $f = [];
+        if (isset($g['email'])) $f['email'] = $g['email'];
+        if (isset($g['birthday'])) $f['dob'] = $g['birthday'];
+        if (isset($g['phone'])) $f['phone'] = $g['phone'];
+        // the name: at its step or with "name" ("change my name to ..."), never the places / times of the trip
+        $named = preg_match('/\bname\b/', $t);
+        if ((isset($g['first_name']) || isset($g['last_name'])) && ($named || ($k === 'name' && !$tripSaid))) {
+            $f['name'] = trim(($g['first_name'] ?? '') . ' ' . ($g['last_name'] ?? ''));
+        }
+        if (!empty($g['bad']) && !$f) $f['bad'] = $g['bad'];
+        return $f;
+    }
+
+    /** "G A zero seven 2019 0012345", "my licence number is GA07-2019-0012345" -> GA0720190012345, or ''. */
+    private static function cbLicense(string $t): string
+    {
+        $s = self::fcDigitWords(strtolower($t));
+        $s = (string)preg_replace('/\b(driving licen[cs]e number|driving licen[cs]e|licen[cs]e number|licen[cs]e no|licen[cs]e|dl number|dl no|driving|number|'
+            . 'my|it is|it\'s|its|is|the|okay|ok|please|yes|sure|and|so|dash|hyphen|slash)\b/', ' ', $s);
+        $s = strtoupper((string)preg_replace('/[^a-z0-9]/', '', $s));
+        return self::licenseOk($s) ? $s : '';
+    }
+
+    /** The page's own licence check: 8 to 20 letters and digits, at least 4 digits in a row, not one character repeated. */
+    private static function licenseOk(string $s): bool
+    {
+        return strlen($s) >= 8 && strlen($s) <= 20 && (bool)preg_match('/^[A-Z0-9]+$/', $s) && (bool)preg_match('/\d{4,}/', $s) && !preg_match('/^(.)\1+$/', $s);
+    }
+
+    /** Hindi / unclear speech on the car form: one small AI call reads the details. Null when the AI is busy. */
+    private static function cbExtract(string $heard, array $nx): ?array
+    {
+        $sys = 'You read what a customer said on a self-drive car booking form (Hindi, Hinglish or English) and pull out their details. '
+            . 'Reply only JSON: {"name":"","phone":"","email":"","dob":"","license":"","yes":false,"no":false,"question":false,"english":""}. '
+            . 'name: the full name in English letters (transliterate, e.g. "राज कुमार शर्मा" -> "Raj Kumar Sharma"). phone: the 10 digits. '
+            . 'email in lowercase (spoken "at" = @, "dot" = .). dob: date of birth as YYYY-MM-DD. license: the driving licence number, capital letters and digits only. '
+            . 'yes / no: the customer agrees / disagrees. question: true if they asked a question instead of giving details. '
+            . 'english: what they said, in English. Use "" for anything not said. Never invent details.';
+        $out = self::chat($sys, 'THE ASSISTANT ASKED FOR: ' . $nx['k'] . "\nCUSTOMER SAID: " . $heard, 220);
+        return is_array($out) ? $out : null;
+    }
+
+    /** The AI's car form details, checked like the form checks them. */
+    private static function cbClean(array $a): array
+    {
+        $f = [];
+        $nm = trim((string)preg_replace('/\s+/', ' ', (string)($a['name'] ?? '')));
+        if (preg_match('/^[A-Za-z][A-Za-z \'.-]{0,59}$/', $nm)) $f['name'] = ucwords(strtolower($nm));
+        if (($p = self::fcPhone((string)($a['phone'] ?? ''))) !== '') $f['phone'] = $p;
+        if (($e = self::fcEmail((string)($a['email'] ?? ''))) !== '') $f['email'] = $e;
+        $d = trim((string)($a['dob'] ?? ''));
+        if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $d, $m) && checkdate((int)$m[2], (int)$m[3], (int)$m[1])) $f['dob'] = $d;
+        $lic = strtoupper((string)preg_replace('/[^A-Za-z0-9]/', '', (string)($a['license'] ?? '')));
+        if (self::licenseOk($lic)) $f['license'] = $lic;
+        return $f;
+    }
+
+    /** The driver's age on the pickup date: '' when fine, 'age' under 21 (the car page's rule), 'date' for an impossible date. */
+    private static function cbDobCheck(string $dob, string $pickup): string
+    {
+        $today = (new DateTime('now', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
+        if ($dob > $today || $dob < '1900-01-01') return 'date';
+        $ref = new DateTime(preg_match('/^\d{4}-\d{2}-\d{2}$/', $pickup) && $pickup > $today ? $pickup : $today);
+        $ref->modify('-21 years');
+        return $dob <= $ref->format('Y-m-d') ? '' : 'age';
+    }
+
+    /** What to say when a car form detail could not be used. */
+    private static function cbBad(string $why, bool $hi): string
+    {
+        if (strpos($why, 'dates:') === 0) return self::tr(substr($why, 6), $hi ? 'Hindi' : '');
+        $en = ['license' => 'I did not get the licence number. Please say it slowly, letter by letter.',
+            'age' => 'For self-drive cars the driver must be at least 21 years old on the pickup date. Please tell me the date of birth again.',
+            'time' => 'Pickup and drop times are between 8 in the morning and 9 at night. Please tell me another time.'];
+        $hiT = ['license' => 'लाइसेंस नंबर समझ नहीं आया। कृपया एक-एक अक्षर धीरे बोलिए।',
+            'age' => 'सेल्फ़-ड्राइव कार के लिए ड्राइवर की उम्र पिकअप की तारीख पर कम से कम 21 साल होनी चाहिए। कृपया जन्म तारीख फिर से बताइए।',
+            'time' => 'पिकअप और ड्रॉप का समय सुबह 8 से रात 9 बजे के बीच है। कृपया कोई दूसरा समय बताइए।'];
+        if (isset($en[$why])) return $hi ? $hiT[$why] : $en[$why];
+        return self::fcBad($why, $hi); // email, phone, date: the flight form's words
+    }
+
+    /** The car booking form just opened: which car, and her first question (no personal details: this line may be translated and saved). */
+    private static function carFormHello(array $cb, bool $hi): string
+    {
+        $car = trim((string)($cb['car'] ?? ''));
+        $nx = self::cbNext($cb);
+        $head = $hi ? ($car !== '' ? $car . ' का ' : '') . 'बुकिंग फ़ॉर्म खुल गया है। ' : 'Here is the booking form' . ($car !== '' ? ' for the ' . $car : '') . '. ';
+        if ($nx['k'] === 'confirm') {
+            return $head . ($hi ? 'आपकी जानकारी पहले से भरी है। जाँचने के लिए बोलिए डिटेल पढ़ो, या बताइए क्या बदलना है।'
+                : 'Your details are already filled in. Say read the details to check them, or tell me what to change.');
+        }
+        return $head . self::cbAsk($nx, $cb, $hi);
+    }
+
+    /**
+     * Jenny: a car action (from the AI or the quick words) checked against the page: dates, the list's numbers, booking.
+     * She only says what the page will really do. Returns [action, reply].
+     */
+    private static function carCheck(array $a, string $reply, array $ctx, string $page, string $todayIso, callable $say): array
+    {
+        $cars = is_array($ctx['cars'] ?? null) ? $ctx['cars'] : [];
+        $car = is_array($ctx['car'] ?? null) ? $ctx['car'] : [];
+        $cb = is_array($ctx['car_booking'] ?? null) ? $ctx['car_booking'] : [];
+        $days = max(1, (int)($cb['days'] ?? $car['days'] ?? $cars['days'] ?? 2));
+        $curPick = (string)($cb['pickup_date'] ?? $car['pickup'] ?? $cars['pickup'] ?? '');
+        $dateLine = '';
+        if ($a['pickup'] !== '' || $a['drop'] !== '') {
+            [$pk, $dr, $bad] = self::carDates($a['pickup'], $a['drop'], $curPick, $days, $todayIso);
+            if ($bad !== '') return [['type' => 'none'], $say($bad)];
+            $a['pickup'] = $pk;
+            $a['drop'] = $dr;
+            $dateLine = 'Changing the rental dates to ' . self::stayRange($pk, $dr) . '.' . (in_array($page, ['car', 'car_booking'], true) ? ' The total will update in a moment.' : '');
+        }
+        if ($page === 'car_booking') {
+            // the booking form: only its dates change here; the details are asked step by step
+            if ($a['pickup'] === '') return [['type' => 'none'], trim($reply) !== '' ? $reply : $say('You are on the car booking form. Tell me your details, or say go back to choose another car.')];
+            return [self::cleanAction(['type' => 'car_form', 'pickup_date' => $a['pickup'], 'drop_date' => $a['drop']]), $say($dateLine)];
+        }
+        $list = $a['fuel'] !== '' || $a['gear'] !== '' || $a['body'] !== '' || $a['seats'] > 0 || $a['max_price'] > 0 || $a['sort'] !== '' || $a['clear'];
+        $count = (int)($cars['count'] ?? 0);
+        if ($page === 'cars' && $a['open'] > 0 && $count > 0 && $a['open'] > $count) {
+            return [['type' => 'none'], $say('There are only ' . $count . ' cars in this list. Please say a number from 1 to ' . $count . '.')];
+        }
+        // a number means a car of the list shown: on a car's page the list is not on screen
+        if ($page === 'car' && $a['open'] > 0) return [['type' => 'none'], $say('Say go back to the cars list first, then tell me its number.')];
+        if ($page !== 'cars') $a['open'] = 0;
+        if ($a['book']) {
+            if ($page === 'car' && !$list && $a['name'] === '') return [$a, $say('Sure. Opening the booking form.')];
+            if ($page === 'cars' && ($a['open'] > 0 || $a['name'] !== '')) return [$a, $say('Opening it now.')];
+            if ($page === 'cars') return [['type' => 'none'], $say('Which car shall I book? Say its number, like book the first car.')];
+            $a['book'] = false; // from another page: the cars list opens first
+        }
+        if ($a['open'] > 0 || $a['name'] !== '') return [$a, $say('Opening it now.')];
+        if ($list) return [$a, $dateLine !== '' ? $say($dateLine) : '']; // the new list is read out next
+        if ($dateLine !== '') return [$a, $say($dateLine)];
+        if ($page === 'cars') return [['type' => 'none'], trim($reply) !== '' ? $reply : $say('Say automatic, diesel, SUV, 7 seater or under 2000, or say open the first car.')];
+        if ($page === 'car') return [['type' => 'none'], trim($reply) !== '' ? $reply : $say('You can ask me about this car, change the dates, or say book it.')];
+        return [$a, '']; // from another page: the cars list opens and is read out
+    }
+
+    /**
+     * Jenny and self-drive cars: simple commands understood by word matching (no AI call). On the cars list: fuel, gear,
+     * body type, seats, budget, sort, all cars, open or book car n (or by a word of its name); on a car's page: book it,
+     * back; scroll on both. From any other page, "show me cars" or "an automatic SUV" opens the cars list.
+     * Questions, dates and anything unclear go to the AI.
+     */
+    private static function quickCar(string $heard, array $ctx, string $sttLang): ?array
+    {
+        $page = (string)($ctx['page'] ?? 'list');
+        if (in_array($page, ['car_booking', 'flight_checkout', 'booking'], true) || strpos($heard, '?') !== false) return null;
+        $t = ' ' . trim((string)preg_replace('/\s+/u', ' ', mb_strtolower((string)preg_replace('/[^\p{L}\p{M}\p{N}₹ ]+/u', ' ', $heard)))) . ' ';
+        $nw = count(preg_split('/\s+/u', trim($t)) ?: []);
+        if ($nw > 14) return null;
+        $onCars = $page === 'cars';
+        $onCar = $page === 'car';
+        $carWord = (bool)preg_match('/\b(cars?|self ?drive|rental car|rent a car|hire a car|gaadi|gadi|suvs?|sedans?|hatchbacks?|thar|jeep|convertible|muv|seven seater|7 seater)\b|कार|गाड़ी|गाडी|सेल्फ ड्राइव/u', $t);
+        if (!$onCars && !$onCar && !$carWord) return null;
+        $hi = preg_match('/[\x{0900}-\x{097F}]/u', $heard) || strtolower($sttLang) === 'hindi';
+        $mk = function (array $act, string $en, string $reply = '') use ($heard, $hi) {
+            return ['english' => preg_match('/[^\x00-\x7F]/u', $heard) ? $en : $heard, 'lang' => $hi ? 'hi-IN' : 'en-IN', 'reply' => $reply,
+                'action' => $act, 'focus' => [], 'line' => '', 'quick' => true];
+        };
+        $car = function (array $a) { return self::cleanAction(['type' => 'car'] + $a); };
+        if (($onCars || $onCar) && ($dir = self::scrollDir($t)) !== '') return $mk(['type' => 'scroll', 'dir' => $dir], 'Scroll ' . $dir);
+        // hotels, flights, other services, a question, dates or days: not here
+        if (preg_match('/\b(hotels?|stays?|rooms?|resorts?|villas?|flights?|fly|bikes?|scooters?|scooty|activa|taxi|cabs?|driver|chauffeur|packages?|tours?|visa)\b|होटल|फ्लाइट|फ़्लाइट|बाइक|स्कूटी|स्कूटर|टैक्सी/u', $t)) return null;
+        if (preg_match('/\b(what|which|how|why|when|where|does|do|is|are|can|could|will|kya|kaun|kaunsi|kitna|kitne|kab|kyun|kahan|deposit|km|kms|kilomet\w*|insurance|licen[cs]e|documents?|age|'
+            . 'january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|tomorrow|today|tonight|kal|parso|days?|weeks?|din)\b'
+            . '|क्या|कौन|कितन|कब|क्यों|कहाँ|जनवरी|फरवरी|मार्च|अप्रैल|जून|जुलाई|अगस्त|सितंबर|अक्टूबर|नवंबर|दिसंबर|दिन/u', $t)) return null;
+        $book = (bool)preg_match('/\b(book|reserve)\b|बुक/u', $t);
+        if ($onCar) {
+            if (preg_match('/^ (please )?(go )?back( please)? $|back to (the )?(list|cars)|other cars|another car|\bwapas\b|वापस|^ close( this| it)? $/u', $t)) return $mk(['type' => 'back'], 'Back to the cars');
+            if (($book || preg_match('/\b(rent|take|continue|proceed)\b|ले लो|लेना/u', $t)) && !preg_match('/\b(another|other|different|first|second|third)\b/', $t)) {
+                return $mk($car(['book' => true]), 'Book this car', 'Sure. Opening the booking form.');
+            }
+        }
+        $n = 0;
+        // "the cheapest first", "best rated first" is an order, not car number 1
+        $tn = (string)preg_replace('/\b(cheap\w*|expensive|rated|best|lowest|highest|luxury|premium|price\w*|sasta|sasti|mehenga|mehngi)( \w+)? first\b/u', '$1', $t);
+        foreach (self::ORDINALS as $w => $k) if (mb_strpos($tn, ' ' . $w . ' ') !== false) { $n = $k; break; }
+        if (!$n && preg_match('/(?:number|no|नंबर|car|कार) (\d{1,2})\b/u', $t, $m)) $n = (int)$m[1];
+        if (!$n && preg_match('/^ (\d{1,2}) $/', $t, $m)) $n = (int)$m[1]; // just "2"
+        if ($onCar && $n) return $mk($car(['open' => $n, 'book' => $book]), 'Open car ' . $n); // the page check says: back to the list first
+        if ($onCars && $n) {
+            if ($book) return $mk($car(['open' => $n, 'book' => true]), 'Book car ' . $n, 'Opening it now.');
+            if (preg_match('/\b(open|show|see|view|details|dikhao|kholo|khol do|wali|wala|want|choose|select|pick|take|that one|this one)\b|खोल|दिखा|वाली|वाला|चाहिए/u', $t)
+                || preg_match('/^ (the )?(\S+ )?(one|car|number \d+|\d+) $|^ \S+ (car|कार|वाली|वाला) $|^ \S+ $/u', $t)) {
+                return $mk($car(['open' => $n]), 'Open car ' . $n, 'Opening it now.');
+            }
+        }
+        // open / book by a word of its name that only one car in the list has ("open the Thar", "book the Creta")
+        if ($onCars && preg_match('/\b(open|show|see|view|book|kholo|dikhao)\b|खोल|दिखा|बुक/u', $t)) {
+            $generic = ['car', 'cars', 'maruti', 'suzuki', 'hyundai', 'mahindra', 'toyota', 'tata', 'honda', 'kia', 'renault', 'nissan', 'skoda', 'volkswagen', 'ford',
+                'new', 'the', 'and', 'with', 'auto', 'manual', 'automatic', 'petrol', 'diesel', 'electric', 'plus', 'pro', 'max'];
+            $hits = [];
+            foreach ((array)($ctx['cars']['top'] ?? []) as $c) {
+                $nm = is_array($c) ? mb_strtolower(trim((string)($c['name'] ?? ''))) : '';
+                foreach (preg_split('/[^\p{L}\p{N}]+/u', $nm) ?: [] as $w) {
+                    if (mb_strlen($w) >= 3 && !in_array($w, $generic, true) && mb_strpos($t, ' ' . $w . ' ') !== false) { $hits[(int)($c['n'] ?? 0)] = $nm; break; }
+                }
+            }
+            if (count($hits) === 1 && (int)array_key_first($hits) > 0) return $mk($car(['open' => (int)array_key_first($hits), 'book' => $book]), 'Open ' . reset($hits), 'Opening it now.');
+        }
+        // filters of the cars list
+        $a = [];
+        if (preg_match('/\bpetrol\b|पेट्रोल/u', $t)) $a['fuel'] = 'petrol';
+        elseif (preg_match('/\bdiesel\b|डीज़ल|डीजल/u', $t)) $a['fuel'] = 'diesel';
+        elseif (preg_match('/\b(electric|ev)\b|इलेक्ट्रिक/u', $t)) $a['fuel'] = 'electric';
+        if (preg_match('/\b(automatic|auto|amt|cvt)\b|ऑटोमैटिक|ऑटोमेटिक/u', $t)) $a['gear'] = 'automatic';
+        elseif (preg_match('/\b(manual|gear)\b|मैनुअल/u', $t)) $a['gear'] = 'manual';
+        if (preg_match('/\bsuvs?\b|एसयूवी/u', $t)) $a['body'] = 'suv';
+        elseif (preg_match('/\bsedans?\b|सेडान/u', $t)) $a['body'] = 'sedan';
+        elseif (preg_match('/\bhatchbacks?\b|हैचबैक/u', $t)) $a['body'] = 'hatchback';
+        elseif (preg_match('/\b(thar|jeep|open top|open jeep)\b|थार|जीप/u', $t)) $a['body'] = 'open';
+        elseif (preg_match('/\bconvertible\b/u', $t)) $a['body'] = 'convertible';
+        elseif (preg_match('/\b(muv|innova|ertiga|family car)\b/u', $t)) $a['body'] = 'muv';
+        $num = ['four' => 4, 'five' => 5, 'six' => 6, 'seven' => 7, 'eight' => 8, 'paanch' => 5, 'saat' => 7];
+        if (preg_match('/\b(\d|four|five|six|seven|eight|paanch|saat)\s*(seater|seaters|seats?|people|persons?|log)\b|(\d)\s*(सीटर|सीट|लोग)/u', $t, $m)) {
+            $v = ($m[1] ?? '') !== '' ? (ctype_digit($m[1]) ? (int)$m[1] : ($num[$m[1]] ?? 0)) : (int)($m[3] ?? 0);
+            if ($v >= 2 && $v <= 9) $a['seats'] = $v;
+        }
+        $k = '(k|thousand|hazar|hazaar|हज़ार|हजार)?';
+        $v = 0;
+        if (preg_match('/(under|below|less than|within|max|up ?to|budget)\s*(?:rs|inr|₹|rupees)?\s*(\d+(?:\.\d+)?)\s*' . $k . '/u', $t, $m)) $v = (float)$m[2] * (!empty($m[3]) ? 1000 : 1);
+        elseif (preg_match('/(?:rs|₹)?\s*(\d+(?:\.\d+)?)\s*' . $k . '\s*(?:rupees|rupaye|रुपये|रुपए)?\s*(se kam|से कम|tak|तक|ke andar|के अंदर|ke niche|के नीचे)/u', $t, $m)) $v = (float)$m[1] * (!empty($m[2]) ? 1000 : 1);
+        if ($v >= 300) $a['max_price'] = (int)$v;
+        if (preg_match('/cheap|lowest|low price|budget car|sasta|sasti|सस्त/u', $t)) $a['sort'] = 'price';
+        elseif (preg_match('/expensive|luxury|premium|mehenga|mehngi|महंग/u', $t)) $a['sort'] = 'price_desc';
+        elseif (preg_match('/\bbest\b|top rated|highest rated|सबसे अच्छ/u', $t)) $a['sort'] = 'rating';
+        if (preg_match('/\ball (the )?cars\b|\bshow all\b|clear (all )?(the )?filters?|remove (all )?(the )?filters?|\breset\b|sab(hi)? (cars?|gaadi)|सारी कार|सभी कार|फ़िल्टर हटा|फिल्टर हटा|filter hata/u', $t)) $a['clear'] = true;
+        if ($a) {
+            $en = 'Show ' . (!empty($a['clear']) ? 'all ' : '') . trim(implode(' ', array_filter([$a['gear'] ?? '', $a['fuel'] ?? '', strtoupper($a['body'] ?? '') === 'SUV' ? 'SUV' : ($a['body'] ?? ''),
+                isset($a['seats']) ? $a['seats'] . ' seater' : ''])) . ' cars') . (isset($a['max_price']) ? ' under ' . $a['max_price'] . ' rupees' : '')
+                . (isset($a['sort']) ? ', ' . ['price' => 'cheapest', 'price_desc' => 'most expensive', 'rating' => 'best rated'][$a['sort']] . ' first' : '');
+            return $mk($car($a), $en);
+        }
+        // "show me cars", "I want a self drive car", "cars": the cars list
+        if (!$onCars && $carWord && (preg_match('/\b(show|see|want|need|get|find|rent|hire|book|looking|list|open|dikhao|chahiye)\b|दिखा|चाहिए|खोल/u', $t) || $nw <= 3)) {
+            return $mk($car([]), 'Show me self-drive cars');
+        }
+        return null;
+    }
+
+    /** Spoken tours of the self-drive car pages from fixed sentences (English / Hindi): the cars list, or the car just opened. */
+    private static function carTour(string $kind, array $f, bool $hi): array
+    {
+        $rs = function ($v) use ($hi) { return number_format((int)$v) . ($hi ? ' रुपये' : ' rupees'); };
+        // "Petrol", "AUTOMATIC", "Compact SUV" said simply (Hindi: the usual Hindi words)
+        $word = function (string $x) use ($hi): string {
+            $x = strtolower(trim($x));
+            if ($hi) return strtr($x, ['petrol' => 'पेट्रोल', 'diesel' => 'डीज़ल', 'electric' => 'इलेक्ट्रिक', 'manual' => 'मैनुअल', 'automatic' => 'ऑटोमैटिक',
+                'suv' => 'SUV', 'muv' => 'MUV', 'sedan' => 'सेडान', 'hatchback' => 'हैचबैक']);
+            return (string)preg_replace_callback('/\b(suv|muv|ev|amt|cvt)\b/', function ($m) { return strtoupper($m[1]); }, $x);
+        };
+        $lines = [];
+        if ($kind === 'cars') {
+            $found = (int)($f['found'] ?? 0);
+            $ap = is_array($f['applied'] ?? null) ? $f['applied'] : [];
+            $bodyW = ['suv' => 'SUV', 'sedan' => $hi ? 'सेडान' : 'sedan', 'hatchback' => $hi ? 'हैचबैक' : 'hatchback', 'muv' => $hi ? '7 सीटर फ़ैमिली कार' : '7 seater family car',
+                'open' => $hi ? 'ओपन टॉप' : 'open top', 'convertible' => $hi ? 'कन्वर्टिबल' : 'convertible'];
+            $sortW = ['price' => $hi ? 'सबसे सस्ती पहले' : 'cheapest first', 'price_desc' => $hi ? 'सबसे महंगी पहले' : 'most expensive first', 'rating' => $hi ? 'सबसे अच्छी रेटिंग पहले' : 'best rated first'];
+            $seats = (int)($ap['seats'] ?? 0);
+            $max = (int)($ap['max'] ?? 0);
+            $applied = implode(', ', array_filter([
+                $word((string)($ap['gear'] ?? '')), $word((string)($ap['fuel'] ?? '')), $bodyW[(string)($ap['body'] ?? '')] ?? '',
+                $seats > 0 ? ($hi ? $seats . ' या ज़्यादा सीट' : $seats . ' seats or more') : '',
+                $max > 0 ? ($hi ? 'अधिकतम ' . $rs($max) . ' प्रति दिन' : 'up to ' . $rs($max) . ' a day') : '',
+                $sortW[(string)($ap['sort'] ?? '')] ?? '',
+            ]));
+            if ($found < 1) {
+                $lines[] = ['text' => $hi ? 'इन फ़िल्टर के साथ कोई कार नहीं मिली। बोलिए सारी कारें दिखाओ, या कोई दूसरा फ़िल्टर बताइए।'
+                    : 'I found no cars' . ($applied !== '' ? ' for ' . $applied : '') . '. Say show all cars, or try another filter.', 'n' => 0];
+            } else {
+                $lines[] = ['text' => $hi ? $found . ' सेल्फ़-ड्राइव ' . ($found > 1 ? 'कारें' : 'कार') . ' मिलीं' . ($applied !== '' ? ', ' . $applied : '') . '।'
+                    : 'I found ' . $found . ' self-drive car' . ($found > 1 ? 's' : '') . ($applied !== '' ? ', ' . $applied : '') . '.', 'n' => 0];
+                $ordEn = ['First', 'Second', 'Third']; $ordHi = ['पहली', 'दूसरी', 'तीसरी'];
+                foreach (array_slice(array_values(array_filter((array)($f['top'] ?? []), 'is_array')), 0, 3) as $i => $x) {
+                    $st = (int)($x['seats'] ?? 0); $pr = (int)($x['price_per_day'] ?? 0);
+                    $parts = array_filter([trim((string)($x['name'] ?? '')), $word((string)($x['category'] ?? '')), $st > 0 ? ($hi ? $st . ' सीट' : $st . ' seats') : '',
+                        $word((string)($x['fuel'] ?? '')), $word((string)($x['gear'] ?? '')), $pr > 0 ? $rs($pr) . ($hi ? ' प्रति दिन' : ' a day') : '']);
+                    $lines[] = ['text' => ($hi ? $ordHi[$i] : $ordEn[$i]) . ', ' . implode(', ', $parts) . ($hi ? '।' : '.'), 'n' => (int)($x['n'] ?? $i + 1)];
+                }
+                $lines[] = ['text' => $hi ? 'कौन सी कार खोलूँ? नंबर बोलिए, या बोलिए ऑटोमैटिक, SUV, या 2000 से कम।' : 'Which car shall I open? Say its number, or say automatic, SUV, or under 2000.', 'n' => 0];
+            }
+        } else {
+            $name = trim((string)($f['name'] ?? ''));
+            if ($name !== '') {
+                $st = (int)($f['seats'] ?? 0);
+                $cat = $word((string)($f['category'] ?? ''));
+                $spec = implode(', ', array_filter([$word((string)($f['fuel'] ?? '')), $word((string)($f['gear'] ?? ''))]));
+                $ac = !array_key_exists('ac', $f) || !empty($f['ac']);
+                $lines[] = ['text' => $hi
+                    ? $name . ', ' . ($st > 0 ? $st . ' सीट वाली ' : '') . ($cat !== '' ? $cat : 'कार') . ' है' . ($spec !== '' ? ', ' . $spec : '') . ($ac ? ', AC के साथ।' : ', बिना AC के।')
+                    : $name . ' is a ' . ($st > 0 ? $st . '-seat ' : '') . ($cat !== '' ? $cat : 'car') . ($spec !== '' ? ', ' . $spec : '') . ($ac ? ', with AC.' : ', without AC.')];
+                $pr = (int)($f['price_per_day'] ?? 0); $days = max(1, (int)($f['days'] ?? 1)); $total = (int)($f['total'] ?? 0);
+                $pu = (string)($f['pickup'] ?? ''); $dr = (string)($f['drop'] ?? '');
+                $dated = preg_match('/^\d{4}-\d{2}-\d{2}$/', $pu) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dr);
+                $rangeHi = $dated ? (int)substr($pu, 8) . ' ' . self::FC_MONTHS_HI[(int)substr($pu, 5, 2)] . ' से ' . (int)substr($dr, 8) . ' ' . self::FC_MONTHS_HI[(int)substr($dr, 5, 2)] : '';
+                if ($pr > 0) $lines[] = ['text' => $hi
+                    ? 'इसका किराया ' . $rs($pr) . ' प्रति दिन है।' . ($total > 0 ? ' ' . ($rangeHi !== '' ? $rangeHi . ', ' : '') . $days . ' दिन का कुल ' . $rs($total) . ', GST के साथ।' : '')
+                    : 'It costs ' . $rs($pr) . ' a day.' . ($total > 0 ? ' For ' . $days . ($days === 1 ? ' day' : ' days') . ($dated ? ', ' . self::stayRange($pu, $dr) : '') . ', the total is ' . $rs($total) . ' with GST.' : '')];
+                $dep = (int)($f['deposit'] ?? 0); $km = trim((string)($f['km_limit'] ?? ''));
+                $p3 = array_filter([
+                    $dep > 0 ? ($hi ? $rs($dep) . ' की सिक्योरिटी डिपॉज़िट वापस मिलती है' : 'the security deposit of ' . $rs($dep) . ' is refundable') : '',
+                    $km !== '' ? (stripos($km, 'unlimited') !== false ? ($hi ? 'किलोमीटर अनलिमिटेड हैं' : 'kilometres are unlimited') : ($hi ? 'किलोमीटर लिमिट ' . $km . ' है' : 'the kilometre limit is ' . $km)) : '',
+                ]);
+                if ($p3) $lines[] = ['text' => $hi ? implode(', और ', $p3) . '।' : ucfirst(implode(', and ', $p3)) . '.'];
+            }
+            $lines[] = ['text' => $hi ? 'इस कार के बारे में कुछ भी पूछिए, तारीख बदलिए, या बोलिए बुक करो।' : 'You can ask me anything about this car, change the dates, or say book it.'];
+        }
+        $lines = array_map(function ($l) { return ['text' => $l['text'], 'n' => (int)($l['n'] ?? 0), 'room' => 0, 'section' => '']; }, $lines);
+        return ['success' => true, 'reply' => implode(' ', array_column($lines, 'text')), 'lines' => $lines, 'lang' => 'en-IN'];
     }
 
     /**
@@ -2439,6 +3291,35 @@ TXT;
             $out['phone'] = strlen((string)$phone) >= 8 ? $phone : '';
             $email = $s($a['email'] ?? '', 80);
             $out['email'] = filter_var($email, FILTER_VALIDATE_EMAIL) ? $email : '';
+        } elseif ($type === 'car') {
+            // the cars list's filters, a car to open / book, rental dates
+            $day = function ($v) use ($s) { $d = $s($v, 10); return preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $d, $m) && checkdate((int)$m[2], (int)$m[3], (int)$m[1]) ? $d : ''; };
+            $low = function ($k) use ($a, $s) { return strtolower($s($a[$k] ?? '', 20)); };
+            $out['fuel'] = in_array($low('fuel'), self::CAR_FUELS, true) ? $low('fuel') : '';
+            $out['gear'] = in_array($low('gear'), self::CAR_GEARS, true) ? $low('gear') : '';
+            $out['body'] = in_array($low('body'), self::CAR_BODIES, true) ? $low('body') : '';
+            $seats = (int)($a['seats'] ?? 0);
+            $out['seats'] = $seats >= 2 && $seats <= 9 ? $seats : 0;
+            $out['max_price'] = max(0, min(100000, (int)($a['max_price'] ?? 0)));
+            $out['sort'] = in_array($low('sort'), self::CAR_SORTS, true) ? $low('sort') : '';
+            $out['clear'] = !empty($a['clear']);
+            $out['open'] = max(0, min(50, (int)($a['open'] ?? 0)));
+            $out['name'] = $s($a['name'] ?? '', 60);
+            $out['book'] = !empty($a['book']);
+            $out['pickup'] = $day($a['pickup'] ?? '');
+            $out['drop'] = $day($a['drop'] ?? '');
+        } elseif ($type === 'car_form' || $type === 'car_ask') {
+            // the car booking form: only the details that were understood, each checked like the form checks it
+            $day = function ($v) use ($s) { $d = $s($v, 10); return preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $d, $m) && checkdate((int)$m[2], (int)$m[3], (int)$m[1]) ? $d : ''; };
+            $nm = trim((string)preg_replace('/\s+/', ' ', $s($a['name'] ?? '', 60)));
+            if (preg_match('/^[A-Za-z][A-Za-z \'.-]{0,59}$/', $nm)) $out['name'] = $nm;
+            if (($p = self::fcPhone($s($a['phone'] ?? '', 20))) !== '') $out['phone'] = $p;
+            if (($e = self::fcEmail($s($a['email'] ?? '', 80))) !== '') $out['email'] = $e;
+            $lic = strtoupper((string)preg_replace('/[^A-Za-z0-9]/', '', $s($a['license'] ?? '', 30)));
+            if (self::licenseOk($lic)) $out['license'] = $lic;
+            foreach (['dob', 'pickup_date', 'drop_date'] as $k) if (($d = $day($a[$k] ?? '')) !== '') $out[$k] = $d;
+            foreach (['pickup_loc', 'drop_loc'] as $k) if (in_array($a[$k] ?? '', self::CAR_PLACES, true)) $out[$k] = $a[$k];
+            foreach (['pickup_time', 'drop_time'] as $k) if (in_array($a[$k] ?? '', self::CAR_TIMES, true)) $out[$k] = $a[$k];
         }
         return $out;
     }

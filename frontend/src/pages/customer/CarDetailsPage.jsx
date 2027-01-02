@@ -1,10 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { 
   ArrowLeft, Star, MapPin, Users, Fuel, Settings, ShieldCheck, 
   CheckCircle, ChevronRight, Wind, AlertCircle, PhoneCall, FileText, 
   Clock, Award, Car as CarIcon, Sparkles, X
 } from 'lucide-react';
 import ImageCarousel from '../../components/common/ImageCarousel';
+import { setVoiceCtx, useVoiceCmd, voiceCtx, voiceNote, voiceSay } from '../../components/liteapi/hotel/voiceBus';
+import { jennyMode, jennyServices } from '../../components/liteapi/hotel/VoiceAssistant';
 
 /**
  * CarDetailsPage
@@ -24,7 +26,10 @@ export default function CarDetailsPage({
   breadcrumbPrefix,
   memberCount,
   onMemberCountChange,
-  isCraftMyTrip = false
+  isCraftMyTrip = false,
+  setPickupDate,
+  setDropDate,
+  jennyVoice = false
 }) {
   const [capacityError, setCapacityError] = useState(null);
 
@@ -85,6 +90,71 @@ export default function CarDetailsPage({
     return list;
   }, [car]);
 
+  // ---------- Jenny (voice call): this car's facts, its spoken overview, "book it", new dates, back ----------
+  // (the same values the page shows below)
+  const jennyCar = Boolean(jennyVoice && car && !isCraftMyTrip && jennyServices.cars); // off while Self Drive is Launching Soon
+  const bookRef = useRef(null);
+  const datesAsked = useRef(false);
+  useEffect(() => {
+    if (!jennyCar) return;
+    const dep = car.security_deposit !== undefined && car.security_deposit !== null && car.security_deposit !== '' ? Number(car.security_deposit) : 3000;
+    setVoiceCtx('car', {
+      name: car.name || '', category: car.category || '', seats: parseInt(car.seating, 10) || 4, fuel: car.fuel || 'Petrol',
+      gear: car.transmission || 'Manual', ac: !(car.has_ac === 0 || car.has_ac === false || car.has_ac === '0'),
+      price_per_day: pricePerDay, days: calculatedDays, total: estimatedTotal, deposit: dep,
+      km_limit: car.km_limit || 'Unlimited Kilometres', fuel_policy: car.fuel_policy || 'Same-to-Same',
+      luggage: car.luggage_capacity || '2 Large Bags + 2 Hand Bags',
+      delivery: car.delivery_options || 'Goa Airports (Mopa/Dabolim), Railway Stations & Hotel Handover',
+      pickup: pickupDate || '', drop: dropDate || '',
+      available: car.is_available === 1 || car.is_available === true || car.is_available === '1' || car.is_available === undefined,
+      rating: parseFloat(car.rating || 4.8),
+    });
+  }, [jennyCar, car, pricePerDay, calculatedDays, estimatedTotal, pickupDate, dropDate]);
+  useEffect(() => () => setVoiceCtx('car', null), []);
+  // Jenny opened this car: she reads it out, or opens its booking form ("book the second car"), after her own line
+  useEffect(() => {
+    const w = window.__wgJennyCar;
+    if (!jennyCar || !w || Date.now() - w.at > 8000) return undefined;
+    let stop = false;
+    let tries = 0;
+    const go = () => {
+      if (stop || window.__wgJennyCar !== w) return;
+      if (jennyMode.busy && jennyMode.busy() && tries++ < 40) { setTimeout(go, 250); return; }
+      window.__wgJennyCar = null;
+      if (!jennyMode.on) return;
+      if (w.book) { if (bookRef.current) bookRef.current(); }
+      else voiceSay('car', voiceCtx().car || {}, w.turn);
+    };
+    const t = setTimeout(go, 400);
+    return () => { stop = true; clearTimeout(t); };
+  }, [jennyCar, car && car.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useVoiceCmd((a) => {
+    if (!jennyCar || !jennyMode.on) return;
+    if (voiceCtx().car_booking) return; // the booking form is open on top: it takes the commands
+    if (a.type === 'back') { if (onBack) onBack(); return; }
+    if (a.type !== 'car') return;
+    if ((a.pickup && setPickupDate) || (a.drop && setDropDate)) {
+      datesAsked.current = true;
+      if (a.pickup && setPickupDate) setPickupDate(a.pickup);
+      if (a.drop && setDropDate) setDropDate(a.drop);
+    }
+    if (a.book && bookRef.current) bookRef.current();
+  });
+  // new dates she was asked for: once the page shows the new total, she says it (after her own line)
+  useEffect(() => {
+    if (!datesAsked.current || !jennyCar) return undefined;
+    datesAsked.current = false;
+    let stop = false;
+    let tries = 0;
+    const go = () => {
+      if (stop) return;
+      if (jennyMode.busy && jennyMode.busy() && tries++ < 40) { setTimeout(go, 250); return; }
+      voiceNote(`For ${calculatedDays} ${calculatedDays === 1 ? 'day' : 'days'}, the total is now ${estimatedTotal.toLocaleString('en-IN')} rupees, with GST.`, true);
+    };
+    const t = setTimeout(go, 300);
+    return () => { stop = true; clearTimeout(t); };
+  }, [calculatedDays, estimatedTotal]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (!car) return null;
 
   const isAvailable = car.is_available === 1 || car.is_available === true || car.is_available === '1' || car.is_available === undefined;
@@ -113,6 +183,7 @@ export default function CarDetailsPage({
     setCapacityError(null);
     if (onBook) onBook(car);
   };
+  bookRef.current = handleBookNowClick; // Jenny's "book it" presses the same Book Now
 
   return (
     <div className="car-details-page animate-fade-in-up pb-5" style={{ background: '#F8FAFC', minHeight: '100vh' }}>

@@ -1,7 +1,8 @@
 <?php
 // Jenny's knowledge: general WOW GOA facts from her notebook library (jenny_library.csv), made by mk_knowledge.php.
-// Hotels + flights + WOW GOA basics; other services' lines are added when each service is switched on for Jenny.
-// [id, what customers ask (keywords; separated by ;), the answer, needs: '' always, 'flights' only when flights are on, '-flights' only when off]
+// Hotels + flights + self-drive cars + WOW GOA basics; other services' lines are added when each service is switched on for Jenny.
+// [id, what customers ask (keywords; separated by ;), the answer, needs: '' always, else a comma list: 'flights' only when flights are on,
+//  '-flights' only when off ('flights,-cars': flights on and cars off); the cars lines (sd_*c, gr_*c) come from the car page's own terms]
 return array (
   0 => 
   array (
@@ -344,14 +345,14 @@ return array (
     0 => 'gr_06f',
     1 => 'who are you; are you a robot; are you real',
     2 => 'I\'m Jenny, WOW GOA\'s virtual assistant. I can find, compare and book hotels and flights for your Goa trip with you.',
-    3 => 'flights',
+    3 => 'flights,-cars',
   ),
   49 => 
   array (
     0 => 'gr_07f',
     1 => 'what can you do; help; options',
     2 => 'Right now I can help you find and book hotels in Goa and flights to or from Goa, and answer questions about WOW GOA. More services are coming soon.',
-    3 => 'flights',
+    3 => 'flights,-cars',
   ),
   50 => 
   array (
@@ -366,5 +367,54 @@ return array (
     1 => 'fare hold; how long is the fare held; price hold',
     2 => 'After you give the traveller details, your fare is held for twenty five minutes while you check and pay.',
     3 => 'flights',
+  ),
+  52 => 
+  array (
+    0 => 'gr_06c',
+    1 => 'who are you; are you a robot; are you real',
+    2 => 'I\'m Jenny, WOW GOA\'s virtual assistant. I can find, compare and book hotels, flights and self-drive cars for your Goa trip with you.',
+    3 => 'flights,cars',
+  ),
+  53 => 
+  array (
+    0 => 'gr_07c',
+    1 => 'what can you do; help; options',
+    2 => 'Right now I can help you find and book hotels in Goa, flights to or from Goa, and self-drive cars, and answer questions about WOW GOA. More services are coming soon.',
+    3 => 'flights,cars',
+  ),
+  54 => 
+  array (
+    0 => 'sd_02c',
+    1 => 'driving licence; documents for self drive; id proof; aadhaar; passport; age limit',
+    2 => 'At pickup, please bring your original driving licence and your original Aadhaar card or passport. For self-drive cars, the driver must be at least twenty one.',
+    3 => 'cars',
+  ),
+  55 => 
+  array (
+    0 => 'sd_03c',
+    1 => 'security deposit; deposit refund; refundable deposit',
+    2 => 'The security deposit is paid when you get the car keys, and it is refunded in full when you return the car. The amount is shown on each car\'s page.',
+    3 => 'cars',
+  ),
+  56 => 
+  array (
+    0 => 'sd_04c',
+    1 => 'fuel policy; petrol; kilometre limit; km limit',
+    2 => 'Fuel is same to same: please return the car with the same fuel level you got it with. The kilometre limit is shown on each car\'s page.',
+    3 => 'cars',
+  ),
+  57 => 
+  array (
+    0 => 'sd_05c',
+    1 => 'car delivery; car pickup place; airport car pickup; hotel delivery',
+    2 => 'You can pick up the car at Mopa or Dabolim airport, at a railway station, or have it delivered to your hotel. Choose the place on the booking form.',
+    3 => 'cars',
+  ),
+  58 => 
+  array (
+    0 => 'sd_01s',
+    1 => 'self drive; rent car; rent bike; scooter; car rental; bike rental; when will self drive start; launch',
+    2 => 'Self-drive cars, bikes and scooters are launching soon on WOW GOA. Open Self Drive in the menu and tap Notify me at launch.',
+    3 => '-cars',
   ),
 );

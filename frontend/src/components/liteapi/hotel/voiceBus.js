@@ -5,7 +5,8 @@ import { useEffect, useRef } from 'react';
  * Each page puts what it shows into the context (sent to the AI with every question) and listens for
  * the assistant's commands (search, open, photos, rooms, room_info, book, guest, back).
  */
-const ctx = { list: null, hotel: null, review: null, flights: null, flight_checkout: null };
+// cars / car / car_booking: Jenny on the self-drive cars list, a car's page and its booking form
+const ctx = { list: null, hotel: null, review: null, flights: null, flight_checkout: null, cars: null, car: null, car_booking: null };
 
 export const voiceCtx = () => ctx;
 

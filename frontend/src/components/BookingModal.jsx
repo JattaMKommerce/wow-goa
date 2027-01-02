@@ -1,7 +1,9 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X, CheckCircle, ShieldCheck, Compass, Calendar, Clock, MapPin, Cake, Award, Sparkles, Gift, Wallet, Users, Crown, Car, Bike, Camera, AlertCircle, ArrowRight, ArrowLeft, Globe } from 'lucide-react';
-import { getTodayDateStr, addDays, validateVehicleBookingEligibility } from '../utils/dateUtils';
+import { getTodayDateStr, addDays, validateVehicleBookingEligibility, isValidDrivingLicense, calculateAge } from '../utils/dateUtils';
+import { setVoiceCtx, useVoiceCmd, voiceCtx, voiceNote, voiceSay } from './liteapi/hotel/voiceBus';
+import { jennyMode, jennyServices } from './liteapi/hotel/VoiceAssistant';
 import * as api from '../services/api';
 import { checkCustomerDob } from '../services/api';
 import UnifiedGalleryViewer from './UnifiedGalleryViewer';
@@ -13,7 +15,7 @@ import { lockScroll, unlockScroll } from '../utils/scrollLock';
 import InternationalPhoneInput, { CountryFlag } from './common/InternationalPhoneInput';
 import CurrencyPriceDisplay from './common/CurrencyPriceDisplay';
 import { useCustomerCurrency } from '../context/CustomerCurrencyContext';
-import { parsePhoneNumber, extractPhoneString } from '../utils/countryCurrencyData';
+import { parsePhoneNumber, extractPhoneString } from '../utils/countryCurrencyData';
 import { walletMaxUse } from '../utils/walletLimit';
 
 // Helper to normalize time strings (e.g. '10:00' -> '10:00 AM') so dropdown options match cleanly
@@ -828,6 +830,116 @@ export default function BookingModal({
   };
 
   const isConfirmed = Boolean(showSuccess && lastConfirmedBooking);
+
+  // ---------- Jenny (voice call) on a self-drive car booking: what the form holds, her first question, the details she
+  // heard, and "open the payment step" (the same Continue button). She NEVER pays or confirms: the customer pays by UPI,
+  // types the UTR and presses Confirm & Reserve Booking. ----------
+  const jennyCarForm = Boolean(isCar && !isTaxi && !isBike && jennyServices.cars); // off while Self Drive is Launching Soon
+  const phoneDigits = String(userPhone || '').replace(/\D/g, '');
+  const carFormFacts = () => {
+    const nm = String(userName || '').trim();
+    const em = String(emailVal || '').trim();
+    return {
+      car: selectedBookingItem.name || selectedBookingItem.vehicle_name || '',
+      step: isConfirmed ? 'DONE' : bookingStep, booked: isConfirmed,
+      pickup_date: modalPickupDate, drop_date: modalDropDate, pickup_time: modalPickupTime, drop_time: modalDropTime,
+      pickup_loc: modalPickupLoc, drop_loc: modalDropLoc, days: calculatedDays, total: finalPayable, price_per_day: Number(baseRate) || 0,
+      deposit: Number(selectedBookingItem.security_deposit) || 3000,
+      name: nm, name_ok: nm !== '' && nm.toLowerCase() !== 'guest',
+      phone: phoneDigits, phone_ok: phoneDigits.length >= 10,
+      email: em, email_ok: em.includes('@') && em.includes('.'),
+      dob: userDob || '', dob_ok: Boolean(userDob), // a car booking needs the date of birth in the form itself
+      license_ok: isValidDrivingLicense(String(userLicense || '')),
+      driver: driverRequired, upi: Boolean(isIndian),
+    };
+  };
+  useEffect(() => {
+    if (jennyCarForm) setVoiceCtx('car_booking', carFormFacts());
+  }, [jennyCarForm, isConfirmed, bookingStep, modalPickupDate, modalDropDate, modalPickupTime, modalDropTime, modalPickupLoc, modalDropLoc, // eslint-disable-line react-hooks/exhaustive-deps
+    calculatedDays, finalPayable, baseRate, userName, phoneDigits, emailVal, userDob, userLicense, driverRequired, isIndian]);
+  useEffect(() => () => { if (voiceCtx().car_booking) setVoiceCtx('car_booking', null); }, []);
+  // the form just opened during her call: she says which car and asks the first missing detail (after her own line)
+  useEffect(() => {
+    if (!jennyCarForm || !jennyMode.on) return undefined;
+    let stop = false;
+    let tries = 0;
+    const go = () => {
+      if (stop) return;
+      if (jennyMode.busy && jennyMode.busy() && tries++ < 40) { setTimeout(go, 250); return; }
+      const f = carFormFacts();
+      // only what her first line needs (never the customer's details)
+      voiceSay('car_form', { car: f.car, name_ok: f.name_ok, phone_ok: f.phone_ok, email_ok: f.email_ok, dob_ok: f.dob_ok, license_ok: f.license_ok, driver: f.driver });
+    };
+    const t = setTimeout(go, 700);
+    return () => { stop = true; clearTimeout(t); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // the same checks as the Continue button (validateDetailsStep), said by Jenny instead of a pop-up
+  const carFormProblem = () => {
+    if (!String(userName || '').trim()) return 'Please tell me your full name first.';
+    if (phoneDigits.length < 10) return 'Please tell me your 10-digit mobile number first.';
+    const em = String(emailVal || '').trim();
+    if (!em.includes('@') || !em.includes('.')) return 'Please tell me your email address first.';
+    const ok = validateVehicleBookingEligibility(userDob, modalPickupDate, true, userLicense);
+    if (!ok.valid) return ok.error;
+    const age = calculateAge(userDob, modalPickupDate);
+    if (age !== null && age < 21) return 'For self-drive cars the driver must be at least 21 years old on the pickup date.';
+    if (!(modalDropDate > modalPickupDate)) return 'The drop date must be after the pickup date.';
+    return '';
+  };
+  useVoiceCmd((a) => {
+    if (!jennyCarForm || !jennyMode.on) return;
+    if (a.type === 'scroll_in') {
+      const el = modalBodyRef.current;
+      if (!el) return;
+      const step = Math.round(el.clientHeight * 0.8);
+      if (a.dir === 'top') el.scrollTo({ top: 0, behavior: 'smooth' });
+      else if (a.dir === 'bottom') el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      else el.scrollBy({ top: a.dir === 'up' ? -step : step, behavior: 'smooth' });
+      return;
+    }
+    if (isConfirmed) return;
+    if (a.type === 'back') {
+      if (bookingStep === 'PAYMENT') { setBookingStep('DETAILS'); modalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' }); }
+      else handleModalClose();
+      return;
+    }
+    if (a.type === 'car_form' || a.type === 'car_ask') {
+      // the trip (dates, times, places) can change on both steps; the customer's details only on the details step
+      if (bookingStep === 'DETAILS') {
+        if (a.name && setUserName) setUserName(a.name);
+        if (a.phone && setUserPhone) setUserPhone('+91' + a.phone);
+        if (a.email) setEmailVal(a.email);
+        if (a.dob) setUserDob(a.dob);
+        if (a.license && setUserLicense) setUserLicense(a.license);
+      }
+      if (a.pickup_loc) {
+        if (modalDropLoc === modalPickupLoc && !a.drop_loc) setModalDropLoc(a.pickup_loc); // "same as pickup" stays the same
+        setModalPickupLoc(a.pickup_loc);
+      }
+      if (a.drop_loc) setModalDropLoc(a.drop_loc);
+      if (a.pickup_time) setModalPickupTime(a.pickup_time);
+      if (a.drop_time) setModalDropTime(a.drop_time);
+      if (a.pickup_date) {
+        setModalPickupDate(a.pickup_date);
+        setModalDropDate(a.drop_date && a.drop_date > a.pickup_date ? a.drop_date : addDays(a.pickup_date, calculatedDays));
+      } else if (a.drop_date && a.drop_date > modalPickupDate) {
+        setModalDropDate(a.drop_date);
+      }
+      return;
+    }
+    if (a.type === 'car_continue' && bookingStep === 'DETAILS') {
+      if (driverRequired) {
+        voiceNote('You chose a driver. Please check the driver options on the form, then press Continue to Payment and Review yourself.', true);
+        return;
+      }
+      const problem = carFormProblem();
+      if (problem) { voiceNote(problem, true); return; }
+      handleProceedToPayment(); // the Continue to Payment & Review button (never the Confirm & Reserve button)
+      voiceNote(isIndian
+        ? 'The payment step is open. Please pay with the UPI QR on the screen, type the 12-digit UTR number, tick the cancellation policy box, and press Confirm and Reserve Booking yourself.'
+        : 'The review step is open. Please read the cancellation policy, tick its box, and press Confirm and Reserve Booking yourself. Our team will send you the payment details.', true);
+    }
+  });
 
   return createPortal(
     <div 
