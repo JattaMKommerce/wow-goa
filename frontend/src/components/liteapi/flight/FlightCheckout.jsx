@@ -81,6 +81,13 @@ export default function FlightCheckout({ ver, query, demo = false, onBack, onBoo
   const errsRef = useRef({});
 
   useEffect(() => { window.scrollTo({ top: 0, behavior: 'smooth' }); }, [step]);
+  // the contact name copied from adult 1 follows adult 1's name, also when it is corrected by hand on the form
+  const p0First = pax[0] ? pax[0].first_name : '';
+  const p0Last = pax[0] ? pax[0].last_name : '';
+  useEffect(() => {
+    if (!contactAuto.current) return;
+    setContact((c) => (c.first_name === p0First && c.last_name === p0Last ? c : { ...c, first_name: p0First, last_name: p0Last }));
+  }, [p0First, p0Last]);
   useEffect(() => {
     if (!heldAt) return undefined;
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -106,7 +113,11 @@ export default function FlightCheckout({ ver, query, demo = false, onBack, onBoo
     if (k === 'title' || k === 'gender') genderOk.current[i] = true;
     setPax((l) => l.map((p, j) => (j === i ? { ...p, [k]: val } : p))); setFieldErr({});
   };
-  const setC = (k) => (e) => { const val = e.target.value; setContact((c) => ({ ...c, [k]: val })); setFieldErr({}); };
+  const setC = (k) => (e) => {
+    const val = e.target.value;
+    if (k === 'first_name' || k === 'last_name') contactAuto.current = false; // typed by hand: it no longer follows adult 1
+    setContact((c) => ({ ...c, [k]: val })); setFieldErr({});
+  };
 
   const dobRange = (type) => {
     if (type === 'ADT') return { max: isoMinus(departDate, 12) };
@@ -395,7 +406,7 @@ export default function FlightCheckout({ ver, query, demo = false, onBack, onBoo
                 <div className="wfx-card">
                   <div className="d-flex justify-content-between align-items-center">
                     <h3>Contact details</h3>
-                    <button type="button" className="wg-link" onClick={() => setContact((c) => ({ ...c, first_name: pax[0].first_name, last_name: pax[0].last_name }))}>Same as adult 1</button>
+                    <button type="button" className="wg-link" onClick={() => { contactAuto.current = true; setContact((c) => ({ ...c, first_name: pax[0].first_name, last_name: pax[0].last_name })); }}>Same as adult 1</button>
                   </div>
                   <div className="wfx-hint">Your e-ticket details and booking updates are sent here.</div>
                   <div className="row g-2">

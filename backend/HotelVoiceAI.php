@@ -102,6 +102,28 @@ class HotelVoiceAI
         'please', 'flight', 'flights', 'hotel', 'hotels', 'room', 'want', 'need', 'first', 'second', 'third', 'fare', 'yes', 'no', 'ok', 'okay',
         'from', 'go', 'back', 'can', 'it', 'this', 'that', 'with', 'tomorrow', 'today', 'cheapest', 'morning', 'evening', 'name', 'email', 'number'];
 
+    // Hindi written in English letters (Hinglish): such words mean the customer is talking Hindi
+    const HINGLISH = ['haan', 'han', 'nahi', 'nahin', 'ji', 'theek', 'thik', 'karo', 'kar', 'kijiye', 'hai', 'hain', 'mera', 'meri', 'mere', 'mujhe',
+        'aap', 'aapka', 'aapki', 'kya', 'kaise', 'kitna', 'kitne', 'chahiye', 'dikhao', 'batao', 'naam', 'bhai', 'accha', 'acha', 'achha', 'wala',
+        'wali', 'se', 'ka', 'ki', 'ke', 'ko', 'mein', 'aur', 'abhi', 'jaldi', 'bolo', 'suno', 'nahi'];
+    // English words that settle it: a short answer with one of these is English (dates, gender, booking words)
+    const EN_CUES = ['january', 'february', 'march', 'april', 'june', 'july', 'august', 'september', 'october', 'november', 'december',
+        'male', 'female', 'mr', 'mrs', 'ms', 'miss', 'skip', 'book', 'booking', 'pay', 'confirm', 'continue', 'scroll', 'surname', 'the', 'please',
+        'my', 'what', 'details', 'born', 'birth', 'mobile', 'phone', 'email', 'name', 'last', 'first', 'change', 'wrong', 'correct', 'show', 'total',
+        'seat', 'seats', 'baggage', 'luggage', 'refund', 'cancel', 'is', 'are', 'how', 'where', 'when', 'why', 'which', 'can', 'want', 'need'];
+
+    /**
+     * Said or typed in plain English (not only a name, a number or "ok"): Jenny answers in English, whatever language
+     * the conversation had before (Whisper may guess Hindi for Indian English; a noise may have switched it earlier).
+     */
+    private static function saysEnglish(string $t): bool
+    {
+        if (preg_match('/[^\x00-\x7F]/u', $t)) return false;
+        $w = array_values(array_filter(preg_split('/[^a-z\']+/', strtolower($t)) ?: [], 'strlen'));
+        if (!$w || array_intersect($w, self::HINGLISH)) return false;
+        return (bool)array_intersect($w, self::EN_CUES) || (count($w) >= 3 && self::englishShare($t) >= 0.34);
+    }
+
     private static function env(string $k): string
     {
         $v = $_ENV[$k] ?? getenv($k);
@@ -300,15 +322,23 @@ class HotelVoiceAI
         if ($audio !== '') {
             $stt = self::transcribe($audio, (string)($p['mime'] ?? ''));
             if (empty($stt['success'])) return $stt;
+            // noise turned into words (Whisper itself was not sure there was speech): she just listens again
+            if (self::sttNoise($stt)) return self::err('Only noise.', 409);
             // Jenny answers in the language the customer speaks (any language in LANGS). Whisper often guesses wrong on
             // short sentences (Hindi heard as Urdu, Indian English as Welsh / Malay...): a doubtful guess is listened to
             // again with English or Hindi fixed, so she never answers in a language nobody spoke.
             if (!empty($p['match_spoken'])) {
                 $site = strtolower(trim((string)(is_array($p['reply_lang'] ?? null) ? ($p['reply_lang']['code'] ?? '') : '')));
-                $force = self::heardLangDoubt((string)$stt['lang'], (string)$stt['text'], $site, strtolower(trim((string)($p['conv_lang'] ?? ''))));
+                $conv1 = strtolower(trim((string)($p['conv_lang'] ?? '')));
+                $force = self::heardLangDoubt((string)$stt['lang'], (string)$stt['text'], $site, $conv1);
+                // a new language from unsure words (a noise "heard" as Spanish): checked again in the call's own language
+                if ($force === '' && self::sttNewLangDoubt($stt, $site, $conv1)) $force = $conv1 === 'hi' ? 'hi' : 'en';
                 if ($force !== '') {
                     $again = self::transcribe($audio, (string)($p['mime'] ?? ''), $force);
-                    if (!empty($again['success']) && trim((string)$again['text']) !== '') $stt = ['success' => true, 'text' => $again['text'], 'lang' => $force === 'hi' ? 'hindi' : 'english'];
+                    if (!empty($again['success']) && trim((string)$again['text']) !== '') {
+                        if (self::sttNoise($again)) return self::err('Only noise.', 409);
+                        $stt = ['success' => true, 'text' => $again['text'], 'lang' => $force === 'hi' ? 'hindi' : 'english'];
+                    }
                 }
             }
             $heard = $stt['text'];
@@ -378,6 +408,8 @@ class HotelVoiceAI
                 $fcCode = $lang !== '' ? self::jennyLangCode($lang) : '';
                 $conv0 = strtolower(trim((string)($p['conv_lang'] ?? '')));
                 if (count(preg_split('/\s+/u', trim($heard)) ?: []) <= 3 && self::jennyLangKnown($conv0)) $fcCode = $conv0;
+                // plain English typed or said: her English line as it is (never kept in an earlier language)
+                if (in_array(strtolower($lang), ['', 'english', 'hindi'], true) && self::saysEnglish($heard)) $fcCode = 'en';
                 if (self::jennyLangKnown($fcCode) && !in_array($fcCode, ['en', 'hi'], true) && trim((string)($fcOut['reply'] ?? '')) !== '') {
                     $fcOut['reply'] = self::inLang((string)$fcOut['reply'], self::jennyLangName($fcCode), false); // not saved: names, dates of birth
                     $fcOut['lang'] = self::langTag($fcCode);
@@ -418,7 +450,10 @@ class HotelVoiceAI
             // she keeps talking in the language used so far.
             $conv = strtolower(trim((string)($p['conv_lang'] ?? '')));
             $words = count(preg_split('/\s+/u', trim($heard)) ?: []);
-            if ($conv !== '' && $conv !== $code && self::jennyLangKnown($conv) && $words <= 3) $code = $conv;
+            // ... but plain English words ("book", "August 9, 2004", "show the details") are answered in English
+            $enSaid = in_array(strtolower($lang), ['', 'english', 'hindi'], true) && self::saysEnglish($heard);
+            if ($enSaid) $code = 'en';
+            elseif ($conv !== '' && $conv !== $code && self::jennyLangKnown($conv) && $words <= 3) $code = $conv;
             // the AI wrote for another language (e.g. Hindi because earlier turns were Hindi, or the wrong script):
             // its reply is put into the right language below
             $wrongLang = $code !== $aiCode || self::scriptMismatch((string)($out['reply'] ?? ''), $code);
@@ -1061,7 +1096,51 @@ TXT;
         if ($code !== 200) return self::err('Could not understand the recording. Please try again.', 502);
         $json = json_decode($body, true);
         $text = trim((string)($json['text'] ?? ''));
-        return ['success' => true, 'text' => $text, 'lang' => strtolower(trim((string)($json['language'] ?? '')))];
+        return ['success' => true, 'text' => $text, 'lang' => strtolower(trim((string)($json['language'] ?? '')))] + self::sttConf((array)($json['segments'] ?? []));
+    }
+
+    /**
+     * How sure Whisper was (its own numbers per piece of speech): nsp = chance it was no speech at all (highest piece),
+     * alp = average log-probability of its words (time-weighted; near 0 = sure, below -1 = guessing), cr = repetition.
+     * No pieces (another server): empty, so nothing is judged.
+     */
+    private static function sttConf(array $segs): array
+    {
+        $nsp = 0.0; $cr = 0.0; $sum = 0.0; $dur = 0.0; $n = 0;
+        foreach ($segs as $s) {
+            if (!is_array($s) || !isset($s['avg_logprob'])) continue;
+            $d = max(0.1, (float)($s['end'] ?? 0) - (float)($s['start'] ?? 0));
+            $sum += (float)$s['avg_logprob'] * $d; $dur += $d; $n++;
+            $nsp = max($nsp, (float)($s['no_speech_prob'] ?? 0));
+            $cr = max($cr, (float)($s['compression_ratio'] ?? 0));
+        }
+        return $n ? ['nsp' => round($nsp, 3), 'alp' => round($sum / $dur, 3), 'cr' => round($cr, 2)] : [];
+    }
+
+    /**
+     * Whisper made words out of noise (its own numbers say so): most likely no speech and unsure words, very unsure words,
+     * or the same words repeated over and over. Whisper's own rule of thumb: no speech > 0.6 with log-probability < -1.
+     */
+    private static function sttNoise(array $stt): bool
+    {
+        if (!isset($stt['alp'])) return false;
+        // (a rare surname said alone can be unsure too, so "unsure words" alone must be very unsure)
+        return ($stt['nsp'] > 0.6 && $stt['alp'] < -0.8) || $stt['alp'] < -1.5 || $stt['cr'] > 2.6;
+    }
+
+    /**
+     * A language new to this call (not English / Hindi, not the one being spoken, not the site's): believed only when
+     * Whisper was sure of the words and it was a real sentence. Else it is checked again in the call's language.
+     */
+    private static function sttNewLangDoubt(array $stt, string $site, string $conv): bool
+    {
+        $got = strtolower(trim((string)($stt['lang'] ?? '')));
+        if ($got === '' || $got === 'english' || $got === 'hindi') return false;
+        $code = isset(self::LANGS[$got]) ? strtolower(explode('-', self::LANGS[$got])[0]) : '';
+        if ($code !== '' && ($code === $conv || $code === $site)) return false;
+        if (!isset($stt['alp'])) return false;
+        $words = count(preg_split('/\s+/u', trim((string)($stt['text'] ?? ''))) ?: []);
+        return $stt['alp'] < -0.5 || $stt['nsp'] > 0.4 || $words < 3;
     }
 
     /** POST to Groq; $body is JSON text or a multipart array. Returns [http code, body]. */
@@ -1317,7 +1396,9 @@ TXT;
     private static function flightCheckout(string $heard, array $fc, string $sttLang, string $conv): ?array
     {
         $words = count(preg_split('/\s+/u', trim($heard)) ?: []);
-        $hi = (bool)preg_match('/[\x{0900}-\x{097F}]/u', $heard) || strtolower($sttLang) === 'hindi' || ($words <= 3 && strtolower($conv) === 'hi');
+        // plain English ("August 9, 2004", "male", "book"): English, even if Whisper guessed Hindi or the chat was Hindi before
+        $en = in_array(strtolower($sttLang), ['', 'english', 'hindi'], true) && self::saysEnglish($heard);
+        $hi = (bool)preg_match('/[\x{0900}-\x{097F}]/u', $heard) || (!$en && (strtolower($sttLang) === 'hindi' || ($words <= 3 && strtolower($conv) === 'hi')));
         $ascii = !preg_match('/[^\x00-\x7F]/', $heard);
         $t = strtolower(trim((string)preg_replace('/\s+/u', ' ', $heard)));
         $t = trim((string)preg_replace('/[!,;]+/', ' ', $t));
@@ -1365,7 +1446,8 @@ TXT;
             return null; // a question or anything else: the assistant answers it from the page
         }
         if ($step === 'extras') {
-            if (preg_match('/\b(skip|no|nothing|none|continue|next|no thanks|not needed|done|proceed)\b|स्किप|नहीं|आगे/u', $t) || preg_match($yes, $t)) {
+            // a short answer only ("skip", "no thanks", "continue"): a long sentence that happens to hold "no" is not a skip
+            if ($words <= 6 && (preg_match('/\b(skip|no|nothing|none|continue|next|no thanks|not needed|done|proceed)\b|स्किप|नहीं|आगे/u', $t) || preg_match($yes, $t))) {
                 return $done($pick('Okay.', 'ठीक है।'), ['type' => 'flight_continue']);
             }
             if (preg_match($question, $t)) return null;
@@ -1512,7 +1594,12 @@ TXT;
         $mail = str_replace(['@', '.'], [' at ', ' dot '], $mailRaw);
         if ($phoneRaw !== '') self::$fcShowMap[$phone] = $phoneRaw;
         if ($mailRaw !== '') self::$fcShowMap[$mail] = $mailRaw;
-        return implode('. ', $items) . ($hi ? ". मोबाइल $phone, ईमेल $mail." : ". Mobile $phone, email $mail.");
+        // the contact's name, when it is not adult 1's name (so a wrong one is heard and can be fixed)
+        $p0 = (array)($fc['pax'][0] ?? []);
+        $cName = trim(ucwords((string)($c['first_name'] ?? '')) . ' ' . ucwords((string)($c['last_name'] ?? '')));
+        $pName = trim(ucwords((string)($p0['first_name'] ?? '')) . ' ' . ucwords((string)($p0['last_name'] ?? '')));
+        $who = ($cName !== '' && strcasecmp($cName, $pName) !== 0) ? ($hi ? " संपर्क नाम $cName," : " Contact name $cName,") : '';
+        return implode('. ', $items) . '.' . $who . ($hi ? " मोबाइल $phone, ईमेल $mail." : " Mobile $phone, email $mail.");
     }
 
     /** A month said with a typo next to a number ("aagust 9 2004", "9 setember 2004") -> the month's name. */
@@ -1683,11 +1770,13 @@ TXT;
         if (in_array($k, ['name', 'last'], true) || preg_match('/\b(name|surname)\b/', $t)) {
             $s = ' ' . (string)preg_replace('/[^a-z\' -]/', ' ', $rest) . ' ';
             $first = ''; $last = '';
-            if (preg_match('/\b(?:last name|surname)\s*(?:is\s+)?([a-z][a-z\'-]+)/', $s, $m)) $last = $m[1];
-            if (preg_match('/\bfirst name\s*(?:is\s+)?([a-z][a-z\'-]+(?:\s+(?!and\b|last\b|surname\b)[a-z][a-z\'-]+)?)/', $s, $m)) $first = $m[1];
+            // "last name is / as / was / should be X" ("as" is often how "is" is heard): the linking word is never the name
+            $link = '(?:(?:is|as|was|its|it\'s|it is|should be|will be|to|of)\s+)*';
+            if (preg_match('/\b(?:last name|surname)\s*' . $link . '(?!(?:is|as|was|its|to|of|and)\b)([a-z][a-z\'-]+)/', $s, $m)) $last = $m[1];
+            if (preg_match('/\bfirst name\s*' . $link . '(?!(?:is|as|was|its|to|of|and)\b)([a-z][a-z\'-]+(?:\s+(?!and\b|last\b|surname\b)[a-z][a-z\'-]+)?)/', $s, $m)) $first = $m[1];
             if ($first === '' && $last === '') {
                 $s = preg_split('/\b(born|birth|date|dob|mobile|phone|number|email|mail|nationality|passport|male|female)\b/', $s)[0];
-                $s = (string)preg_replace('/\b(my|full|name|names|is|it|its|it\'s|i|am|i\'m|this|that|the|traveller|passenger|of|adult|child|infant|'
+                $s = (string)preg_replace('/\b(my|full|name|names|is|as|was|it|its|it\'s|i|am|i\'m|this|that|the|traveller|passenger|of|adult|child|infant|'
                     . 'first|last|surname|mrs|missus|ms|miss|mr|mister|master|yes|ok|okay|sure|please|hello|hi|so|well|um|uh|her|his|he|she|and|change|to|'
                     . 'update|correct|should|be|a|one|two|three|sir|madam|ji)\b/', ' ', $s);
                 $w = array_values(array_filter(preg_split('/\s+/', trim($s)) ?: [], function ($x) { return (bool)preg_match('/^[a-z][a-z\'-]{1,29}$/', $x); }));
